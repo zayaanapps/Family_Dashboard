@@ -107,6 +107,9 @@ jobs:
           npx cap copy android
 
       - name: Add native Android Google picker & self-updater plugins
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          RUN_NUM: ${{ github.run_number }}
         run: |
           APP_JAVA_DIR="android/app/src/main/java/com/kuafizamilazayaan/familydashboard"
           mkdir -p "$APP_JAVA_DIR"
@@ -115,13 +118,17 @@ jobs:
           cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
           node -e '
             const fs = require("fs");
-            // Add Play Services Auth for native Android Google account picker
+            const appVersion = process.env.APP_VERSION || "1.0.1";
+            const runNum = parseInt(process.env.RUN_NUM || "1", 10) || 1;
+            // Set incrementing versionCode + matching versionName & add Play Services Auth
             const gradlePath = "android/app/build.gradle";
             let g = fs.readFileSync(gradlePath, "utf8");
+            g = g.replace(/versionCode\s+\d+/, `versionCode ${100 + runNum}`);
+            g = g.replace(/versionName\s+"[^"]*"/, `versionName "${appVersion}"`);
             if (!g.includes("play-services-auth")) {
               g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.android.gms:play-services-auth:21.2.0'\''");
-              fs.writeFileSync(gradlePath, g);
             }
+            fs.writeFileSync(gradlePath, g);
             // Add REQUEST_INSTALL_PACKAGES permission for in-app APK self-install
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let m = fs.readFileSync(manifestPath, "utf8");
@@ -139,7 +146,7 @@ jobs:
               }
             }
           '
-          grep -n "play-services-auth" android/app/build.gradle
+          grep -n "versionCode\|versionName\|play-services-auth" android/app/build.gradle
           grep -n "REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml
           cat android/app/src/main/res/xml/file_paths.xml
 

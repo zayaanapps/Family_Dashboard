@@ -29,6 +29,7 @@ export interface TaskItem {
 export interface EventItem {
   id: string;
   title: string;
+  dateIso?: string;
   dayLabel: string;
   timeLabel: string;
   location: string;

@@ -2,23 +2,26 @@ import {
   CalendarHeart,
   Check,
   ChevronRight,
-  Download,
   HardDrive,
-  Loader2,
   MapPin,
   Megaphone,
   MoonStar,
   Plus,
-  RotateCcw,
   ShoppingBasket,
+  Trash2,
   Wifi,
   WifiOff,
 } from 'lucide-react';
 import {useState, type FormEvent} from 'react';
+import {computeEventTiming} from '../hooks/useFamilyState';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
-import type {FamilyMember, FamilyState, QuickModule} from '../types';
+import type {EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
-import {ApkFeaturesSection, type ApkControlsProps} from './ApkFeaturesSection';
+import {
+  ApkFeaturesSection,
+  AppUpdateCard,
+  type ApkControlsProps,
+} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
 
 interface FamilyViewProps {
@@ -32,7 +35,9 @@ export function FamilyView({state, onSelectMember}: FamilyViewProps) {
       <section className="rounded-2xl border border-line bg-surface overflow-hidden">
         <div className="flex items-center justify-between border-b border-line-subtle px-3.5 py-2.5">
           <h2 className="text-xs font-semibold text-ink">Household Members</h2>
-          <span className="text-[11px] text-ink-soft tabular-nums">{state.members.length} total</span>
+          <span className="text-[11px] text-ink-soft tabular-nums">
+            {state.members.length} members
+          </span>
         </div>
         <ul className="divide-y divide-line-subtle">
           {state.members.map((member) => {
@@ -50,10 +55,14 @@ export function FamilyView({state, onSelectMember}: FamilyViewProps) {
                   <Avatar member={member} size="md" active={isActive} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-ink">{member.name}</span>
+                      <span className="truncate text-sm font-semibold text-ink">
+                        {member.name}
+                      </span>
                       <span className="text-xs text-ink-soft">· {member.role}</span>
                     </div>
-                    <p className="truncate text-xs text-ink-muted">{member.note}</p>
+                    <p className="truncate text-xs text-ink-muted">
+                      {member.note || (isActive ? 'Active profile' : 'Tap to view or add note')}
+                    </p>
                   </div>
                   <span className="shrink-0 text-xs text-ink-soft tabular-nums">
                     {openCount} open
@@ -72,21 +81,32 @@ export function FamilyView({state, onSelectMember}: FamilyViewProps) {
 interface TasksViewProps {
   state: FamilyState;
   onToggleTask: (taskId: string) => void;
-  onAddTask: (title: string) => void;
+  onAddTask: (title: string, assigneeId?: string, dueLabel?: string) => void;
+  onDeleteTask: (taskId: string) => void;
+  onClearCompleted: () => void;
 }
 
-export function TasksView({state, onToggleTask, onAddTask}: TasksViewProps) {
+export function TasksView({
+  state,
+  onToggleTask,
+  onAddTask,
+  onDeleteTask,
+  onClearCompleted,
+}: TasksViewProps) {
   const [draft, setDraft] = useState('');
+  const [assigneeId, setAssigneeId] = useState(state.activeMemberId);
+  const [dueLabel, setDueLabel] = useState<'Today' | 'Tomorrow' | 'This week'>('Today');
   const [filter, setFilter] = useState<'open' | 'all'>('open');
   const memberMap = new Map(state.members.map((m) => [m.id, m]));
 
+  const completedCount = state.tasks.filter((t) => t.completed).length;
   const visibleTasks =
     filter === 'open' ? state.tasks.filter((t) => !t.completed) : state.tasks;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!draft.trim()) return;
-    onAddTask(draft);
+    onAddTask(draft, assigneeId, dueLabel);
     setDraft('');
   };
 
@@ -94,59 +114,115 @@ export function TasksView({state, onToggleTask, onAddTask}: TasksViewProps) {
     <div className="space-y-3">
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-2 rounded-2xl border border-line bg-surface p-2"
+        className="space-y-2 rounded-2xl border border-line bg-surface p-2.5"
       >
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Add a quick family task…"
-          aria-label="New task"
-          className="min-h-[40px] flex-1 bg-transparent px-2 text-sm text-ink placeholder:text-ink-soft focus:outline-none"
-        />
-        <button
-          type="submit"
-          className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Add</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Add a family task…"
+            aria-label="New task"
+            className="min-h-[40px] flex-1 bg-transparent px-2 text-sm text-ink placeholder:text-ink-soft focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-accent px-3.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle pt-2">
+          <div className="flex flex-wrap items-center gap-1">
+            {state.members.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setAssigneeId(m.id)}
+                className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  assigneeId === m.id
+                    ? 'bg-accent-soft text-accent font-semibold'
+                    : 'text-ink-muted hover:bg-surface-muted'
+                }`}
+              >
+                {m.name.split(' ').pop()}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1">
+            {(['Today', 'Tomorrow', 'This week'] as const).map((due) => (
+              <button
+                key={due}
+                type="button"
+                onClick={() => setDueLabel(due)}
+                className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  dueLabel === due
+                    ? 'bg-surface-muted text-ink font-semibold'
+                    : 'text-ink-soft hover:text-ink'
+                }`}
+              >
+                {due}
+              </button>
+            ))}
+          </div>
+        </div>
       </form>
 
-      <div className="flex items-center gap-1 rounded-xl bg-surface-muted p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setFilter('open')}
-          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-            filter === 'open' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
-          }`}
-        >
-          Open ({state.tasks.filter((t) => !t.completed).length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setFilter('all')}
-          className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-            filter === 'all' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
-          }`}
-        >
-          All ({state.tasks.length})
-        </button>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 rounded-xl bg-surface-muted p-1 w-fit">
+          <button
+            type="button"
+            onClick={() => setFilter('open')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              filter === 'open' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            Open ({state.tasks.filter((t) => !t.completed).length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilter('all')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              filter === 'all' ? 'bg-surface text-ink shadow-xs' : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            All ({state.tasks.length})
+          </button>
+        </div>
+
+        {completedCount > 0 && (
+          <button
+            type="button"
+            onClick={onClearCompleted}
+            className="text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+          >
+            Clear done ({completedCount})
+          </button>
+        )}
       </div>
 
       <section className="rounded-2xl border border-line bg-surface overflow-hidden">
         {visibleTasks.length === 0 ? (
-          <p className="px-3.5 py-5 text-center text-xs text-ink-muted">No open tasks remaining.</p>
+          <p className="px-3.5 py-6 text-center text-xs text-ink-muted">
+            {state.tasks.length === 0
+              ? 'No tasks yet. Type a task above to add it.'
+              : 'No open tasks remaining.'}
+          </p>
         ) : (
           <ul className="divide-y divide-line-subtle">
             {visibleTasks.map((task) => {
               const owner = memberMap.get(task.assigneeId);
               return (
-                <li key={task.id}>
+                <li
+                  key={task.id}
+                  className="flex min-h-[52px] items-center gap-2 pr-2 transition-colors hover:bg-canvas/70"
+                >
                   <button
                     type="button"
                     onClick={() => onToggleTask(task.id)}
-                    className="flex w-full min-h-[52px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+                    className="flex min-w-0 flex-1 items-center gap-3 px-3.5 py-2.5 text-left cursor-pointer"
                   >
                     <span
                       className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
@@ -173,6 +249,14 @@ export function TasksView({state, onToggleTask, onAddTask}: TasksViewProps) {
                       </span>
                     </div>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteTask(task.id)}
+                    aria-label={`Delete task ${task.title}`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </li>
               );
             })}
@@ -186,9 +270,42 @@ export function TasksView({state, onToggleTask, onAddTask}: TasksViewProps) {
 interface CalendarViewProps {
   state: FamilyState;
   now: Date;
+  onAddEvent: (input: {
+    title: string;
+    dateIso: string;
+    time: string;
+    location: string;
+    category: EventItem['category'];
+  }) => void;
+  onDeleteEvent: (eventId: string) => void;
 }
 
-export function CalendarView({state, now}: CalendarViewProps) {
+function getTodayIso(now: Date): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function CalendarView({
+  state,
+  now,
+  onAddEvent,
+  onDeleteEvent,
+}: CalendarViewProps) {
+  const [title, setTitle] = useState('');
+  const [dateIso, setDateIso] = useState(() => getTodayIso(now));
+  const [time, setTime] = useState('18:00');
+  const [location, setLocation] = useState('');
+  const [category, setCategory] = useState<EventItem['category']>('Family');
+
+  const computedEvents = state.events
+    .map((ev) => ({
+      ...ev,
+      ...computeEventTiming(ev.dateIso, ev.dayOffset, ev.dayLabel),
+    }))
+    .sort((a, b) => a.dayOffset - b.dayOffset);
+
   const weekDays = Array.from({length: 7}, (_, idx) => {
     const d = new Date(now);
     d.setDate(now.getDate() + idx);
@@ -196,9 +313,17 @@ export function CalendarView({state, now}: CalendarViewProps) {
       offset: idx,
       shortDay: d.toLocaleDateString(undefined, {weekday: 'short'}),
       dayNum: d.getDate(),
-      hasEvent: state.events.some((e) => e.dayOffset === idx),
+      hasEvent: computedEvents.some((e) => e.dayOffset === idx),
     };
   });
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    onAddEvent({title, dateIso, time, location, category});
+    setTitle('');
+    setLocation('');
+  };
 
   return (
     <div className="space-y-3">
@@ -243,30 +368,111 @@ export function CalendarView({state, now}: CalendarViewProps) {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface overflow-hidden">
-        <div className="border-b border-line-subtle px-3.5 py-2.5">
-          <h2 className="text-xs font-semibold text-ink">Upcoming Events</h2>
+      <form
+        onSubmit={handleSubmit}
+        className="space-y-2 rounded-2xl border border-line bg-surface p-3"
+      >
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Add event or appointment…"
+            aria-label="Event title"
+            className="min-h-[40px] flex-1 rounded-xl border border-line bg-canvas px-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="inline-flex h-[40px] shrink-0 items-center gap-1 rounded-xl bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add</span>
+          </button>
         </div>
-        <ul className="divide-y divide-line-subtle">
-          {state.events.map((event) => (
-            <li key={event.id} className="px-3.5 py-3">
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-sm font-semibold text-ink">{event.title}</span>
-                <span className="shrink-0 text-xs font-medium text-accent tabular-nums">
-                  {event.dayLabel}
-                </span>
-              </div>
-              <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-muted tabular-nums">
-                <span>{event.timeLabel}</span>
-                <span aria-hidden="true">·</span>
-                <MapPin className="h-3 w-3 shrink-0" />
-                <span className="truncate">{event.location}</span>
-                <span aria-hidden="true">·</span>
-                <span>{event.category}</span>
-              </p>
-            </li>
-          ))}
-        </ul>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <input
+            type="date"
+            value={dateIso}
+            onChange={(e) => setDateIso(e.target.value)}
+            aria-label="Event date"
+            className="min-h-[38px] rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+          />
+          <input
+            type="time"
+            value={time}
+            onChange={(e) => setTime(e.target.value)}
+            aria-label="Event time"
+            className="min-h-[38px] rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+          />
+          <input
+            type="text"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            placeholder="Location (Home)"
+            aria-label="Event location"
+            className="min-h-[38px] rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+          />
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value as EventItem['category'])}
+            aria-label="Event category"
+            className="min-h-[38px] rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+          >
+            <option value="Family">Family</option>
+            <option value="Appointment">Appointment</option>
+            <option value="Gathering">Gathering</option>
+            <option value="School">School</option>
+          </select>
+        </div>
+      </form>
+
+      <section className="rounded-2xl border border-line bg-surface overflow-hidden">
+        <div className="flex items-center justify-between border-b border-line-subtle px-3.5 py-2.5">
+          <h2 className="text-xs font-semibold text-ink">Events</h2>
+          <span className="text-[11px] text-ink-soft tabular-nums">
+            {computedEvents.length} total
+          </span>
+        </div>
+        {computedEvents.length === 0 ? (
+          <p className="px-3.5 py-6 text-center text-xs text-ink-muted">
+            No events scheduled yet. Use the form above to add one.
+          </p>
+        ) : (
+          <ul className="divide-y divide-line-subtle">
+            {computedEvents.map((event) => (
+              <li
+                key={event.id}
+                className="flex items-center justify-between gap-2 px-3.5 py-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-sm font-semibold text-ink">{event.title}</span>
+                    <span className="shrink-0 text-xs font-medium text-accent tabular-nums">
+                      {event.dayLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-muted tabular-nums">
+                    <span>{event.timeLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <MapPin className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{event.location}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{event.category}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onDeleteEvent(event.id)}
+                  aria-label={`Delete event ${event.title}`}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </div>
   );
@@ -276,7 +482,7 @@ interface MoreViewProps {
   state: FamilyState;
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
-  onResetDemo: () => void;
+  onClearAllData: () => void;
   apkControls: ApkControlsProps;
 }
 
@@ -284,12 +490,21 @@ export function MoreView({
   state,
   onOpenModule,
   onOpenDrive,
-  onResetDemo,
+  onClearAllData,
   apkControls,
 }: MoreViewProps) {
   const isOnline = useOnlineStatus();
   const isApk = isNativeAndroidApk();
+  const [confirmClear, setConfirmClear] = useState(false);
+
   const shoppingLeft = state.shopping.filter((s) => !s.checked).length;
+  const hasSavedItems =
+    state.tasks.length > 0 ||
+    state.events.length > 0 ||
+    state.shopping.length > 0 ||
+    state.announcements.length > 0 ||
+    state.activity.length > 0 ||
+    state.members.some((m) => Boolean(m.note));
 
   const links: Array<{
     id: QuickModule;
@@ -298,16 +513,37 @@ export function MoreView({
     icon: typeof MoonStar;
   }> = [
     {id: 'prayer', label: 'Prayer Times', desc: 'Daily schedule & next prayer', icon: MoonStar},
-    {id: 'events', label: 'Events', desc: `${state.events.length} upcoming gatherings`, icon: CalendarHeart},
-    {id: 'shopping', label: 'Shopping List', desc: `${shoppingLeft} items left to buy`, icon: ShoppingBasket},
-    {id: 'announcements', label: 'Announcements', desc: `${state.announcements.length} family notes`, icon: Megaphone},
+    {
+      id: 'events',
+      label: 'Events',
+      desc:
+        state.events.length > 0
+          ? `${state.events.length} scheduled`
+          : 'Schedule & manage events',
+      icon: CalendarHeart,
+    },
+    {
+      id: 'shopping',
+      label: 'Shopping List',
+      desc: shoppingLeft > 0 ? `${shoppingLeft} items left to buy` : 'Add groceries & items',
+      icon: ShoppingBasket,
+    },
+    {
+      id: 'announcements',
+      label: 'Family Notes',
+      desc:
+        state.announcements.length > 0
+          ? `${state.announcements.length} saved notes`
+          : 'Post reminders & notes',
+      icon: Megaphone,
+    },
   ];
 
   return (
     <div className="space-y-3">
       <section className="rounded-2xl border border-line bg-surface overflow-hidden">
         <div className="border-b border-line-subtle px-3.5 py-2.5">
-          <h2 className="text-xs font-semibold text-ink">Sections</h2>
+          <h2 className="text-xs font-semibold text-ink">Quick Menu</h2>
         </div>
         <ul className="divide-y divide-line-subtle">
           <li>
@@ -321,7 +557,9 @@ export function MoreView({
               </span>
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-ink">Family Drive</div>
-                <div className="text-xs text-ink-muted">View &amp; download PDFs, images &amp; files</div>
+                <div className="text-xs text-ink-muted">
+                  Browse &amp; download PDFs, photos &amp; files
+                </div>
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
             </button>
@@ -347,71 +585,64 @@ export function MoreView({
         </ul>
       </section>
 
-      {isApk && <ApkFeaturesSection {...apkControls} />}
+      {isApk ? (
+        <ApkFeaturesSection {...apkControls} onOpenDrive={onOpenDrive} />
+      ) : (
+        <section className="rounded-2xl border border-line bg-surface p-3.5">
+          <AppUpdateCard
+            appUpdate={apkControls.appUpdate}
+            onTriggerHaptic={apkControls.onTriggerHaptic}
+          />
+        </section>
+      )}
 
       <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-ink">App &amp; Offline Access</h2>
+          <h2 className="text-xs font-semibold text-ink">Storage &amp; Connection</h2>
           <span className="inline-flex items-center gap-1 text-xs text-ink-muted">
-            {isOnline ? <Wifi className="h-3.5 w-3.5 text-accent" /> : <WifiOff className="h-3.5 w-3.5 text-ink-muted" />}
+            {isOnline ? (
+              <Wifi className="h-3.5 w-3.5 text-accent" />
+            ) : (
+              <WifiOff className="h-3.5 w-3.5 text-ink-muted" />
+            )}
             {isOnline ? 'Online' : 'Offline'}
           </span>
         </div>
         <p className="text-xs text-ink-muted">
-          Saved locally on this device so your dashboard loads quickly even without a connection.
+          Your tasks, events, shopping items, and family notes are saved on this device.
         </p>
-        {!isApk && (
-          <div className="space-y-1.5">
+        {hasSavedItems && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                if (
-                  apkControls.appUpdate.status === 'available' &&
-                  apkControls.appUpdate.release
-                ) {
-                  apkControls.appUpdate.openPrompt();
-                } else {
-                  void apkControls.appUpdate.checkForUpdate({manual: true});
+                if (!confirmClear) {
+                  setConfirmClear(true);
+                  return;
                 }
+                onClearAllData();
+                setConfirmClear(false);
               }}
-              disabled={apkControls.appUpdate.status === 'checking'}
-              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer disabled:opacity-70"
+              className={`flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                confirmClear
+                  ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+                  : 'border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink'
+              }`}
             >
-              {apkControls.appUpdate.status === 'checking' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-              ) : (
-                <Download className="h-3.5 w-3.5 text-accent" />
-              )}
-              <span>
-                {apkControls.appUpdate.status === 'checking'
-                  ? 'Checking for updates…'
-                  : apkControls.appUpdate.status === 'available' &&
-                      apkControls.appUpdate.release
-                    ? `Update available (v${apkControls.appUpdate.release.version})`
-                    : 'Check for app updates'}
-              </span>
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{confirmClear ? 'Tap again to clear all saved items' : 'Clear saved data'}</span>
             </button>
-            {apkControls.appUpdate.status === 'up_to_date' && (
-              <p className="px-1 text-[11px] font-medium text-accent">
-                Up to date (v{apkControls.appUpdate.installedVersion})
-              </p>
+            {confirmClear && (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="min-h-[42px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink cursor-pointer"
+              >
+                Cancel
+              </button>
             )}
-            {apkControls.appUpdate.status === 'error' &&
-              apkControls.appUpdate.error && (
-                <p className="px-1 text-[11px] text-[#9b3d2b]" role="alert">
-                  {apkControls.appUpdate.error}
-                </p>
-              )}
           </div>
         )}
-        <button
-          type="button"
-          onClick={onResetDemo}
-          className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Reset sample data</span>
-        </button>
       </section>
     </div>
   );

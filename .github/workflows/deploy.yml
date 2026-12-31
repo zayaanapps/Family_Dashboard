@@ -9,18 +9,14 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
-    outputs:
-      pages_api_ready: ${{ steps.pages.outcome == 'success' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,14 +25,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Setup & auto-enable GitHub Pages
-        id: pages
-        if: github.event_name != 'pull_request'
-        continue-on-error: true
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - name: Install dependencies
         run: |
@@ -50,40 +38,17 @@ jobs:
         run: npm run lint
 
       - name: Build production web bundle
-        env:
-          DETECTED_BASE: ${{ steps.pages.outputs.base_path }}
         run: |
-          if [ -n "$DETECTED_BASE" ]; then
-            BASE_PATH="${DETECTED_BASE%/}/"
-          else
-            REPO_NAME="${GITHUB_REPOSITORY#*/}"
-            BASE_PATH="/${REPO_NAME}/"
-          fi
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          BASE_PATH="/${REPO_NAME}/"
           echo "Building with VITE_BASE_PATH=$BASE_PATH"
           VITE_BASE_PATH="$BASE_PATH" npm run build
           cp dist/index.html dist/404.html
 
-      - name: Upload Pages artifact
-        if: github.event_name != 'pull_request' && steps.pages.outcome == 'success'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-      - name: Fallback deploy to gh-pages branch if Pages API needs setup
-        if: github.event_name != 'pull_request' && steps.pages.outcome != 'success'
+      - name: Publish to gh-pages branch
+        if: github.event_name != 'pull_request'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_dir: ./dist
-
-  deploy:
-    if: github.event_name != 'pull_request' && needs.build.outputs.pages_api_ready == 'true'
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          force_orphan: false

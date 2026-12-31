@@ -8,9 +8,11 @@ import {
   HardDrive,
   Megaphone,
   MoonStar,
+  Plus,
   ShoppingBasket,
 } from 'lucide-react';
 import {getNextPrayer} from '../data/seed';
+import {computeEventTiming} from '../hooks/useFamilyState';
 import type {FamilyMember, FamilyState, NavTab, QuickModule} from '../types';
 import {Avatar} from './Avatar';
 
@@ -45,7 +47,13 @@ export function HomeDashboard({
   const memberMap = new Map(state.members.map((m) => [m.id, m]));
   const activeMember = memberMap.get(state.activeMemberId) ?? state.members[0];
   const pendingTasks = state.tasks.filter((t) => !t.completed);
-  const upcomingEvents = state.events.filter((e) => e.dayOffset >= 0);
+  const upcomingEvents = state.events
+    .map((e) => ({
+      ...e,
+      ...computeEventTiming(e.dateIso, e.dayOffset, e.dayLabel),
+    }))
+    .filter((e) => e.dayOffset >= 0)
+    .sort((a, b) => a.dayOffset - b.dayOffset);
   const shoppingLeft = state.shopping.filter((s) => !s.checked).length;
   const nextEvent = upcomingEvents[0];
   const nextPrayer = getNextPrayer(now);
@@ -75,35 +83,35 @@ export function HomeDashboard({
     {
       id: 'tasks',
       label: 'Tasks',
-      meta: `${pendingTasks.length} open`,
+      meta: pendingTasks.length > 0 ? `${pendingTasks.length} open` : 'None',
       icon: CheckSquare,
       iconClass: 'bg-[#e9eef6] text-[#2f5282]',
     },
     {
       id: 'calendar',
       label: 'Calendar',
-      meta: nextEvent ? nextEvent.dayLabel : 'Clear',
+      meta: nextEvent ? nextEvent.dayLabel : 'Empty',
       icon: CalendarDays,
       iconClass: 'bg-[#f4ece3] text-[#8a5724]',
     },
     {
       id: 'events',
       label: 'Events',
-      meta: `${upcomingEvents.length} soon`,
+      meta: upcomingEvents.length > 0 ? `${upcomingEvents.length} soon` : 'Add event',
       icon: CalendarHeart,
       iconClass: 'bg-[#f3e8ee] text-[#7c3d5b]',
     },
     {
       id: 'shopping',
       label: 'Shopping',
-      meta: `${shoppingLeft} left`,
+      meta: shoppingLeft > 0 ? `${shoppingLeft} left` : 'Add item',
       icon: ShoppingBasket,
       iconClass: 'bg-[#e8f1e6] text-[#3f6a36]',
     },
     {
       id: 'announcements',
-      label: 'Announcements',
-      meta: `${state.announcements.length} notes`,
+      label: 'Notes',
+      meta: state.announcements.length > 0 ? `${state.announcements.length} saved` : 'Add note',
       icon: Megaphone,
       iconClass: 'bg-[#eef0f2] text-[#45545c]',
     },
@@ -123,7 +131,7 @@ export function HomeDashboard({
 
   return (
     <div className="relative">
-      {/* Subtle full-view centered watermark background for the Home welcome page */}
+      {/* Subtle centered emblem watermark background */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 top-[52px] bottom-[60px] z-0 flex items-center justify-center overflow-hidden lg:left-56 lg:top-14 lg:bottom-0"
@@ -166,7 +174,13 @@ export function HomeDashboard({
 
         {/* Compact family members horizontal row */}
         <section aria-label="Family members">
-          <div className={state.members.length <= 3 ? 'grid grid-cols-3 gap-2' : 'no-scrollbar flex items-center gap-3 overflow-x-auto px-0.5 py-0.5'}>
+          <div
+            className={
+              state.members.length <= 3
+                ? 'grid grid-cols-3 gap-2'
+                : 'no-scrollbar flex items-center gap-3 overflow-x-auto px-0.5 py-0.5'
+            }
+          >
             {state.members.map((member) => {
               const isActive = member.id === state.activeMemberId;
               return (
@@ -211,7 +225,8 @@ export function HomeDashboard({
                   <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
                     {yearLabel}
                     <span className="mx-1.5" aria-hidden="true">·</span>
-                    Next prayer: <span className="font-medium text-ink">{nextPrayer.prayer.name}</span>{' '}
+                    Next prayer:{' '}
+                    <span className="font-medium text-ink">{nextPrayer.prayer.name}</span>{' '}
                     {nextPrayer.prayer.time}
                   </p>
                 </div>
@@ -276,10 +291,12 @@ export function HomeDashboard({
               )}
             </section>
 
-            {/* Quick-access 6-item grid */}
+            {/* Quick-access 6-item grid + Family Drive */}
             <section aria-label="Quick access">
               <div className="mb-1.5 flex items-center justify-between px-0.5">
-                <h2 className="text-xs font-semibold tracking-tight text-ink-muted">Quick Access</h2>
+                <h2 className="text-xs font-semibold tracking-tight text-ink-muted">
+                  Quick Access
+                </h2>
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {quickItems.map(({id, label, meta, icon: Icon, iconClass}) => (
@@ -318,7 +335,7 @@ export function HomeDashboard({
                     Family Drive
                   </span>
                   <span className="block truncate text-[11px] text-ink-soft">
-                    View &amp; download PDFs, images, and shared files
+                    Browse PDFs, photos, and shared folders
                   </span>
                 </span>
                 <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
@@ -327,21 +344,31 @@ export function HomeDashboard({
 
             {/* Compact checkable tasks preview */}
             <section
-              aria-label="Up next tasks"
+              aria-label="Tasks"
               className="overflow-hidden rounded-2xl border border-line/90 bg-surface/88 backdrop-blur-[2px]"
             >
               <div className="flex items-center justify-between border-b border-line-subtle px-3.5 py-2.5">
-                <h2 className="text-xs font-semibold text-ink">Up Next</h2>
+                <h2 className="text-xs font-semibold text-ink">Tasks</h2>
                 <button
                   type="button"
                   onClick={() => onSelectTab('tasks')}
                   className="text-xs font-medium text-accent hover:underline whitespace-nowrap cursor-pointer"
                 >
-                  All tasks
+                  {pendingTasks.length > 0 ? 'All tasks' : 'Add task'}
                 </button>
               </div>
               {pendingTasks.length === 0 ? (
-                <p className="px-3.5 py-4 text-xs text-ink-muted">All family tasks are done for today.</p>
+                <div className="flex items-center justify-between gap-3 px-3.5 py-3.5">
+                  <p className="text-xs text-ink-muted">No open tasks right now.</p>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('tasks')}
+                    className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl bg-accent-soft px-3 text-xs font-medium text-accent hover:bg-accent/15 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>New task</span>
+                  </button>
+                </div>
               ) : (
                 <ul className="divide-y divide-line-subtle">
                   {pendingTasks.slice(0, 3).map((task) => {
@@ -378,68 +405,90 @@ export function HomeDashboard({
             </section>
           </div>
 
-          {/* Secondary column: Recent activity + compact pinned note */}
+          {/* Secondary column: Notes + Recent activity */}
           <div className="space-y-3 lg:col-span-5">
+            <section
+              aria-label="Family notes"
+              className="rounded-2xl border border-line/90 bg-surface/88 px-3.5 py-3 backdrop-blur-[2px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold text-ink">Family Notes</h2>
+                <button
+                  type="button"
+                  onClick={() => onOpenModule('announcements')}
+                  className="text-xs font-medium text-accent hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  {state.announcements.length > 0 ? 'Manage' : 'Add note'}
+                </button>
+              </div>
+              {state.announcements[0] ? (
+                <>
+                  <p className="mt-1.5 text-[13px] font-semibold text-ink">
+                    {state.announcements[0].title}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
+                    {state.announcements[0].body}
+                  </p>
+                  <p className="mt-1.5 text-[11px] text-ink-soft tabular-nums">
+                    {memberMap.get(state.announcements[0].authorId)?.name ?? 'Family'}
+                    <span className="mx-1" aria-hidden="true">·</span>
+                    {state.announcements[0].timeLabel}
+                  </p>
+                </>
+              ) : (
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <p className="text-xs text-ink-muted">No family notes saved yet.</p>
+                  <button
+                    type="button"
+                    onClick={() => onOpenModule('announcements')}
+                    className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl bg-accent-soft px-3 text-xs font-medium text-accent hover:bg-accent/15 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add note</span>
+                  </button>
+                </div>
+              )}
+            </section>
+
             <section
               aria-label="Recent family activity"
               className="overflow-hidden rounded-2xl border border-line/90 bg-surface/88 backdrop-blur-[2px]"
             >
               <div className="flex items-center justify-between border-b border-line-subtle px-3.5 py-2.5">
                 <h2 className="text-xs font-semibold text-ink">Recent Activity</h2>
-                <span className="text-[11px] text-ink-soft tabular-nums">
-                  {state.activity.length} updates
-                </span>
+                {state.activity.length > 0 && (
+                  <span className="text-[11px] text-ink-soft tabular-nums">
+                    {state.activity.length} updates
+                  </span>
+                )}
               </div>
-              <ul className="divide-y divide-line-subtle">
-                {state.activity.slice(0, 5).map((item) => {
-                  const actor = memberMap.get(item.memberId) ?? state.members[0];
-                  return (
-                    <li key={item.id} className="flex items-start gap-2.5 px-3.5 py-2.5">
-                      <Avatar member={actor} size="xs" />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs leading-snug text-ink-muted">
-                          <span className="font-semibold text-ink">{actor.name}</span>{' '}
-                          {item.action}{' '}
-                          <span className="font-medium text-ink">{item.target}</span>
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-ink-soft tabular-nums">
-                          {item.timeLabel}
-                        </p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+              {state.activity.length === 0 ? (
+                <p className="px-3.5 py-3.5 text-xs text-ink-muted">
+                  Updates appear here as you add or check off tasks, shopping, and notes.
+                </p>
+              ) : (
+                <ul className="divide-y divide-line-subtle">
+                  {state.activity.slice(0, 5).map((item) => {
+                    const actor = memberMap.get(item.memberId) ?? state.members[0];
+                    return (
+                      <li key={item.id} className="flex items-start gap-2.5 px-3.5 py-2.5">
+                        <Avatar member={actor} size="xs" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs leading-snug text-ink-muted">
+                            <span className="font-semibold text-ink">{actor.name}</span>{' '}
+                            {item.action}{' '}
+                            <span className="font-medium text-ink">{item.target}</span>
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-ink-soft tabular-nums">
+                            {item.timeLabel}
+                          </p>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
-
-            {state.announcements[0] && (
-              <section
-                aria-label="Latest family note"
-                className="rounded-2xl border border-line/90 bg-surface/88 px-3.5 py-3 backdrop-blur-[2px]"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-xs font-semibold text-ink">Latest Announcement</h2>
-                  <button
-                    type="button"
-                    onClick={() => onOpenModule('announcements')}
-                    className="text-xs font-medium text-accent hover:underline whitespace-nowrap cursor-pointer"
-                  >
-                    View all
-                  </button>
-                </div>
-                <p className="mt-1.5 text-[13px] font-semibold text-ink">
-                  {state.announcements[0].title}
-                </p>
-                <p className="mt-0.5 text-xs leading-relaxed text-ink-muted">
-                  {state.announcements[0].body}
-                </p>
-                <p className="mt-1.5 text-[11px] text-ink-soft tabular-nums">
-                  {memberMap.get(state.announcements[0].authorId)?.name ?? 'Family'}
-                  <span className="mx-1" aria-hidden="true">·</span>
-                  {state.announcements[0].timeLabel}
-                </p>
-              </section>
-            )}
           </div>
         </div>
       </div>

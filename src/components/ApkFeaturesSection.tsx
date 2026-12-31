@@ -1,12 +1,14 @@
 import {
   Check,
   Download,
+  HardDrive,
   Loader2,
   Maximize2,
   Minimize2,
   RefreshCw,
   Share2,
   Smartphone,
+  Sparkles,
   Sun,
   Type,
   Vibrate,
@@ -14,7 +16,7 @@ import {
 import {useState} from 'react';
 import type {TextScale} from '../hooks/useAppPreferences';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
-import {LIVE_WEB_APP_URL} from '../utils/platform';
+import {formatApkSize, LIVE_WEB_APP_URL} from '../utils/platform';
 
 export interface ApkControlsProps {
   hapticsEnabled: boolean;
@@ -28,6 +30,8 @@ export interface ApkControlsProps {
   onToggleFullscreen: () => Promise<void>;
   onTriggerHaptic: () => void;
   appUpdate: AppUpdateState;
+  onOpenDrive?: () => void;
+  onCloseMenu?: () => void;
 }
 
 const TEXT_OPTIONS: Array<{id: TextScale; label: string}> = [
@@ -35,6 +39,121 @@ const TEXT_OPTIONS: Array<{id: TextScale; label: string}> = [
   {id: 'normal', label: 'Normal'},
   {id: 'large', label: 'Large'},
 ];
+
+interface AppUpdateCardProps {
+  appUpdate: AppUpdateState;
+  onTriggerHaptic?: () => void;
+  onCloseMenu?: () => void;
+}
+
+export function AppUpdateCard({
+  appUpdate,
+  onTriggerHaptic,
+  onCloseMenu,
+}: AppUpdateCardProps) {
+  const checkedLabel = appUpdate.lastCheckedAt
+    ? appUpdate.lastCheckedAt.toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : null;
+  const apkSize = formatApkSize(appUpdate.release?.apkSizeBytes);
+
+  return (
+    <div className="rounded-2xl border border-line bg-canvas/55 p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            {appUpdate.status === 'available' ? (
+              <Sparkles className="h-4 w-4" />
+            ) : (
+              <Smartphone className="h-4 w-4" />
+            )}
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold text-ink">App Updates</h3>
+            <p className="text-[11px] text-ink-soft tabular-nums">
+              {appUpdate.isApk
+                ? `Installed v${appUpdate.installedVersion}`
+                : `Latest build v${appUpdate.release?.version ?? appUpdate.installedVersion}`}
+              {checkedLabel ? ` · Checked ${checkedLabel}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            onTriggerHaptic?.();
+            void appUpdate.checkForUpdate({manual: true});
+          }}
+          disabled={appUpdate.status === 'checking' || appUpdate.isDownloading}
+          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 text-accent ${
+              appUpdate.status === 'checking' ? 'animate-spin' : ''
+            }`}
+          />
+          <span>{appUpdate.status === 'checking' ? 'Checking…' : 'Check'}</span>
+        </button>
+      </div>
+
+      {appUpdate.status === 'available' && appUpdate.release && (
+        <div className="rounded-xl border border-accent/25 bg-surface p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-accent">
+              Update v{appUpdate.release.version} ready
+            </span>
+            {apkSize && (
+              <span className="text-[11px] text-ink-soft tabular-nums">{apkSize}</span>
+            )}
+          </div>
+          {appUpdate.release.notes.length > 0 && (
+            <p className="line-clamp-2 text-[11px] leading-snug text-ink-muted">
+              {appUpdate.release.notes[0]}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onTriggerHaptic?.();
+              onCloseMenu?.();
+              appUpdate.openPrompt();
+            }}
+            className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-hover cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>
+              {appUpdate.hasNativeInstaller
+                ? 'Download & install inside app'
+                : 'Download APK'}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {appUpdate.status === 'up_to_date' && (
+        <p className="flex items-center gap-1.5 text-[11px] font-medium text-accent">
+          <Check className="h-3.5 w-3.5 shrink-0" />
+          <span>You’re on the latest version (v{appUpdate.installedVersion}).</span>
+        </p>
+      )}
+
+      {appUpdate.status === 'error' && appUpdate.error && (
+        <p className="text-[11px] text-[#9b3d2b]" role="alert">
+          {appUpdate.error}
+        </p>
+      )}
+
+      {appUpdate.status === 'idle' && (
+        <p className="text-[11px] text-ink-muted">
+          Tap Check to look for a newer Android APK release in-app.
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function ApkControlsContent({
   hapticsEnabled,
@@ -48,6 +167,8 @@ export function ApkControlsContent({
   onToggleFullscreen,
   onTriggerHaptic,
   appUpdate,
+  onOpenDrive,
+  onCloseMenu,
 }: ApkControlsProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,12 +184,11 @@ export function ApkControlsContent({
       try {
         await navigator.share({
           title: 'Family Dashboard',
-          text: 'Open our Family Dashboard web app:',
+          text: 'Open our Family Dashboard app:',
           url: LIVE_WEB_APP_URL,
         });
         return;
       } catch {
-        // User cancelled or share failed — fall through silently.
         return;
       }
     }
@@ -99,71 +219,53 @@ export function ApkControlsContent({
   };
 
   return (
-    <div className="space-y-2.5">
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            onTriggerHaptic();
-            if (appUpdate.status === 'available' && appUpdate.release) {
-              appUpdate.openPrompt();
-            } else {
-              void appUpdate.checkForUpdate({manual: true});
-            }
-          }}
-          disabled={appUpdate.status === 'checking'}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer disabled:opacity-70"
-        >
-          {appUpdate.status === 'checking' ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-          ) : (
-            <Download className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span className="whitespace-nowrap">
-            {appUpdate.status === 'checking'
-              ? 'Checking…'
-              : appUpdate.status === 'available' && appUpdate.release
-                ? `Update v${appUpdate.release.version}`
-                : 'Check update'}
-          </span>
-        </button>
+    <div className="space-y-3">
+      <AppUpdateCard
+        appUpdate={appUpdate}
+        onTriggerHaptic={onTriggerHaptic}
+        onCloseMenu={onCloseMenu}
+      />
+
+      {/* Quick Shortcuts */}
+      <div className={onOpenDrive ? 'grid grid-cols-3 gap-2' : 'grid grid-cols-2 gap-2'}>
+        {onOpenDrive && (
+          <button
+            type="button"
+            onClick={() => {
+              onTriggerHaptic();
+              onCloseMenu?.();
+              onOpenDrive();
+            }}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
+          >
+            <HardDrive className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="truncate">Drive</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void handleShare()}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
         >
-          <Share2 className="h-3.5 w-3.5 shrink-0" />
-          <span className="whitespace-nowrap">Share app</span>
+          <Share2 className="h-3.5 w-3.5 shrink-0 text-accent" />
+          <span className="truncate">Share</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleRefreshCache()}
+          disabled={refreshing}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer disabled:opacity-60"
+        >
+          {refreshing ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5 shrink-0 text-accent" />
+          )}
+          <span className="truncate">Reload</span>
         </button>
       </div>
 
-      {appUpdate.status === 'available' && appUpdate.release && (
-        <button
-          type="button"
-          onClick={() => {
-            onTriggerHaptic();
-            appUpdate.openPrompt();
-          }}
-          className="flex w-full items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-left text-xs text-accent transition-colors hover:bg-accent/15 cursor-pointer"
-        >
-          <span className="font-medium">
-            New version v{appUpdate.release.version} is ready
-          </span>
-          <span className="shrink-0 font-semibold underline">Install</span>
-        </button>
-      )}
-      {appUpdate.status === 'up_to_date' && (
-        <p className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-accent">
-          <Check className="h-3.5 w-3.5" />
-          <span>You’re up to date (v{appUpdate.installedVersion})</span>
-        </p>
-      )}
-      {appUpdate.status === 'error' && appUpdate.error && (
-        <p className="px-1 text-[11px] text-[#9b3d2b]" role="alert">
-          {appUpdate.error}
-        </p>
-      )}
-
+      {/* Device Controls */}
       <ul className="divide-y divide-line-subtle rounded-xl border border-line-subtle bg-canvas/40">
         <li>
           <button
@@ -279,23 +381,6 @@ export function ApkControlsContent({
             </div>
           </div>
         </li>
-
-        <li>
-          <button
-            type="button"
-            onClick={() => void handleRefreshCache()}
-            disabled={refreshing}
-            className="flex w-full min-h-[46px] items-center justify-between gap-3 px-3 py-2 text-left cursor-pointer disabled:opacity-60"
-          >
-            <span className="flex items-center gap-2.5 text-xs font-medium text-ink">
-              <RefreshCw
-                className={`h-4 w-4 text-ink-muted ${refreshing ? 'animate-spin' : ''}`}
-              />
-              <span>Reload fresh version</span>
-            </span>
-            <span className="text-[11px] text-ink-soft">Clear cache</span>
-          </button>
-        </li>
       </ul>
 
       {notice && (
@@ -304,14 +389,6 @@ export function ApkControlsContent({
           <span>{notice}</span>
         </p>
       )}
-
-      <p className="flex items-center justify-between px-1 text-[11px] text-ink-soft tabular-nums">
-        <span className="inline-flex items-center gap-1.5">
-          <Smartphone className="h-3.5 w-3.5" />
-          <span>Android App</span>
-        </span>
-        <span>v{appUpdate.installedVersion}</span>
-      </p>
     </div>
   );
 }
@@ -320,8 +397,10 @@ export function ApkFeaturesSection(props: ApkControlsProps) {
   return (
     <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-semibold text-ink">Android App Controls</h2>
-        <span className="text-[11px] text-ink-soft">APK menu</span>
+        <h2 className="text-xs font-semibold text-ink">App Menu &amp; Controls</h2>
+        <span className="text-[11px] text-ink-soft tabular-nums">
+          v{props.appUpdate.installedVersion}
+        </span>
       </div>
       <ApkControlsContent {...props} />
     </section>
