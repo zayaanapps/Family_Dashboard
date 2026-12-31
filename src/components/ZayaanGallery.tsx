@@ -76,7 +76,7 @@ function formatZayaanAgeOnDate(targetDate: Date): string | null {
   if (years > 0) parts.push(`${years}Y`);
   if (months > 0) parts.push(`${months}M`);
   if (days > 0 || parts.length === 0) parts.push(`${days}D`);
-  return `${parts.join(' ')} old`;
+  return `${parts.join(' ')} ago`;
 }
 
 interface GalleryTileProps {
@@ -94,7 +94,8 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
     thumbMode === 'sharp' ? sharpUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
   const isCompact = density === 'compact';
   const isCozy = density === 'cozy';
-  const ageOnDate = formatZayaanAgeOnDate(photo.capturedAt);
+  const ageOnDate =
+    photo.datePrecision === 'day' ? formatZayaanAgeOnDate(photo.capturedAt) : null;
 
   return (
     <button
@@ -564,9 +565,10 @@ export function ZayaanGallery() {
       ? filteredOrderedPhotos[lightboxIndex]
       : null;
 
-  const lightboxAge = activeLightboxPhoto
-    ? formatZayaanAgeOnDate(activeLightboxPhoto.capturedAt)
-    : null;
+  const lightboxAge =
+    activeLightboxPhoto && activeLightboxPhoto.datePrecision === 'day'
+      ? formatZayaanAgeOnDate(activeLightboxPhoto.capturedAt)
+      : null;
 
   return (
     <div ref={galleryTopRef} className="scroll-mt-14 space-y-2.5 sm:space-y-3">
@@ -760,7 +762,11 @@ export function ZayaanGallery() {
 
           {pageGroups.map((group) => {
             const firstPhoto = group.photos[0];
-            const zayaanAge = firstPhoto ? formatZayaanAgeOnDate(firstPhoto.capturedAt) : null;
+            const isExactDay = group.datePrecision === 'day';
+            const zayaanAge =
+              isExactDay && firstPhoto
+                ? formatZayaanAgeOnDate(firstPhoto.capturedAt)
+                : null;
             const daySource = firstPhoto?.dateSource ?? 'drive';
 
             return (
@@ -786,10 +792,12 @@ export function ZayaanGallery() {
                         )}
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
-                        <span className="inline-flex items-center gap-1 font-medium text-accent">
-                          <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
-                          {group.relativeLabel}
-                        </span>
+                        {isExactDay && (
+                          <span className="inline-flex items-center gap-1 font-medium text-accent">
+                            <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
+                            {group.relativeLabel}
+                          </span>
+                        )}
                         <span
                           className={`rounded border px-1.5 py-px text-[9.5px] font-medium leading-tight ${DATE_SOURCE_STYLES[daySource]}`}
                         >
@@ -879,12 +887,21 @@ export function ZayaanGallery() {
           hideSourceMeta
           subtitle={[
             lightboxAge,
-            activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
-              day: 'numeric',
-              month: 'short',
-              year: 'numeric',
-            }),
-            formatRelativeAge(activeLightboxPhoto.capturedAt, now),
+            activeLightboxPhoto.datePrecision === 'month'
+              ? activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
+                  month: 'long',
+                  year: 'numeric',
+                })
+              : activeLightboxPhoto.datePrecision === 'year'
+                ? String(activeLightboxPhoto.capturedAt.getFullYear())
+                : activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  }),
+            activeLightboxPhoto.datePrecision === 'day'
+              ? formatRelativeAge(activeLightboxPhoto.capturedAt, now)
+              : null,
             DATE_SOURCE_LABELS[activeLightboxPhoto.dateSource],
           ]
             .filter(Boolean)

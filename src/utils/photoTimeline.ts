@@ -1,11 +1,13 @@
 import type {DriveFileItem} from '../services/driveService';
 
 export type DateSource = 'exif' | 'filename' | 'folder' | 'drive';
+export type DatePrecision = 'day' | 'month' | 'year';
 
 export interface TimelinePhoto {
   file: DriveFileItem;
   capturedAt: Date;
   dateSource: DateSource;
+  datePrecision: DatePrecision;
   dayKey: string;
   monthKey: string;
   monthLabel: string;
@@ -19,6 +21,7 @@ export interface TimelineDayGroup {
   monthKey: string;
   monthLabel: string;
   folderSummary: string;
+  datePrecision: DatePrecision;
   photos: TimelinePhoto[];
 }
 
@@ -54,6 +57,46 @@ const MONTH_NAMES: Record<string, number> = {
   dec: 11,
   december: 11,
 };
+
+const BANGLA_DIGITS: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+const BANGLA_MONTH_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/জানুয়ারি|জানুয়ারী|জানুয়ারি|জানুয়ারী/g, 'january'],
+  [/ফেব্রুয়ারি|ফেব্রুয়ারী|ফেব্রুয়ারি|ফেব্রুয়ারী/g, 'february'],
+  [/মার্চ/g, 'march'],
+  [/এপ্রিল/g, 'april'],
+  [/জুন/g, 'june'],
+  [/জুলাই/g, 'july'],
+  [/আগস্ট|অগাস্ট/g, 'august'],
+  [/সেপ্টেম্বর/g, 'september'],
+  [/অক্টোবর/g, 'october'],
+  [/নভেম্বর/g, 'november'],
+  [/ডিসেম্বর/g, 'december'],
+  [/(?<![\u0980-\u09FF])মে(?![\u0980-\u09FF])/g, 'may'],
+];
+
+function normalizeDateText(text: string): string {
+  let normalized = text
+    .normalize('NFC')
+    .replace(/[০-৯]/g, (digit) => BANGLA_DIGITS[digit] ?? digit)
+    .replace(/(\d+)\s*(?:ই|শে|লা|রা|ঠা|তম)(?=[\s,.\-_/]|$)/g, '$1');
+
+  for (const [pattern, replacement] of BANGLA_MONTH_REPLACEMENTS) {
+    normalized = normalized.replace(pattern, replacement);
+  }
+  return normalized;
+}
 
 function makeSafeLocalDate(
   year: number,
@@ -103,7 +146,8 @@ function parseExifTime(raw?: string): Date | null {
   return makeSafeLocalDate(year, month, day, hour, min, sec);
 }
 
-function parseDateFromFileName(text: string): Date | null {
+function parseDateFromFileName(rawText: string): Date | null {
+  const text = normalizeDateText(rawText);
   // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HH:MM:SS / HH.MM.SS / HHMMSS
   const ymd = text.match(
     /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:.\-]?([0-5]\d)[:.\-]?([0-5]\d))?(?!\d)/,
@@ -129,25 +173,39 @@ function parseDateFromFileName(text: string): Date | null {
     if (parsed) return parsed;
   }
 
-  // 3. Named month with day & year ("12 Apr 2025", "Apr 12 2025", "12-April-2025")
+  // 2b. DD-MM-YY / DD.MM.YY / DD/MM/YY (e.g. 21-12-26)
+  const dmyShort = text.match(
+    /(?:^|[^\d])(0?[1-9]|[12]\d|3[01])[-_.\/](0?[1-9]|1[0-2])[-_.\/](\d{2})(?!\d)/,
+  );
+  if (dmyShort) {
+    const yr = 2000 + Number(dmyShort[3]);
+    const parsed = makeSafeLocalDate(yr, Number(dmyShort[2]) - 1, Number(dmyShort[1]));
+    if (parsed) return parsed;
+  }
+
+  // 3. Named month with day & year ("12 Apr 2025", "21st Dec 2026", "Apr 12th, 2025", "12-April-26")
   const dMonthY = text.match(
-    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])[\s\-_,]+([a-zA-Z]{3,9})[\s\-_,]+(20\d{2})(?!\d)/,
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]+([a-zA-Z]{3,9})[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
   );
   if (dMonthY) {
     const mIdx = MONTH_NAMES[dMonthY[2].toLowerCase()];
     if (mIdx !== undefined) {
-      const parsed = makeSafeLocalDate(Number(dMonthY[3]), mIdx, Number(dMonthY[1]));
+      const rawYear = Number(dMonthY[3]);
+      const fullYear = rawYear < 100 ? 2000 + rawYear : rawYear;
+      const parsed = makeSafeLocalDate(fullYear, mIdx, Number(dMonthY[1]));
       if (parsed) return parsed;
     }
   }
 
   const monthDY = text.match(
-    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])[\s\-_,]+(20\d{2})(?!\d)/,
+    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
   );
   if (monthDY) {
     const mIdx = MONTH_NAMES[monthDY[1].toLowerCase()];
     if (mIdx !== undefined) {
-      const parsed = makeSafeLocalDate(Number(monthDY[3]), mIdx, Number(monthDY[2]));
+      const rawYear = Number(monthDY[3]);
+      const fullYear = rawYear < 100 ? 2000 + rawYear : rawYear;
+      const parsed = makeSafeLocalDate(fullYear, mIdx, Number(monthDY[2]));
       if (parsed) return parsed;
     }
   }
@@ -220,7 +278,7 @@ function parseDayMonthWithoutYear(
   text: string,
 ): {monthZeroBased: number; day: number} | null {
   const dMonth = text.match(
-    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])[\s\-_,]+([a-zA-Z]{3,9})(?:[^\w]|$)/,
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]+([a-zA-Z]{3,9})(?:[^\w]|$)/i,
   );
   if (dMonth) {
     const mIdx = MONTH_NAMES[dMonth[2].toLowerCase()];
@@ -230,7 +288,7 @@ function parseDayMonthWithoutYear(
   }
 
   const monthD = text.match(
-    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])(?!\d)/,
+    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?!\d)/i,
   );
   if (monthD) {
     const mIdx = MONTH_NAMES[monthD[1].toLowerCase()];
@@ -265,24 +323,41 @@ function getDriveFallbackDate(file: DriveFileItem): Date | null {
 function parseDateFromFolderPath(
   folderPath: string | undefined,
   driveDate: Date | null,
-): Date | null {
+): {date: Date; source: DateSource; precision: DatePrecision} | null {
   if (!folderPath) return null;
   const segments = folderPath
     .split('›')
-    .map((s) => s.trim())
+    .map((s) => normalizeDateText(s.trim()))
     .filter(Boolean);
   if (segments.length === 0) return null;
 
   // Walk from deepest subfolder up to parent folders so specific folder dates win.
   const deepestFirst = [...segments].reverse();
 
-  // 1. Full date in any folder name ("12 Nov 2025", "2025-11-12", "12-11-2025", etc.)
+  // 1. Full date in any folder name ("12 Nov 2025", "21st Dec 2026", "2025-11-12", "12-11-2025", etc.)
   for (const seg of deepestFirst) {
     const full = parseDateFromFileName(seg);
-    if (full) return full;
+    if (full) {
+      return {date: full, source: 'folder', precision: 'day'};
+    }
   }
 
-  // 2. Month + Year in any folder name ("November 2025", "Nov 2025", "2025-11", "11-2025")
+  // 2. Parent folder has a year + child folder has day+month (e.g., "2026 › 21st Dec")
+  const parentYear =
+    deepestFirst.map(parseYearFromText).find((y): y is number => y !== null) ?? null;
+  if (parentYear !== null) {
+    for (const seg of deepestFirst) {
+      const dm = parseDayMonthWithoutYear(seg);
+      if (dm) {
+        const parsed = makeSafeLocalDate(parentYear, dm.monthZeroBased, dm.day);
+        if (parsed) {
+          return {date: parsed, source: 'folder', precision: 'day'};
+        }
+      }
+    }
+  }
+
+  // 3. Month + Year in any folder name ("November 2025", "Nov 2025", "2025-11", "11-2025")
   for (const seg of deepestFirst) {
     const my = parseMonthYearFromText(seg);
     if (my) {
@@ -291,24 +366,18 @@ function parseDateFromFolderPath(
         driveDate.getFullYear() === my.year &&
         driveDate.getMonth() === my.monthZeroBased
       ) {
-        return driveDate;
+        // Upload date already falls in this folder month — label honestly as upload date.
+        return {date: driveDate, source: 'drive', precision: 'day'};
       }
       const parsed = makeSafeLocalDate(my.year, my.monthZeroBased, 1);
-      if (parsed) return parsed;
+      if (parsed) {
+        return {date: parsed, source: 'folder', precision: 'month'};
+      }
     }
   }
 
-  // 3. Parent folder has a year (e.g., "2025 › 12 Nov" or "2025 › November")
-  const parentYear =
-    deepestFirst.map(parseYearFromText).find((y): y is number => y !== null) ?? null;
+  // 4. Parent folder has a year + child folder has month name (e.g., "2026 › December")
   if (parentYear !== null) {
-    for (const seg of deepestFirst) {
-      const dm = parseDayMonthWithoutYear(seg);
-      if (dm) {
-        const parsed = makeSafeLocalDate(parentYear, dm.monthZeroBased, dm.day);
-        if (parsed) return parsed;
-      }
-    }
     for (const seg of deepestFirst) {
       const mIdx = parseMonthNameOnly(seg);
       if (mIdx !== null) {
@@ -317,45 +386,53 @@ function parseDateFromFolderPath(
           driveDate.getFullYear() === parentYear &&
           driveDate.getMonth() === mIdx
         ) {
-          return driveDate;
+          return {date: driveDate, source: 'drive', precision: 'day'};
         }
         const parsed = makeSafeLocalDate(parentYear, mIdx, 1);
-        if (parsed) return parsed;
+        if (parsed) {
+          return {date: parsed, source: 'folder', precision: 'month'};
+        }
       }
     }
-    // Year-only folder: keep exact upload date if it already falls in that year.
+    // Year-only folder: keep exact upload date if it already falls in that year (honestly labeled 'drive').
     if (driveDate && driveDate.getFullYear() === parentYear) {
-      return driveDate;
+      return {date: driveDate, source: 'drive', precision: 'day'};
     }
     const yearDate = makeSafeLocalDate(parentYear, 0, 1);
-    if (yearDate) return yearDate;
+    if (yearDate) {
+      return {date: yearDate, source: 'folder', precision: 'year'};
+    }
   }
 
   return null;
 }
 
-export function resolvePhotoDate(file: DriveFileItem): {date: Date; source: DateSource} {
+export function resolvePhotoDate(file: DriveFileItem): {
+  date: Date;
+  source: DateSource;
+  precision: DatePrecision;
+} {
   const exif = parseExifTime(file.imageMediaMetadata?.time);
   if (exif) {
-    return {date: exif, source: 'exif'};
+    return {date: exif, source: 'exif', precision: 'day'};
   }
 
   const fromName = parseDateFromFileName(file.name);
   if (fromName) {
-    return {date: fromName, source: 'filename'};
+    return {date: fromName, source: 'filename', precision: 'day'};
   }
 
   const driveDate = getDriveFallbackDate(file);
   const fromFolder = parseDateFromFolderPath(file.folderPath, driveDate);
   if (fromFolder) {
-    return {date: fromFolder, source: 'folder'};
+    return fromFolder;
   }
 
   if (driveDate) {
-    return {date: driveDate, source: 'drive'};
+    return {date: driveDate, source: 'drive', precision: 'day'};
   }
 
-  return {date: new Date(), source: 'drive'};
+  return {date: new Date(), source: 'drive', precision: 'day'};
 }
 
 export function toDayKey(d: Date): string {
@@ -430,14 +507,21 @@ export function formatRelativeAge(targetDate: Date, nowInput = new Date()): stri
 
 export function buildTimelinePhotos(files: DriveFileItem[]): TimelinePhoto[] {
   return files.map((file) => {
-    const {date, source} = resolvePhotoDate(file);
+    const {date, source, precision} = resolvePhotoDate(file);
     const segments = (file.folderPath || '').split('›').map((s) => s.trim()).filter(Boolean);
     const folderName = segments[segments.length - 1] || 'Habibullah Zayaan';
+    const dayKey =
+      precision === 'day'
+        ? toDayKey(date)
+        : precision === 'month'
+          ? `${toMonthKey(date)}-month`
+          : `${date.getFullYear()}-year`;
     return {
       file,
       capturedAt: date,
       dateSource: source,
-      dayKey: toDayKey(date),
+      datePrecision: precision,
+      dayKey,
       monthKey: toMonthKey(date),
       monthLabel: date.toLocaleDateString(undefined, {month: 'short', year: 'numeric'}),
       folderName,
@@ -475,19 +559,33 @@ export function groupTimelinePhotos(
     if (existingGroup) {
       existingGroup.photos.push(item);
     } else {
-      const dateLabel = item.capturedAt.toLocaleDateString(undefined, {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
+      const dateLabel =
+        item.datePrecision === 'month'
+          ? item.capturedAt.toLocaleDateString(undefined, {
+              month: 'long',
+              year: 'numeric',
+            })
+          : item.datePrecision === 'year'
+            ? String(item.capturedAt.getFullYear())
+            : item.capturedAt.toLocaleDateString(undefined, {
+                weekday: 'short',
+                day: 'numeric',
+                month: 'short',
+                year: 'numeric',
+              });
       groupsMap.set(item.dayKey, {
         dayKey: item.dayKey,
         dateLabel,
-        relativeLabel: formatRelativeAge(item.capturedAt, now),
+        relativeLabel:
+          item.datePrecision === 'day'
+            ? formatRelativeAge(item.capturedAt, now)
+            : item.datePrecision === 'month'
+              ? item.capturedAt.toLocaleDateString(undefined, {month: 'long', year: 'numeric'})
+              : String(item.capturedAt.getFullYear()),
         monthKey: item.monthKey,
         monthLabel: item.monthLabel,
         folderSummary: item.folderName,
+        datePrecision: item.datePrecision,
         photos: [item],
       });
     }
