@@ -58,7 +58,17 @@ jobs:
             "appName": "Family Dashboard",
             "webDir": "dist",
             "server": {
-              "androidScheme": "https"
+              "url": "https://zayaanapps.github.io/Family_Dashboard/",
+              "cleartext": false,
+              "androidScheme": "https",
+              "allowNavigation": [
+                "zayaanapps.github.io",
+                "*.firebaseapp.com",
+                "accounts.google.com",
+                "*.googleapis.com",
+                "*.googleusercontent.com",
+                "drive.google.com"
+              ]
             }
           }
           EOF
