@@ -1,4 +1,4 @@
-name: Build & Deploy Family Dashboard PWA
+name: Build & Deploy Family Dashboard Web App
 
 on:
   push:
@@ -49,7 +49,7 @@ jobs:
       - name: Type check
         run: npm run lint
 
-      - name: Build production PWA bundle
+      - name: Build production web bundle
         env:
           DETECTED_BASE: ${{ steps.pages.outputs.base_path }}
         run: |

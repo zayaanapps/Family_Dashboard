@@ -20,7 +20,6 @@ import type {FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {ApkFeaturesSection, type ApkControlsProps} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
-import {PWAInstallButton} from './PWAInstallButton';
 
 interface FamilyViewProps {
   state: FamilyState;
@@ -361,7 +360,6 @@ export function MoreView({
         <p className="text-xs text-ink-muted">
           Saved locally on this device so your dashboard loads quickly even without a connection.
         </p>
-        <PWAInstallButton variant="row" />
         {!isApk && (
           <div className="space-y-1.5">
             <button

@@ -1,6 +1,5 @@
 import {CalendarDays, CheckSquare, Home, Menu, Users} from 'lucide-react';
 import type {NavTab} from '../types';
-import {PWAInstallButton} from './PWAInstallButton';
 
 interface SideNavProps {
   activeTab: NavTab;
@@ -66,8 +65,7 @@ export function SideNav({activeTab, familyName, pendingCount, onSelect}: SideNav
       </nav>
 
       <div className="border-t border-line-subtle p-3">
-        <PWAInstallButton variant="row" />
-        <p className="mt-2 px-1 text-[11px] text-ink-soft">Family &amp; Life</p>
+        <p className="px-1 text-[11px] text-ink-soft">Family &amp; Life</p>
       </div>
     </aside>
   );

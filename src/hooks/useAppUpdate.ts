@@ -183,15 +183,6 @@ export function useAppUpdate(): AppUpdateState {
       setError(null);
       setInstallError(null);
 
-      if (manual && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-        try {
-          const regs = await navigator.serviceWorker.getRegistrations();
-          await Promise.all(regs.map((reg) => reg.update()));
-        } catch {
-          // Non-fatal.
-        }
-      }
-
       try {
         const res = await fetch(APK_LATEST_RELEASE_API_URL, {
           cache: 'no-store',

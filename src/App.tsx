@@ -8,7 +8,6 @@ import {BottomSheet} from './components/BottomSheet';
 import {DriveBrowser} from './components/DriveBrowser';
 import {HomeDashboard} from './components/HomeDashboard';
 import {OfflineIndicator} from './components/OfflineIndicator';
-import {PWAInstallButton} from './components/PWAInstallButton';
 import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
@@ -150,7 +149,6 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <PWAInstallButton variant="icon" />
               {isApk && (
                 <button
                   type="button"
