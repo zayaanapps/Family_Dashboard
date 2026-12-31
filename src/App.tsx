@@ -221,7 +221,7 @@ export default function App() {
           {driveSection === 'drive' ? (
             <DriveBrowser onOpenZayaanGallery={openZayaanGallery} />
           ) : driveSection === 'gallery' ? (
-            <ZayaanGallery onOpenDrive={openDrive} />
+            <ZayaanGallery />
           ) : (
             <>
               {activeTab === 'home' && (

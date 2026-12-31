@@ -371,26 +371,25 @@ export function toMonthKey(d: Date): string {
   return `${y}-${m}`;
 }
 
-export function formatRelativeAge(targetDate: Date, nowInput = new Date()): string {
+export function calculateCalendarAge(
+  startDate: Date,
+  endDate: Date,
+): {years: number; months: number; days: number; totalDays: number} {
   const start = new Date(
-    targetDate.getFullYear(),
-    targetDate.getMonth(),
-    targetDate.getDate(),
+    startDate.getFullYear(),
+    startDate.getMonth(),
+    startDate.getDate(),
   );
   const end = new Date(
-    nowInput.getFullYear(),
-    nowInput.getMonth(),
-    nowInput.getDate(),
+    endDate.getFullYear(),
+    endDate.getMonth(),
+    endDate.getDate(),
   );
 
-  const diffDays = Math.round((end.getTime() - start.getTime()) / 86_400_000);
-  if (diffDays < 0) {
-    const ahead = Math.abs(diffDays);
-    return ahead === 1 ? 'Tomorrow' : `In ${ahead} days`;
+  const totalDays = Math.round((end.getTime() - start.getTime()) / 86_400_000);
+  if (totalDays <= 0) {
+    return {years: 0, months: 0, days: 0, totalDays};
   }
-  if (diffDays === 0) return 'Today';
-  if (diffDays === 1) return 'Yesterday (1 day ago)';
-  if (diffDays < 30) return `${diffDays} days ago`;
 
   let years = end.getFullYear() - start.getFullYear();
   let months = end.getMonth() - start.getMonth();
@@ -399,22 +398,34 @@ export function formatRelativeAge(targetDate: Date, nowInput = new Date()): stri
   if (days < 0) {
     months -= 1;
     const prevMonthLastDay = new Date(end.getFullYear(), end.getMonth(), 0).getDate();
-    days += prevMonthLastDay;
+    days = end.getDate() + Math.max(0, prevMonthLastDay - start.getDate());
   }
+
   if (months < 0) {
     years -= 1;
     months += 12;
   }
 
-  if (years >= 1) {
-    const yrPart = `${years} yr${years > 1 ? 's' : ''}`;
-    const moPart = months > 0 ? `, ${months} mo` : '';
-    return `${yrPart}${moPart} ago`;
-  }
+  return {years, months, days, totalDays};
+}
 
-  const moPart = `${months} month${months > 1 ? 's' : ''}`;
-  const dayPart = days > 0 ? `, ${days} day${days > 1 ? 's' : ''}` : '';
-  return `${moPart}${dayPart} ago`;
+export function formatRelativeAge(targetDate: Date, nowInput = new Date()): string {
+  const {years, months, days, totalDays} = calculateCalendarAge(targetDate, nowInput);
+
+  if (totalDays < 0) {
+    const ahead = Math.abs(totalDays);
+    return ahead === 1 ? 'Tomorrow' : `In ${ahead} days`;
+  }
+  if (totalDays === 0) return 'Today';
+  if (totalDays === 1) return 'Yesterday';
+  if (totalDays < 30 && years === 0 && months === 0) return `${totalDays} days ago`;
+
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years} yr${years > 1 ? 's' : ''}`);
+  if (months > 0) parts.push(`${months} mo`);
+  if (days > 0) parts.push(`${days} day${days > 1 ? 's' : ''}`);
+
+  return parts.length > 0 ? `${parts.join(', ')} ago` : 'Today';
 }
 
 export function buildTimelinePhotos(files: DriveFileItem[]): TimelinePhoto[] {

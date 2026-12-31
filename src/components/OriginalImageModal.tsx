@@ -25,6 +25,7 @@ interface OriginalImageModalProps {
   subtitle?: string;
   index?: number;
   total?: number;
+  hideSourceMeta?: boolean;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -37,6 +38,7 @@ export function OriginalImageModal({
   subtitle,
   index,
   total,
+  hideSourceMeta = false,
   onPrev,
   onNext,
   onClose,
@@ -296,7 +298,7 @@ export function OriginalImageModal({
             )}
             <span className="hidden sm:inline">Original</span>
           </button>
-          {file.webViewLink && (
+          {!hideSourceMeta && file.webViewLink && (
             <a
               href={file.webViewLink}
               target="_blank"
@@ -398,13 +400,15 @@ export function OriginalImageModal({
       {/* Bottom metadata bar */}
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-black/85 px-3.5 py-2.5 text-[11px] text-white/75 backdrop-blur-md pb-safe">
         <div className="flex min-w-0 items-center gap-2 truncate">
-          {file.folderPath && (
+          {!hideSourceMeta && file.folderPath && (
             <span className="inline-flex min-w-0 items-center gap-1 truncate text-white/85">
               <Folder className="h-3.5 w-3.5 shrink-0 text-[#f2b705]" />
               <span className="truncate">{file.folderPath}</span>
             </span>
           )}
-          {file.folderPath && metaParts.length > 0 && <span aria-hidden="true">·</span>}
+          {!hideSourceMeta && file.folderPath && metaParts.length > 0 && (
+            <span aria-hidden="true">·</span>
+          )}
           <span className="truncate tabular-nums">{metaParts.join(' · ')}</span>
         </div>
 

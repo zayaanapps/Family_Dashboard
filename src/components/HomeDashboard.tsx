@@ -1,5 +1,6 @@
 import {HardDrive, Images, LayoutGrid, Users} from 'lucide-react';
 import type {FamilyState, NavTab} from '../types';
+import {calculateCalendarAge} from '../utils/photoTimeline';
 
 const WELCOME_PHOTO = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
 const BIRTH_DATE = new Date(2025, 10, 12); // 12 November 2025
@@ -12,43 +13,6 @@ interface HomeDashboardProps {
   onOpenZayaanGallery: () => void;
 }
 
-function calculateAge(
-  birthDate: Date,
-  currentDate: Date,
-): {years: number; months: number; days: number} {
-  const start = new Date(
-    birthDate.getFullYear(),
-    birthDate.getMonth(),
-    birthDate.getDate(),
-  );
-  const end = new Date(
-    currentDate.getFullYear(),
-    currentDate.getMonth(),
-    currentDate.getDate(),
-  );
-
-  if (end <= start) {
-    return {years: 0, months: 0, days: 0};
-  }
-
-  let years = end.getFullYear() - start.getFullYear();
-  let months = end.getMonth() - start.getMonth();
-  let days = end.getDate() - start.getDate();
-
-  if (days < 0) {
-    const prevMonthDays = new Date(end.getFullYear(), end.getMonth(), 0).getDate();
-    days += prevMonthDays;
-    months -= 1;
-  }
-
-  if (months < 0) {
-    months += 12;
-    years -= 1;
-  }
-
-  return {years, months, days};
-}
-
 export function HomeDashboard({
   state,
   now,
@@ -56,7 +20,7 @@ export function HomeDashboard({
   onOpenDrive,
   onOpenZayaanGallery,
 }: HomeDashboardProps) {
-  const {years, months, days} = calculateAge(BIRTH_DATE, now);
+  const {years, months, days} = calculateCalendarAge(BIRTH_DATE, now);
 
   const menuItems = [
     {

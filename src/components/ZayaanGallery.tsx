@@ -1,24 +1,17 @@
 import {
-  ArrowDownUp,
   ArrowUp,
   Calendar,
-  Camera,
-  Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
-  ExternalLink,
-  Folder,
-  FolderOpen,
   Grid2x2,
   Grid3x3,
-  HardDrive,
   Image as ImageIcon,
   Images,
   Loader2,
   LogOut,
   RefreshCw,
-  Search,
   Sparkles,
-  X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -26,7 +19,6 @@ import {
   DEFAULT_DRIVE_FOLDER_ID,
   discoverFolderChoices,
   DriveApiError,
-  formatFileSize,
   getSharpThumbnailUrl,
   loadSavedZayaanFolder,
   saveZayaanFolder,
@@ -39,30 +31,30 @@ import {
   googleSignIn,
   googleSignOut,
   initGoogleAuth,
-  type GoogleAccountProfile,
 } from '../services/googleAuth';
 import {
   buildTimelinePhotos,
+  calculateCalendarAge,
   formatRelativeAge,
   groupTimelinePhotos,
   type DateSource,
   type TimelinePhoto,
 } from '../utils/photoTimeline';
 import {isNativeAndroidApk} from '../utils/platform';
-import {BottomSheet} from './BottomSheet';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
 
 const ZAYAAN_PORTRAIT = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
 const ZAYAAN_BIRTH_DATE = new Date(2025, 10, 12); // 12 November 2025
+const PHOTOS_PER_PAGE = 50;
 
 type GridDensity = 'cozy' | 'balanced' | 'compact';
 
 const DATE_SOURCE_LABELS: Record<DateSource, string> = {
   exif: 'Camera date',
-  filename: 'File name',
-  folder: 'Folder name',
-  drive: 'Upload date',
+  filename: 'File date',
+  folder: 'Album date',
+  drive: 'Added date',
 };
 
 const DATE_SOURCE_STYLES: Record<DateSource, string> = {
@@ -73,46 +65,18 @@ const DATE_SOURCE_STYLES: Record<DateSource, string> = {
 };
 
 function formatZayaanAgeOnDate(targetDate: Date): string | null {
-  const start = new Date(
-    ZAYAAN_BIRTH_DATE.getFullYear(),
-    ZAYAAN_BIRTH_DATE.getMonth(),
-    ZAYAAN_BIRTH_DATE.getDate(),
+  const {years, months, days, totalDays} = calculateCalendarAge(
+    ZAYAAN_BIRTH_DATE,
+    targetDate,
   );
-  const end = new Date(
-    targetDate.getFullYear(),
-    targetDate.getMonth(),
-    targetDate.getDate(),
-  );
-  if (end < start) return null;
+  if (totalDays < 0) return null;
+  if (totalDays === 0) return 'Birth day';
 
-  const diffDays = Math.round((end.getTime() - start.getTime()) / 86_400_000);
-  if (diffDays === 0) return 'Birth day';
-
-  let years = end.getFullYear() - start.getFullYear();
-  let months = end.getMonth() - start.getMonth();
-  let days = end.getDate() - start.getDate();
-
-  if (days < 0) {
-    months -= 1;
-    const prevMonthDays = new Date(end.getFullYear(), end.getMonth(), 0).getDate();
-    days += prevMonthDays;
-  }
-  if (months < 0) {
-    years -= 1;
-    months += 12;
-  }
-
-  if (years > 0) {
-    return months > 0 ? `${years}Y ${months}M old` : `${years}Y old`;
-  }
-  if (months > 0) {
-    return days > 0 ? `${months}M ${days}D old` : `${months}M old`;
-  }
-  return `${days}D old`;
-}
-
-interface ZayaanGalleryProps {
-  onOpenDrive?: () => void;
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years}Y`);
+  if (months > 0) parts.push(`${months}M`);
+  if (days > 0 || parts.length === 0) parts.push(`${days}D`);
+  return `${parts.join(' ')} old`;
 }
 
 interface GalleryTileProps {
@@ -128,15 +92,15 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
   const rawUrl = photo.file.thumbnailLink;
   const activeSrc =
     thumbMode === 'sharp' ? sharpUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
-  const sizeStr = formatFileSize(photo.file.size);
   const isCompact = density === 'compact';
   const isCozy = density === 'cozy';
+  const ageOnDate = formatZayaanAgeOnDate(photo.capturedAt);
 
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={`${photo.file.name}, ${photo.capturedAt.toLocaleDateString()}`}
+      aria-label={`Photo from ${photo.capturedAt.toLocaleDateString()}`}
       className={`group flex w-full flex-col overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
         isCompact
           ? 'rounded-lg border border-line/80 bg-surface active:scale-[0.97]'
@@ -151,7 +115,7 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
         {activeSrc ? (
           <img
             src={activeSrc}
-            alt={photo.file.name}
+            alt="Habibullah Zayaan"
             loading="lazy"
             referrerPolicy="no-referrer"
             onError={() => {
@@ -164,50 +128,24 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
             className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04]"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-ink-soft">
+          <div className="flex h-full w-full items-center justify-center p-2 text-ink-soft">
             <ImageIcon className="h-5 w-5" strokeWidth={1.7} />
-            {!isCompact && (
-              <span className="line-clamp-1 text-[10px]">{photo.file.name}</span>
-            )}
           </div>
         )}
 
-        {isCozy && (
+        {isCozy && ageOnDate && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/45 via-black/15 to-transparent"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/50 via-black/15 to-transparent"
           />
         )}
 
-        {isCozy && (
-          <span className="absolute bottom-1.5 left-1.5 inline-flex max-w-[85%] items-center gap-1 rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-[2px]">
-            <Camera className="h-2.5 w-2.5 shrink-0 opacity-90" strokeWidth={2} />
-            <span className="truncate">{DATE_SOURCE_LABELS[photo.dateSource]}</span>
+        {isCozy && ageOnDate && (
+          <span className="absolute bottom-1.5 left-1.5 inline-flex items-center rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-[2px] tabular-nums">
+            {ageOnDate}
           </span>
         )}
       </div>
-
-      {!isCompact && (
-        <div
-          className={`flex items-center justify-between gap-1 px-1.5 ${
-            isCozy ? 'pt-1.5 pb-1 text-[11px]' : 'pt-1 pb-0.5 text-[10px]'
-          } leading-none text-ink-soft`}
-        >
-          <span className="inline-flex min-w-0 items-center gap-1 truncate">
-            <Folder className="h-2.5 w-2.5 shrink-0 text-[#b46a14]" strokeWidth={2.1} />
-            <span className="truncate font-medium text-ink-muted">{photo.folderName}</span>
-          </span>
-          {sizeStr && (
-            <span
-              className={`${
-                isCozy ? 'inline' : 'hidden sm:inline'
-              } shrink-0 tabular-nums text-[9.5px] text-ink-soft`}
-            >
-              {sizeStr}
-            </span>
-          )}
-        </div>
-      )}
     </button>
   );
 }
@@ -217,13 +155,11 @@ let sessionGalleryCache: {
   folderId: string;
   folderName: string;
   photos: DriveFileItem[];
-  foldersScanned: number;
 } | null = null;
 
-export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
+export function ZayaanGallery() {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
-  const [user, setUser] = useState<GoogleAccountProfile | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -232,29 +168,24 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     loadSavedZayaanFolder(),
   );
   const [folderChoices, setFolderChoices] = useState<FolderChoice[]>([]);
-  const [showFolderPicker, setShowFolderPicker] = useState(false);
-  const [needsManualFolderPick, setNeedsManualFolderPick] = useState(false);
+  const [needsManualPick, setNeedsManualPick] = useState(false);
 
   const [rawPhotos, setRawPhotos] = useState<DriveFileItem[]>(
     () => sessionGalleryCache?.photos ?? [],
-  );
-  const [foldersScanned, setFoldersScanned] = useState<number>(
-    () => sessionGalleryCache?.foldersScanned ?? 0,
   );
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<CrawlProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [folderFilter, setFolderFilter] = useState<string>('all');
-  const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [density, setDensity] = useState<GridDensity>('balanced');
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [now] = useState(() => new Date());
 
   const abortRef = useRef<AbortController | null>(null);
-  const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+  const galleryTopRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onScroll = () => setShowScrollTop(window.scrollY > 420);
@@ -264,14 +195,12 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
 
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
-      (signedInUser, accessToken) => {
-        setUser(signedInUser);
+      (_signedInUser, accessToken) => {
         setToken(accessToken);
         setNeedsAuth(false);
         setIsCheckingAuth(false);
       },
       () => {
-        setUser(null);
         setToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
@@ -293,7 +222,6 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         sessionGalleryCache.photos.length > 0
       ) {
         setRawPhotos(sessionGalleryCache.photos);
-        setFoldersScanned(sessionGalleryCache.foldersScanned);
         return;
       }
 
@@ -306,7 +234,7 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
       setProgress({
         foldersScanned: 0,
         photosFound: 0,
-        currentFolder: folder.name,
+        currentFolder: '',
       });
 
       try {
@@ -325,24 +253,20 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           folderId: folder.id,
           folderName: folder.name,
           photos: result.photos,
-          foldersScanned: result.foldersScanned,
         };
         setRawPhotos(result.photos);
-        setFoldersScanned(result.foldersScanned);
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof DriveApiError && err.status === 401) {
           clearAccessToken();
           setToken(null);
           setNeedsAuth(true);
-          setAuthNotice('Your Google Drive session expired. Please sign in again.');
+          setAuthNotice('Your session expired. Please sign in again.');
         } else if (err instanceof DriveApiError && err.status === 403) {
-          setLoadError(
-            'Access denied. Check that Google Drive permission was granted and this account can view Habibullah Zayaan’s folder.',
-          );
+          setLoadError('Access denied. Please sign in with an authorized account.');
         } else {
           setLoadError(
-            err instanceof Error ? err.message : 'Unable to scan photos from Google Drive.',
+            err instanceof Error ? err.message : 'Unable to load photos right now.',
           );
         }
       } finally {
@@ -355,7 +279,6 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     [],
   );
 
-  // Discover Zayaan's folder automatically once signed in, or load folder choices in the background.
   useEffect(() => {
     if (!token || needsAuth) return;
     let active = true;
@@ -367,13 +290,8 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         if (saved) {
           if (!active) return;
           setSelectedFolder(saved);
-          setNeedsManualFolderPick(false);
+          setNeedsManualPick(false);
           void runCrawl(token!, saved, false);
-          discoverFolderChoices(token!, DEFAULT_DRIVE_FOLDER_ID, controller.signal)
-            .then((res) => {
-              if (active) setFolderChoices(res.folders);
-            })
-            .catch(() => {});
           return;
         }
 
@@ -381,7 +299,7 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         setProgress({
           foldersScanned: 0,
           photosFound: 0,
-          currentFolder: 'Finding Habibullah Zayaan’s folder…',
+          currentFolder: '',
         });
 
         const discovery = await discoverFolderChoices(
@@ -397,18 +315,18 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           const picked = {id: discovery.bestMatch.id, name: discovery.bestMatch.name};
           saveZayaanFolder(picked);
           setSelectedFolder(picked);
-          setNeedsManualFolderPick(false);
+          setNeedsManualPick(false);
           await runCrawl(token!, picked, false);
         } else if (discovery.folders.length === 1) {
           const only = {id: discovery.folders[0].id, name: discovery.folders[0].name};
           saveZayaanFolder(only);
           setSelectedFolder(only);
-          setNeedsManualFolderPick(false);
+          setNeedsManualPick(false);
           await runCrawl(token!, only, false);
         } else {
           setIsScanning(false);
           setProgress(null);
-          setNeedsManualFolderPick(true);
+          setNeedsManualPick(true);
         }
       } catch (err) {
         if (!active || controller.signal.aborted) return;
@@ -418,10 +336,10 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           clearAccessToken();
           setToken(null);
           setNeedsAuth(true);
-          setAuthNotice('Your Google Drive session expired. Please sign in again.');
+          setAuthNotice('Your session expired. Please sign in again.');
         } else {
           setLoadError(
-            err instanceof Error ? err.message : 'Unable to locate Zayaan’s Drive folder.',
+            err instanceof Error ? err.message : 'Unable to load photos right now.',
           );
         }
       }
@@ -435,29 +353,16 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     };
   }, [token, needsAuth, runCrawl]);
 
-  const handleChooseFolder = async (choice: FolderChoice) => {
+  const handleChooseCollection = async (choice: FolderChoice) => {
     const picked = {id: choice.id, name: choice.name};
     saveZayaanFolder(picked);
     setSelectedFolder(picked);
-    setNeedsManualFolderPick(false);
-    setShowFolderPicker(false);
-    setFolderFilter('all');
+    setNeedsManualPick(false);
     setActiveMonthKey(null);
+    setCurrentPage(1);
     sessionGalleryCache = null;
     if (token) {
       await runCrawl(token, picked, true);
-    }
-  };
-
-  const handleOpenFolderPicker = async () => {
-    setShowFolderPicker(true);
-    if (token && folderChoices.length === 0) {
-      try {
-        const discovery = await discoverFolderChoices(token, DEFAULT_DRIVE_FOLDER_ID);
-        setFolderChoices(discovery.folders);
-      } catch {
-        // Keep current list if offline.
-      }
     }
   };
 
@@ -467,7 +372,6 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     setLoadError(null);
     try {
       const result = await googleSignIn();
-      setUser(result.user);
       setToken(result.accessToken);
       setNeedsAuth(false);
     } catch (err) {
@@ -494,78 +398,74 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     abortRef.current?.abort();
     sessionGalleryCache = null;
     await googleSignOut();
-    setUser(null);
     setToken(null);
     setRawPhotos([]);
     setNeedsAuth(true);
   };
 
+  // Always newest first automatically.
   const timelinePhotos = useMemo(() => buildTimelinePhotos(rawPhotos), [rawPhotos]);
 
-  const subfolderNames = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const p of timelinePhotos) {
-      counts.set(p.folderName, (counts.get(p.folderName) ?? 0) + 1);
-    }
-    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
-  }, [timelinePhotos]);
-
-  const filteredPhotos = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return timelinePhotos.filter((p) => {
-      if (folderFilter !== 'all' && p.folderName !== folderFilter) return false;
-      if (q) {
-        const hay = `${p.file.name} ${p.file.folderPath || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [timelinePhotos, folderFilter, search]);
-
-  const now = useMemo(() => new Date(), []);
-
-  const {groups, months, orderedPhotos} = useMemo(
-    () => groupTimelinePhotos(filteredPhotos, sortOrder, now),
-    [filteredPhotos, sortOrder, now],
+  const {months, orderedPhotos: allOrderedPhotos} = useMemo(
+    () => groupTimelinePhotos(timelinePhotos, 'newest', now),
+    [timelinePhotos, now],
   );
 
-  // O(1) index lookup for opening the lightbox cleanly even with large photo collections.
+  // Filter strictly by selected month (no folder filter, no search).
+  const filteredOrderedPhotos = useMemo(() => {
+    if (!activeMonthKey) return allOrderedPhotos;
+    return allOrderedPhotos.filter((p) => p.monthKey === activeMonthKey);
+  }, [allOrderedPhotos, activeMonthKey]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredOrderedPhotos.length / PHOTOS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pageStart = (safePage - 1) * PHOTOS_PER_PAGE;
+  const pageEnd = Math.min(pageStart + PHOTOS_PER_PAGE, filteredOrderedPhotos.length);
+
+  const pagePhotos = useMemo(
+    () => filteredOrderedPhotos.slice(pageStart, pageEnd),
+    [filteredOrderedPhotos, pageStart, pageEnd],
+  );
+
+  const {groups: pageGroups} = useMemo(
+    () => groupTimelinePhotos(pagePhotos, 'newest', now),
+    [pagePhotos, now],
+  );
+
+  // O(1) index lookup for opening the lightbox across the full filtered timeline.
   const photoIndexMap = useMemo(() => {
     const map = new Map<string, number>();
-    orderedPhotos.forEach((item, idx) => map.set(item.file.id, idx));
+    filteredOrderedPhotos.forEach((item, idx) => map.set(item.file.id, idx));
     return map;
-  }, [orderedPhotos]);
+  }, [filteredOrderedPhotos]);
 
   const spanText = useMemo(() => {
-    if (orderedPhotos.length === 0) return '';
-    const newest = orderedPhotos[0].capturedAt;
-    const oldest = orderedPhotos[orderedPhotos.length - 1].capturedAt;
-    const first = sortOrder === 'newest' ? oldest : newest;
-    const last = sortOrder === 'newest' ? newest : oldest;
+    if (allOrderedPhotos.length === 0) return '';
+    const newest = allOrderedPhotos[0].capturedAt;
+    const oldest = allOrderedPhotos[allOrderedPhotos.length - 1].capturedAt;
     const fmt = (d: Date) =>
       d.toLocaleDateString(undefined, {month: 'short', year: 'numeric'});
-    return first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear()
-      ? fmt(last)
-      : `${fmt(first)} – ${fmt(last)}`;
-  }, [orderedPhotos, sortOrder]);
+    return oldest.getMonth() === newest.getMonth() &&
+      oldest.getFullYear() === newest.getFullYear()
+      ? fmt(newest)
+      : `${fmt(oldest)} – ${fmt(newest)}`;
+  }, [allOrderedPhotos]);
 
-  const handleJumpMonth = (monthKey: string | null) => {
+  const handleSelectMonth = (monthKey: string | null) => {
     setActiveMonthKey(monthKey);
-    if (!monthKey) {
-      timelineContainerRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
-      return;
-    }
-    const target = timelineContainerRef.current?.querySelector(
-      `[data-month-anchor="${monthKey}"]`,
-    );
-    if (target && 'scrollIntoView' in target) {
-      target.scrollIntoView({behavior: 'smooth', block: 'start'});
-    }
+    setCurrentPage(1);
+    galleryTopRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    setCurrentPage(clamped);
+    galleryTopRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
   };
 
   const handleOpenMemory = () => {
-    if (orderedPhotos.length === 0) return;
-    const randomIdx = Math.floor(Math.random() * orderedPhotos.length);
+    if (filteredOrderedPhotos.length === 0) return;
+    const randomIdx = Math.floor(Math.random() * filteredOrderedPhotos.length);
     setLightboxIndex(randomIdx);
   };
 
@@ -586,7 +486,7 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     return (
       <div className="rounded-2xl border border-line bg-surface p-8 text-center">
         <Loader2 className="mx-auto h-6 w-6 animate-spin text-accent" />
-        <p className="mt-2.5 text-xs text-ink-muted">Checking Google Drive connection…</p>
+        <p className="mt-2.5 text-xs text-ink-muted">Loading gallery…</p>
       </div>
     );
   }
@@ -607,24 +507,9 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             Habibullah Zayaan Gallery
           </h2>
           <p className="mx-auto mt-1.5 max-w-sm text-xs leading-relaxed text-ink-muted">
-            Sign in with Google to view all of Zayaan’s photos in a date-ordered timeline with
-            his age on each moment and full original quality viewing.
+            Sign in with Google to view Zayaan’s photos in a date-ordered timeline with his age
+            on every moment.
           </p>
-
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] font-medium text-ink-muted">
-            <span className="inline-flex items-center gap-1.5">
-              <Calendar className="h-3.5 w-3.5 text-[#8a5724]" />
-              Smart date timeline
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Folder className="h-3.5 w-3.5 text-[#b46a14]" />
-              All subfolders merged
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <ImageIcon className="h-3.5 w-3.5 text-accent" />
-              Original quality
-            </span>
-          </div>
 
           <div className="mt-5 flex justify-center">
             <GoogleSignInButton
@@ -644,28 +529,14 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     );
   }
 
-  if (needsManualFolderPick) {
+  if (needsManualPick) {
     return (
       <section className="rounded-2xl border border-line bg-surface p-4 space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-ink">
-              Select Habibullah Zayaan’s Folder
-            </h2>
-            <p className="mt-1 text-xs text-ink-muted">
-              Choose the folder in Family Drive that holds Zayaan’s photos. All nested subfolders
-              inside it will be merged into one timeline automatically.
-            </p>
-          </div>
-          {onOpenDrive && (
-            <button
-              type="button"
-              onClick={onOpenDrive}
-              className="shrink-0 rounded-xl border border-line bg-canvas px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
-            >
-              Browse Drive
-            </button>
-          )}
+        <div>
+          <h2 className="text-base font-semibold text-ink">Select Photo Collection</h2>
+          <p className="mt-1 text-xs text-ink-muted">
+            Choose Habibullah Zayaan’s photo collection to start viewing.
+          </p>
         </div>
 
         <ul className="divide-y divide-line-subtle rounded-xl border border-line-subtle bg-canvas/40">
@@ -673,18 +544,13 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             <li key={choice.id}>
               <button
                 type="button"
-                onClick={() => void handleChooseFolder(choice)}
-                className="flex w-full min-h-[52px] items-center gap-3 px-3.5 py-2.5 text-left hover:bg-surface-muted/70 cursor-pointer"
+                onClick={() => void handleChooseCollection(choice)}
+                className="flex w-full min-h-[50px] items-center gap-3 px-3.5 py-2.5 text-left hover:bg-surface-muted/70 cursor-pointer"
               >
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#fdf3e3] text-[#b46a14]">
-                  <Folder className="h-4 w-4" />
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#fdf3e3] text-[#8a5724]">
+                  <Images className="h-4 w-4" />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-ink">{choice.name}</p>
-                  {choice.path !== choice.name && (
-                    <p className="truncate text-[11px] text-ink-soft">{choice.path}</p>
-                  )}
-                </div>
+                <p className="truncate text-sm font-semibold text-ink">{choice.name}</p>
               </button>
             </li>
           ))}
@@ -694,19 +560,17 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
   }
 
   const activeLightboxPhoto =
-    lightboxIndex !== null && orderedPhotos[lightboxIndex]
-      ? orderedPhotos[lightboxIndex]
+    lightboxIndex !== null && filteredOrderedPhotos[lightboxIndex]
+      ? filteredOrderedPhotos[lightboxIndex]
       : null;
 
   const lightboxAge = activeLightboxPhoto
     ? formatZayaanAgeOnDate(activeLightboxPhoto.capturedAt)
     : null;
 
-  const seenMonthAnchors = new Set<string>();
-
   return (
-    <div ref={timelineContainerRef} className="space-y-2.5 sm:space-y-3">
-      {/* Warm Keepsake Gallery Header Card */}
+    <div ref={galleryTopRef} className="scroll-mt-14 space-y-2.5 sm:space-y-3">
+      {/* Clean Keepsake Gallery Header Card (no folder name, no Drive branding) */}
       <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_3px_12px_-6px_rgba(18,24,24,0.18)]">
         <div className="flex items-center justify-between gap-2.5 bg-gradient-to-r from-[#fff8ec] via-surface to-[#eff8f6] px-3 py-2.5 sm:px-4 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -723,15 +587,14 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
                 Habibullah Zayaan
               </h2>
               <p className="mt-0.5 truncate text-[11px] font-medium text-ink-muted tabular-nums">
-                {rawPhotos.length} photo{rawPhotos.length === 1 ? '' : 's'}
-                {foldersScanned > 0 && ` · ${foldersScanned} folder${foldersScanned === 1 ? '' : 's'}`}
+                {allOrderedPhotos.length} photo{allOrderedPhotos.length === 1 ? '' : 's'}
                 {spanText && ` · ${spanText}`}
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {orderedPhotos.length > 0 && (
+            {filteredOrderedPhotos.length > 0 && (
               <button
                 type="button"
                 onClick={handleOpenMemory}
@@ -745,13 +608,28 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             )}
             <button
               type="button"
+              onClick={cycleDensity}
+              title={`Photo size: ${density} (tap to switch)`}
+              aria-label={`Change grid size (currently ${density})`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-accent transition-colors hover:bg-surface-muted cursor-pointer"
+            >
+              {density === 'cozy' ? (
+                <Grid2x2 className="h-4 w-4" />
+              ) : density === 'compact' ? (
+                <Grid3x3 className="h-4 w-4" />
+              ) : (
+                <Images className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() =>
                 token &&
                 selectedFolder &&
                 void runCrawl(token, selectedFolder, true)
               }
               disabled={isScanning || !selectedFolder}
-              title="Rescan all folders"
+              title="Refresh gallery"
               aria-label="Refresh gallery"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
@@ -761,168 +639,35 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               type="button"
               onClick={() => void handleSignOut()}
               title="Sign out"
-              aria-label="Sign out of Google Drive"
+              aria-label="Sign out"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
             </button>
           </div>
         </div>
-
-        {/* Handy Source Folder & Drive Actions Strip */}
-        <div className="flex items-center justify-between gap-2 border-t border-line-subtle bg-canvas/55 px-3 py-1.5 text-[11px] text-ink-muted sm:px-4">
-          <button
-            type="button"
-            onClick={() => void handleOpenFolderPicker()}
-            className="inline-flex min-w-0 items-center gap-1.5 font-medium hover:text-accent cursor-pointer"
-          >
-            <Folder className="h-3.5 w-3.5 shrink-0 text-[#b46a14]" />
-            <span className="truncate">
-              {selectedFolder?.name ?? 'Habibullah Zayaan'} · Change folder
-            </span>
-          </button>
-
-          <div className="flex shrink-0 items-center gap-2.5">
-            {onOpenDrive && (
-              <button
-                type="button"
-                onClick={onOpenDrive}
-                className="inline-flex items-center gap-1 font-medium text-ink-muted hover:text-accent cursor-pointer"
-              >
-                <HardDrive className="h-3 w-3 text-accent" />
-                <span>Files</span>
-              </button>
-            )}
-            {selectedFolder && (
-              <a
-                href={`https://drive.google.com/drive/folders/${selectedFolder.id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={user?.email ? `Open in Drive (${user.email})` : 'Open in Google Drive'}
-                className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
-              >
-                <span>Drive</span>
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-          </div>
-        </div>
       </section>
 
-      {/* Search + Sort + Grid View Toggle */}
-      <div className="flex items-center gap-1.5 sm:gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl border border-line bg-surface px-3 shadow-2xs">
-          <Search className="h-4 w-4 shrink-0 text-ink-soft" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search photos or folder…"
-            aria-label="Search Zayaan photos"
-            className="min-h-[40px] min-w-0 flex-1 bg-transparent text-xs sm:text-sm text-ink placeholder:text-ink-soft focus:outline-none"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => setSearch('')}
-              aria-label="Clear search"
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-surface-muted hover:text-ink cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
-          title={sortOrder === 'newest' ? 'Showing newest first' : 'Showing oldest first'}
-          className="inline-flex h-[42px] shrink-0 items-center gap-1 rounded-2xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-surface-muted cursor-pointer sm:px-3"
-        >
-          <ArrowDownUp className="h-3.5 w-3.5 text-accent" />
-          <span>{sortOrder === 'newest' ? 'Newest' : 'Oldest'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={cycleDensity}
-          title={`Photo size: ${density} (tap to switch)`}
-          aria-label={`Change grid size (currently ${density})`}
-          className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border border-line bg-surface text-ink shadow-2xs transition-colors hover:bg-surface-muted cursor-pointer"
-        >
-          {density === 'cozy' ? (
-            <Grid2x2 className="h-4 w-4 text-accent" />
-          ) : density === 'compact' ? (
-            <Grid3x3 className="h-4 w-4 text-accent" />
-          ) : (
-            <Images className="h-4 w-4 text-accent" />
-          )}
-        </button>
-      </div>
-
-      {/* Scrollable Subfolder Filter Chips */}
-      {subfolderNames.length > 1 && (
-        <div
-          aria-label="Filter by subfolder"
-          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setFolderFilter('all');
-              setActiveMonthKey(null);
-            }}
-            className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
-              folderFilter === 'all'
-                ? 'border-[#b87b1e] bg-[#fdf3e3] text-[#7a4e0c]'
-                : 'border-line bg-surface text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Folder className="h-3 w-3 shrink-0" />
-            <span>All</span>
-            <span className="opacity-70">{timelinePhotos.length}</span>
-          </button>
-          {subfolderNames.map(([name, count]) => {
-            const isActive = folderFilter === name;
-            return (
-              <button
-                key={name}
-                type="button"
-                onClick={() => {
-                  setFolderFilter(isActive ? 'all' : name);
-                  setActiveMonthKey(null);
-                }}
-                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
-                  isActive
-                    ? 'border-[#b87b1e] bg-[#fdf3e3] font-semibold text-[#7a4e0c]'
-                    : 'border-line bg-surface text-ink-muted hover:border-[#d4a24c]/50 hover:text-ink'
-                }`}
-              >
-                <span className="max-w-[140px] truncate">{name}</span>
-                <span className="opacity-70">{count}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Month Jump Timeline Strip */}
+      {/* Month Filter Strip (only month filter — newest first automatic) */}
       {months.length > 1 && (
         <div
-          aria-label="Jump to month"
+          aria-label="Filter by month"
           className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
         >
           <button
             type="button"
-            onClick={() => handleJumpMonth(null)}
-            className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            onClick={() => handleSelectMonth(null)}
+            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
               activeMonthKey === null
                 ? 'border-accent bg-accent text-white shadow-2xs'
                 : 'border-line bg-surface text-ink-muted hover:text-ink'
             }`}
           >
-            <Calendar className="h-3 w-3" />
+            <Calendar className="h-3.5 w-3.5" />
             <span>All months</span>
+            <span className={activeMonthKey === null ? 'text-white/80' : 'text-ink-soft'}>
+              {allOrderedPhotos.length}
+            </span>
           </button>
           {months.map((m) => {
             const isActive = activeMonthKey === m.key;
@@ -930,8 +675,8 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               <button
                 key={m.key}
                 type="button"
-                onClick={() => handleJumpMonth(m.key)}
-                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                onClick={() => handleSelectMonth(isActive ? null : m.key)}
+                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
                   isActive
                     ? 'border-accent bg-accent font-semibold text-white shadow-2xs'
                     : 'border-line bg-surface text-ink-muted hover:border-accent/40 hover:text-ink'
@@ -945,13 +690,12 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         </div>
       )}
 
-      {/* Live Recursive Scan Progress Banner */}
+      {/* Quiet Scan Progress Banner (no folder names, no Drive label) */}
       {isScanning && progress && (
         <div className="flex items-center gap-2.5 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2.5 text-xs font-medium text-ink">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
           <span className="min-w-0 flex-1 truncate tabular-nums">
-            Scanning {progress.foldersScanned} folders · {progress.photosFound} photos —{' '}
-            <span className="text-ink-muted">{progress.currentFolder}</span>
+            Loading photos… {progress.photosFound} found
           </span>
         </div>
       )}
@@ -960,24 +704,15 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
       {loadError ? (
         <section className="rounded-2xl border border-line bg-surface px-4 py-7 text-center">
           <p className="mx-auto max-w-sm text-xs text-[#9b3d2b]">{loadError}</p>
-          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                token && selectedFolder && void runCrawl(token, selectedFolder, true)
-              }
-              className="min-h-[40px] rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
-            >
-              Retry
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleOpenFolderPicker()}
-              className="min-h-[40px] rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
-            >
-              Change folder
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() =>
+              token && selectedFolder && void runCrawl(token, selectedFolder, true)
+            }
+            className="mt-3.5 min-h-[40px] rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
+          >
+            Retry
+          </button>
         </section>
       ) : isScanning && rawPhotos.length === 0 ? (
         <div className={gridClass}>
@@ -987,61 +722,50 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               className="overflow-hidden rounded-2xl border border-line bg-surface p-1 animate-pulse"
             >
               <div className="aspect-square rounded-xl bg-surface-muted" />
-              <div className="mx-1.5 mt-1.5 mb-0.5 h-2.5 w-2/3 rounded bg-surface-muted" />
             </div>
           ))}
         </div>
-      ) : groups.length === 0 ? (
+      ) : pageGroups.length === 0 ? (
         <section className="rounded-2xl border border-line bg-surface px-4 py-10 text-center">
           <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-canvas text-ink-soft">
-            <FolderOpen className="h-6 w-6" strokeWidth={1.7} />
+            <Images className="h-6 w-6" strokeWidth={1.7} />
           </span>
           <p className="mt-3 text-xs text-ink-muted">
-            {rawPhotos.length === 0
-              ? `No photos found inside "${selectedFolder?.name ?? 'this folder'}" or its subfolders.`
-              : 'No photos match your search or folder filter.'}
+            {allOrderedPhotos.length === 0
+              ? 'No photos found yet.'
+              : 'No photos in this month.'}
           </p>
-          {(search || folderFilter !== 'all') && (
+          {activeMonthKey && (
             <button
               type="button"
-              onClick={() => {
-                setSearch('');
-                setFolderFilter('all');
-              }}
+              onClick={() => handleSelectMonth(null)}
               className="mt-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
             >
-              Clear filters
-            </button>
-          )}
-          {rawPhotos.length === 0 && (
-            <button
-              type="button"
-              onClick={() => void handleOpenFolderPicker()}
-              className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
-            >
-              <Folder className="h-4 w-4" />
-              <span>Pick a different folder</span>
+              Show all months
             </button>
           )}
         </section>
       ) : (
         <div className="space-y-4">
-          {groups.map((group) => {
-            const isFirstOfMonth = !seenMonthAnchors.has(group.monthKey);
-            if (isFirstOfMonth) {
-              seenMonthAnchors.add(group.monthKey);
-            }
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] font-medium text-ink-muted tabular-nums">
+              <span>
+                Showing {pageStart + 1}–{pageEnd} of {filteredOrderedPhotos.length}
+              </span>
+              <span>
+                Page {safePage} / {totalPages}
+              </span>
+            </div>
+          )}
+
+          {pageGroups.map((group) => {
             const firstPhoto = group.photos[0];
             const zayaanAge = firstPhoto ? formatZayaanAgeOnDate(firstPhoto.capturedAt) : null;
             const daySource = firstPhoto?.dateSource ?? 'drive';
 
             return (
-              <section
-                key={group.dayKey}
-                data-month-anchor={isFirstOfMonth ? group.monthKey : undefined}
-                className="scroll-mt-[56px] space-y-2"
-              >
-                {/* Clean, warm, informative timeline day header */}
+              <section key={group.dayKey} className="space-y-2">
+                {/* Clean, warm timeline day header (no folder names) */}
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-line/80 bg-surface/90 px-2.5 py-2 shadow-[0_1px_4px_-2px_rgba(18,24,24,0.12)] sm:px-3">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
@@ -1051,7 +775,7 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
                       <Calendar className="h-4 w-4" strokeWidth={2} />
                     </span>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <h3 className="truncate text-[13px] font-bold tracking-tight text-ink">
                           {group.dateLabel}
                         </h3>
@@ -1075,20 +799,12 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 flex-col items-end gap-0.5 text-[11px] tabular-nums">
-                    <span className="inline-flex items-center gap-1 font-semibold text-ink">
-                      <Images className="h-3 w-3 shrink-0 text-accent" strokeWidth={2} />
-                      <span>{group.photos.length}</span>
-                    </span>
-                    {group.folderSummary && (
-                      <span className="max-w-[110px] truncate text-[10px] text-ink-soft sm:max-w-[180px]">
-                        {group.folderSummary}
-                      </span>
-                    )}
-                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink tabular-nums">
+                    <Images className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />
+                    <span>{group.photos.length}</span>
+                  </span>
                 </div>
 
-                {/* Responsive photo grid */}
                 <div className={gridClass}>
                   {group.photos.map((photo) => {
                     const globalIdx = photoIndexMap.get(photo.file.id) ?? 0;
@@ -1105,10 +821,45 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               </section>
             );
           })}
+
+          {/* Fixed 50-per-page Pagination Controls */}
+          {totalPages > 1 && (
+            <nav
+              aria-label="Gallery pages"
+              className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5 shadow-2xs"
+            >
+              <button
+                type="button"
+                onClick={() => handlePageChange(safePage - 1)}
+                disabled={safePage <= 1}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>Previous</span>
+              </button>
+
+              <span className="text-xs font-semibold text-ink tabular-nums">
+                Page {safePage} of {totalPages}
+                <span className="ml-1.5 hidden text-[11px] font-normal text-ink-soft sm:inline">
+                  ({pageStart + 1}–{pageEnd} of {filteredOrderedPhotos.length})
+                </span>
+              </span>
+
+              <button
+                type="button"
+                onClick={() => handlePageChange(safePage + 1)}
+                disabled={safePage >= totalPages}
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <span>Next</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </nav>
+          )}
         </div>
       )}
 
-      {/* Handy Back-to-Top floating button when scrolled deep */}
+      {/* Back-to-Top floating button when scrolled */}
       {showScrollTop && (
         <button
           type="button"
@@ -1120,52 +871,12 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         </button>
       )}
 
-      {/* Folder Picker Sheet */}
-      <BottomSheet
-        open={showFolderPicker}
-        title="Choose Zayaan’s Drive Folder"
-        subtitle="All nested subfolders inside the selected folder will be combined"
-        onClose={() => setShowFolderPicker(false)}
-      >
-        {folderChoices.length === 0 ? (
-          <div className="py-6 text-center">
-            <Loader2 className="mx-auto h-5 w-5 animate-spin text-accent" />
-            <p className="mt-2 text-xs text-ink-muted">Loading Drive folders…</p>
-          </div>
-        ) : (
-          <ul className="divide-y divide-line-subtle">
-            {folderChoices.map((choice) => {
-              const isCurrent = selectedFolder?.id === choice.id;
-              return (
-                <li key={choice.id}>
-                  <button
-                    type="button"
-                    onClick={() => void handleChooseFolder(choice)}
-                    className="flex w-full min-h-[50px] items-center gap-3 py-2.5 text-left cursor-pointer"
-                  >
-                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#fdf3e3] text-[#b46a14]">
-                      <Folder className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-ink">{choice.name}</p>
-                      {choice.path !== choice.name && (
-                        <p className="truncate text-[11px] text-ink-soft">{choice.path}</p>
-                      )}
-                    </div>
-                    {isCurrent && <Check className="h-4 w-4 shrink-0 text-accent" />}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </BottomSheet>
-
-      {/* Original Quality Lightbox */}
+      {/* Original Quality Lightbox (no folder name, no Drive link) */}
       {token && activeLightboxPhoto && lightboxIndex !== null && (
         <OriginalImageModal
           token={token}
           file={activeLightboxPhoto.file}
+          hideSourceMeta
           subtitle={[
             lightboxAge,
             activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
@@ -1179,18 +890,22 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             .filter(Boolean)
             .join(' · ')}
           index={lightboxIndex}
-          total={orderedPhotos.length}
+          total={filteredOrderedPhotos.length}
           onPrev={
-            orderedPhotos.length > 1
+            filteredOrderedPhotos.length > 1
               ? () =>
                   setLightboxIndex(
-                    (lightboxIndex - 1 + orderedPhotos.length) % orderedPhotos.length,
+                    (lightboxIndex - 1 + filteredOrderedPhotos.length) %
+                      filteredOrderedPhotos.length,
                   )
               : undefined
           }
           onNext={
-            orderedPhotos.length > 1
-              ? () => setLightboxIndex((lightboxIndex + 1) % orderedPhotos.length)
+            filteredOrderedPhotos.length > 1
+              ? () =>
+                  setLightboxIndex(
+                    (lightboxIndex + 1) % filteredOrderedPhotos.length,
+                  )
               : undefined
           }
           onClose={() => setLightboxIndex(null)}
@@ -1199,7 +914,7 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             clearAccessToken();
             setToken(null);
             setNeedsAuth(true);
-            setAuthNotice('Session expired. Please sign in again to view original photos.');
+            setAuthNotice('Your session expired. Please sign in again.');
           }}
         />
       )}
