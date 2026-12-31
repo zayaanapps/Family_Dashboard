@@ -1,4 +1,5 @@
 import {ArrowRight, Download, Loader2, Sparkles, X} from 'lucide-react';
+import {useEffect} from 'react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
 import {formatApkSize} from '../utils/platform';
 
@@ -20,6 +21,17 @@ export function AppUpdatePrompt({update}: AppUpdatePromptProps) {
     dismissPrompt,
     skipVersion,
   } = update;
+  useEffect(() => {
+    if (!showPrompt || !release) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isDownloading) {
+        dismissPrompt();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPrompt, release, isDownloading, dismissPrompt]);
+
   if (!showPrompt || !release) return null;
 
   const sizeLabel = formatApkSize(release.apkSizeBytes);

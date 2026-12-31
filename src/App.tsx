@@ -38,6 +38,12 @@ const TAB_TITLES: Record<NavTab, string> = {
   more: 'More',
 };
 
+declare global {
+  interface Window {
+    __handleAndroidBack?: () => boolean;
+  }
+}
+
 function todayIso(now: Date): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -121,6 +127,36 @@ export default function App() {
     setAuthSessionVersion((v) => v + 1);
     setSelectedMember(null);
   };
+
+  // Native Android back-button handler: close overlays first, step back to Home, then let Android ask to exit.
+  useEffect(() => {
+    window.__handleAndroidBack = () => {
+      if (document.querySelector('[role="dialog"]')) {
+        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
+        return true;
+      }
+      if (selectedMember) {
+        setSelectedMember(null);
+        return true;
+      }
+      if (openModule) {
+        setOpenModule(null);
+        return true;
+      }
+      if (driveSection !== 'none') {
+        setDriveSection('none');
+        return true;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__handleAndroidBack;
+    };
+  }, [selectedMember, openModule, driveSection, activeTab]);
 
   const activeMember =
     state.members.find((m) => m.id === state.activeMemberId) ?? state.members[0];
