@@ -1,6 +1,6 @@
 import type {DriveFileItem} from '../services/driveService';
 
-export type DateSource = 'exif' | 'filename' | 'folder' | 'drive';
+export type DateSource = 'exif' | 'filename' | 'drive';
 
 export interface TimelinePhoto {
   file: DriveFileItem;
@@ -80,9 +80,19 @@ function makeSafeLocalDate(
 
 function parseExifTime(raw?: string): Date | null {
   if (!raw) return null;
-  const match = raw
-    .trim()
-    .match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  const trimmed = raw.trim();
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)) {
+    const normalized = trimmed.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3');
+    const ms = Date.parse(normalized);
+    if (Number.isFinite(ms)) {
+      const parsed = new Date(ms);
+      const y = parsed.getFullYear();
+      if (y >= 1995 && y <= 2045) return parsed;
+    }
+  }
+  const match = trimmed.match(
+    /^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/,
+  );
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]) - 1;
@@ -93,10 +103,10 @@ function parseExifTime(raw?: string): Date | null {
   return makeSafeLocalDate(year, month, day, hour, min, sec);
 }
 
-function parseDateFromText(text: string): Date | null {
-  // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HHMMSS
+function parseDateFromFileName(text: string): Date | null {
+  // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HH:MM:SS / HH.MM.SS / HHMMSS
   const ymd = text.match(
-    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:\-]?([0-5]\d)[:\-]?([0-5]\d))?(?!\d)/,
+    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:.\-]?([0-5]\d)[:.\-]?([0-5]\d))?(?!\d)/,
   );
   if (ymd) {
     const parsed = makeSafeLocalDate(
@@ -142,13 +152,13 @@ function parseDateFromText(text: string): Date | null {
     }
   }
 
-  // 4. Month + Year only ("April 2025" or "2025-04")
-  const monthY = text.match(/(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(20\d{2})(?!\d)/);
-  if (monthY) {
-    const mIdx = MONTH_NAMES[monthY[1].toLowerCase()];
-    if (mIdx !== undefined) {
-      const parsed = makeSafeLocalDate(Number(monthY[2]), mIdx, 1);
-      if (parsed) return parsed;
+  // 4. 13-digit Unix millisecond timestamps in filenames (e.g. FB_IMG_1735660800000.jpg)
+  const epochMsMatch = text.match(/(?:^|[^\d])(1[4-9]\d{11}|20\d{11})(?!\d)/);
+  if (epochMsMatch) {
+    const ms = Number(epochMsMatch[1]);
+    if (ms >= Date.UTC(2015, 0, 1) && ms <= Date.UTC(2035, 11, 31)) {
+      const parsed = new Date(ms);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
     }
   }
 
@@ -161,19 +171,9 @@ export function resolvePhotoDate(file: DriveFileItem): {date: Date; source: Date
     return {date: exif, source: 'exif'};
   }
 
-  const fromName = parseDateFromText(file.name);
+  const fromName = parseDateFromFileName(file.name);
   if (fromName) {
     return {date: fromName, source: 'filename'};
-  }
-
-  if (file.folderPath) {
-    const segments = file.folderPath.split('›').map((s) => s.trim()).reverse();
-    for (const seg of segments) {
-      const fromFolder = parseDateFromText(seg);
-      if (fromFolder) {
-        return {date: fromFolder, source: 'folder'};
-      }
-    }
   }
 
   const createdMs = file.createdTime ? Date.parse(file.createdTime) : NaN;
