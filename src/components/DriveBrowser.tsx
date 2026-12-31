@@ -25,7 +25,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   canPreviewInline,
   DEFAULT_DRIVE_FOLDER_ID,
@@ -46,7 +46,10 @@ import {
   type GoogleAccountProfile,
 } from '../services/googleAuth';
 import {GoogleSignInButton} from './GoogleSignInButton';
-import {PdfViewer} from './PdfViewer';
+
+const PdfViewer = lazy(() =>
+  import('./PdfViewer').then((mod) => ({default: mod.PdfViewer})),
+);
 
 type FilterType = 'all' | 'folder' | 'pdf' | 'image' | 'doc' | 'media';
 type ViewMode = 'grid' | 'list';
@@ -1143,7 +1146,16 @@ export function DriveBrowser() {
                   </button>
                 </div>
               ) : preview.url && preview.mime === 'application/pdf' ? (
-                <PdfViewer blobUrl={preview.url} fileName={preview.file.name} />
+                <Suspense
+                  fallback={
+                    <div className="text-center">
+                      <Loader2 className="mx-auto h-6 w-6 animate-spin text-accent" />
+                      <p className="mt-2 text-xs text-ink-muted">Opening PDF viewer…</p>
+                    </div>
+                  }
+                >
+                  <PdfViewer blobUrl={preview.url} fileName={preview.file.name} />
+                </Suspense>
               ) : preview.url && preview.mime.startsWith('image/') ? (
                 <div className="flex h-full w-full items-center justify-center overflow-auto p-3">
                   <img

@@ -15,6 +15,7 @@ function loadInitialState(): FamilyState {
     if (
       !parsed ||
       !Array.isArray(parsed.members) ||
+      parsed.members.length === 0 ||
       !Array.isArray(parsed.tasks) ||
       !Array.isArray(parsed.events) ||
       !Array.isArray(parsed.shopping) ||

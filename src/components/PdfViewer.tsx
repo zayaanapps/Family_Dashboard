@@ -11,6 +11,20 @@ import {
 import {useEffect, useRef, useState} from 'react';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
+if (
+  typeof window !== 'undefined' &&
+  typeof Worker !== 'undefined' &&
+  !pdfjsLib.GlobalWorkerOptions.workerPort
+) {
+  try {
+    pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(
+      new URL('../workers/pdfWorker.ts', import.meta.url),
+      {type: 'module'},
+    );
+  } catch {
+    // Fall back to workerSrc if module worker creation is restricted.
+  }
+}
 
 interface PdfViewerProps {
   blobUrl: string;
