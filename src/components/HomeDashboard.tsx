@@ -14,7 +14,7 @@ import {getNextPrayer} from '../data/seed';
 import type {FamilyMember, FamilyState, NavTab, QuickModule} from '../types';
 import {Avatar} from './Avatar';
 
-const WELCOME_IMAGE = '/assets/aistudio/file_000000007c1c92a7b58cbf0cde19901f_81ec8947.png';
+const WELCOME_IMAGE = `${import.meta.env.BASE_URL}assets/aistudio/file_000000007c1c92a7b58cbf0cde19901f_81ec8947.png`;
 
 interface HomeDashboardProps {
   state: FamilyState;
