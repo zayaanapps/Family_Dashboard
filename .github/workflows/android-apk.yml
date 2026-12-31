@@ -16,23 +16,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
 
       - name: Install web dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --legacy-peer-deps
+          else
+            npm install --no-audit --no-fund --legacy-peer-deps
+          fi
 
       - name: Type check
         run: npm run lint
@@ -40,9 +35,23 @@ jobs:
       - name: Build web app
         run: npm run build
 
-      - name: Initialize Capacitor Android project
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+
+      - name: Accept Android SDK licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Initialize Capacitor 6 Android project
         run: |
-          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets
+          npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
           cat <<'EOF' > capacitor.config.json
           {
             "appId": "com.kuafizamilazayaan.familydashboard",
@@ -57,21 +66,22 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Apply shared family APK icon
+      - name: Copy pre-generated Family Dashboard APK icons
         run: |
-          npx capacitor-assets generate --android --iconBackgroundColor '#0f766e' --iconBackgroundColorDark '#0f766e'
-          npx cap sync android
+          cp -rf resources/android-res/* android/app/src/main/res/
+          npx cap copy android
 
       - name: Build installable Android APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Stage APK artifact
         run: |
           mkdir -p release
           cp android/app/build/outputs/apk/debug/app-debug.apk release/Family-Dashboard.apk
+          ls -lh release/Family-Dashboard.apk
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
@@ -94,7 +104,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ${{ steps.meta.outputs.name }}
-          body: "Installable Android APK built automatically from the latest commit with the shared Family Dashboard launcher icon."
+          body: "Installable Android APK built automatically with the Family Dashboard launcher icon."
           files: release/Family-Dashboard.apk
-          make_latest: true
+          make_latest: 'true'
