@@ -483,6 +483,54 @@ export function ZayaanGallery() {
         ? 'grid grid-cols-4 gap-1.5 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8'
         : 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6';
 
+  const renderPagination = (label: string) => (
+    <nav
+      aria-label={label}
+      className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-2.5 py-2 shadow-2xs sm:px-3 sm:py-2.5"
+    >
+      <button
+        type="button"
+        onClick={() => handlePageChange(safePage - 1)}
+        disabled={safePage <= 1}
+        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed sm:min-h-[40px] sm:px-3"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        <span className="hidden sm:inline">Previous</span>
+        <span className="sm:hidden">Prev</span>
+      </button>
+
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-ink tabular-nums">
+        <span className="text-ink-muted font-medium">Page</span>
+        <select
+          aria-label={`${label} selector`}
+          value={safePage}
+          onChange={(e) => handlePageChange(Number(e.target.value))}
+          className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer tabular-nums"
+        >
+          {Array.from({length: totalPages}, (_, i) => i + 1).map((pageNum) => (
+            <option key={pageNum} value={pageNum}>
+              {pageNum}
+            </option>
+          ))}
+        </select>
+        <span className="text-ink-muted font-medium">of {totalPages}</span>
+        <span className="ml-1 hidden text-[11px] font-normal text-ink-soft sm:inline">
+          ({pageStart + 1}–{pageEnd} of {filteredOrderedPhotos.length})
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => handlePageChange(safePage + 1)}
+        disabled={safePage >= totalPages}
+        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed sm:min-h-[40px] sm:px-3"
+      >
+        <span>Next</span>
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </nav>
+  );
+
   if (isCheckingAuth) {
     return (
       <div className="rounded-2xl border border-line bg-surface p-8 text-center">
@@ -749,16 +797,7 @@ export function ZayaanGallery() {
         </section>
       ) : (
         <div className="space-y-4">
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] font-medium text-ink-muted tabular-nums">
-              <span>
-                Showing {pageStart + 1}–{pageEnd} of {filteredOrderedPhotos.length}
-              </span>
-              <span>
-                Page {safePage} / {totalPages}
-              </span>
-            </div>
-          )}
+          {totalPages > 1 && renderPagination('Gallery pages top')}
 
           {pageGroups.map((group) => {
             const firstPhoto = group.photos[0];
@@ -831,39 +870,7 @@ export function ZayaanGallery() {
           })}
 
           {/* Fixed 50-per-page Pagination Controls */}
-          {totalPages > 1 && (
-            <nav
-              aria-label="Gallery pages"
-              className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5 shadow-2xs"
-            >
-              <button
-                type="button"
-                onClick={() => handlePageChange(safePage - 1)}
-                disabled={safePage <= 1}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <ChevronLeft className="h-4 w-4" />
-                <span>Previous</span>
-              </button>
-
-              <span className="text-xs font-semibold text-ink tabular-nums">
-                Page {safePage} of {totalPages}
-                <span className="ml-1.5 hidden text-[11px] font-normal text-ink-soft sm:inline">
-                  ({pageStart + 1}–{pageEnd} of {filteredOrderedPhotos.length})
-                </span>
-              </span>
-
-              <button
-                type="button"
-                onClick={() => handlePageChange(safePage + 1)}
-                disabled={safePage >= totalPages}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <span>Next</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </nav>
-          )}
+          {totalPages > 1 && renderPagination('Gallery pages bottom')}
         </div>
       )}
 
