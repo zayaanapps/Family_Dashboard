@@ -1,4 +1,15 @@
-import {Baby, Cake, GitFork, HardDrive, Hourglass, Images, LayoutGrid, Users} from 'lucide-react';
+import {
+  Baby,
+  Cake,
+  CalendarDays,
+  CheckSquare,
+  GitFork,
+  HardDrive,
+  Hourglass,
+  Images,
+  LayoutGrid,
+  Users,
+} from 'lucide-react';
 import {useState} from 'react';
 import type {FamilyState, NavTab} from '../types';
 import {calculateCalendarAge} from '../utils/photoTimeline';
@@ -55,6 +66,26 @@ export function HomeDashboard({
         'border-[#3b5d8c] border-b-[#253d5f] bg-gradient-to-b from-[#f3f7fc] to-[#dbe7f6] text-[#1d3352] shadow-[0_5px_12px_-3px_rgba(37,61,95,0.26)]',
       iconClass:
         'border-[#2f4d78] border-b-[#1e3350] bg-gradient-to-b from-[#557cb0] to-[#345685] text-white shadow-[0_2px_4px_rgba(30,51,80,0.3)]',
+    },
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      icon: CheckSquare,
+      onClick: () => onSelectTab('tasks'),
+      cardClass:
+        'border-[#2e7d5b] border-b-[#1e543d] bg-gradient-to-b from-[#f2fbf6] to-[#d6f0e3] text-[#174230] shadow-[0_5px_12px_-3px_rgba(30,84,61,0.26)]',
+      iconClass:
+        'border-[#266b4d] border-b-[#194733] bg-gradient-to-b from-[#45a67b] to-[#2e7d5b] text-white shadow-[0_2px_4px_rgba(25,71,51,0.3)]',
+    },
+    {
+      id: 'calendar',
+      label: 'Calendar',
+      icon: CalendarDays,
+      onClick: () => onSelectTab('calendar'),
+      cardClass:
+        'border-[#b85d43] border-b-[#873f2b] bg-gradient-to-b from-[#fff5f2] to-[#f8ddd5] text-[#5e291b] shadow-[0_5px_12px_-3px_rgba(135,63,43,0.26)]',
+      iconClass:
+        'border-[#a34e36] border-b-[#753523] bg-gradient-to-b from-[#de7c61] to-[#b85d43] text-white shadow-[0_2px_4px_rgba(117,53,35,0.3)]',
     },
     {
       id: 'more',
@@ -133,10 +164,10 @@ export function HomeDashboard({
             key={id}
             type="button"
             onClick={onClick}
-            className={`group flex min-h-[62px] items-center gap-2.5 rounded-2xl border-2 border-b-[5px] px-3 py-2.5 text-left transition-all duration-100 hover:-translate-y-0.5 active:translate-y-[3px] active:border-b-2 active:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[68px] sm:gap-3 sm:px-3.5 ${cardClass}`}
+            className={`group flex min-h-[54px] items-center gap-2.5 rounded-2xl border-2 border-b-[5px] px-3 py-2 text-left transition-all duration-100 hover:-translate-y-0.5 active:translate-y-[3px] active:border-b-2 active:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[60px] sm:gap-3 sm:px-3.5 ${cardClass}`}
           >
             <span
-              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-b-[3px] transition-transform duration-100 group-hover:scale-105 sm:h-11 sm:w-11 ${iconClass}`}
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-b-[3px] transition-transform duration-100 group-hover:scale-105 sm:h-10 sm:w-10 ${iconClass}`}
               aria-hidden="true"
             >
               <Icon className="h-5 w-5" strokeWidth={2.3} />
