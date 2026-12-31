@@ -93,7 +93,7 @@ export default function App() {
                 </button>
               ) : (
                 <img
-                  src="/icon.svg"
+                  src="/pwa-192x192.png"
                   alt=""
                   className="h-7 w-7 shrink-0 rounded-lg lg:hidden"
                   referrerPolicy="no-referrer"
