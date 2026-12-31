@@ -9,9 +9,7 @@ import {
   Image as ImageIcon,
   Images,
   Loader2,
-  LogOut,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -29,7 +27,6 @@ import {
 import {
   clearAccessToken,
   googleSignIn,
-  googleSignOut,
   initGoogleAuth,
 } from '../services/googleAuth';
 import {
@@ -157,6 +154,10 @@ let sessionGalleryCache: {
   folderName: string;
   photos: DriveFileItem[];
 } | null = null;
+
+export function clearSessionGalleryCache(): void {
+  sessionGalleryCache = null;
+}
 
 export function ZayaanGallery() {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -395,15 +396,6 @@ export function ZayaanGallery() {
     }
   };
 
-  const handleSignOut = async () => {
-    abortRef.current?.abort();
-    sessionGalleryCache = null;
-    await googleSignOut();
-    setToken(null);
-    setRawPhotos([]);
-    setNeedsAuth(true);
-  };
-
   // Always newest first automatically.
   const timelinePhotos = useMemo(() => buildTimelinePhotos(rawPhotos), [rawPhotos]);
 
@@ -463,12 +455,6 @@ export function ZayaanGallery() {
     const clamped = Math.max(1, Math.min(totalPages, nextPage));
     setCurrentPage(clamped);
     galleryTopRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
-  };
-
-  const handleOpenMemory = () => {
-    if (filteredOrderedPhotos.length === 0) return;
-    const randomIdx = Math.floor(Math.random() * filteredOrderedPhotos.length);
-    setLightboxIndex(randomIdx);
   };
 
   const cycleDensity = () => {
@@ -645,18 +631,6 @@ export function ZayaanGallery() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {filteredOrderedPhotos.length > 0 && (
-              <button
-                type="button"
-                onClick={handleOpenMemory}
-                title="View a random memory"
-                aria-label="Open a random memory"
-                className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#e3b96e] border-b-2 border-b-[#c08c32] bg-gradient-to-b from-[#fffaf0] to-[#fcebc6] px-2.5 text-xs font-semibold text-[#6b460a] transition-all active:translate-y-[1px] cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} />
-                <span className="hidden sm:inline">Memory</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={cycleDensity}
@@ -685,15 +659,6 @@ export function ZayaanGallery() {
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              title="Sign out"
-              aria-label="Sign out"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
             </button>
           </div>
         </div>

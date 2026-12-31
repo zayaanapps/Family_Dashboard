@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   Check,
   Images,
+  LogOut,
   MapPin,
   Plus,
   Trash2,
@@ -16,10 +17,16 @@ import {HomeDashboard} from './components/HomeDashboard';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
-import {ZayaanGallery} from './components/ZayaanGallery';
+import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGallery';
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
+import {
+  getAccessToken,
+  googleSignOut,
+  initGoogleAuth,
+  type GoogleAccountProfile,
+} from './services/googleAuth';
 import type {FamilyMember, NavTab, QuickModule} from './types';
 import {isNativeAndroidApk} from './utils/platform';
 
@@ -75,6 +82,9 @@ export default function App() {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [memberNoteDraft, setMemberNoteDraft] = useState('');
+  const [googleUser, setGoogleUser] = useState<GoogleAccountProfile | null>(null);
+  const [isGoogleSignedIn, setIsGoogleSignedIn] = useState(false);
+  const [authSessionVersion, setAuthSessionVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -83,8 +93,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const unsubscribe = initGoogleAuth(
+      (signedInUser) => {
+        setGoogleUser(signedInUser);
+        setIsGoogleSignedIn(true);
+      },
+      () => {
+        setGoogleUser(null);
+        setIsGoogleSignedIn(false);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
     setMemberNoteDraft(selectedMember?.note ?? '');
+    if (selectedMember) {
+      setIsGoogleSignedIn(Boolean(getAccessToken()));
+    }
   }, [selectedMember]);
+
+  const handleProfileLogout = async () => {
+    clearSessionGalleryCache();
+    await googleSignOut();
+    setGoogleUser(null);
+    setIsGoogleSignedIn(false);
+    setAuthSessionVersion((v) => v + 1);
+    setSelectedMember(null);
+  };
 
   const activeMember =
     state.members.find((m) => m.id === state.activeMemberId) ?? state.members[0];
@@ -219,9 +255,9 @@ export default function App() {
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-[calc(68px+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4">
           {driveSection === 'drive' ? (
-            <DriveBrowser onOpenZayaanGallery={openZayaanGallery} />
+            <DriveBrowser key={authSessionVersion} onOpenZayaanGallery={openZayaanGallery} />
           ) : driveSection === 'gallery' ? (
-            <ZayaanGallery />
+            <ZayaanGallery key={authSessionVersion} />
           ) : (
             <>
               {activeTab === 'home' && (
@@ -661,6 +697,24 @@ export default function App() {
                 </ul>
               )}
             </div>
+
+            {selectedMember.id === state.activeMemberId && isGoogleSignedIn && (
+              <div className="border-t border-line-subtle pt-3 space-y-2">
+                {googleUser?.email && (
+                  <p className="truncate text-center text-[11px] text-ink-soft">
+                    Signed in as {googleUser.email}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleProfileLogout()}
+                  className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#e7c4bc] bg-[#fdf2f0] px-4 py-2 text-sm font-semibold text-[#9b3d2b] transition-colors hover:bg-[#fae4e0] cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Log out</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </BottomSheet>

@@ -18,7 +18,6 @@ import {
   LayoutGrid,
   List,
   Loader2,
-  LogOut,
   Presentation,
   RefreshCw,
   Search,
@@ -41,7 +40,6 @@ import {
 import {
   clearAccessToken,
   googleSignIn,
-  googleSignOut,
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../services/googleAuth';
@@ -402,17 +400,6 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
     }
   };
 
-  const handleSignOut = async () => {
-    revokePreviewUrl();
-    setPreview(null);
-    await googleSignOut();
-    setUser(null);
-    setToken(null);
-    setFiles([]);
-    setNeedsAuth(true);
-    setBreadcrumbs([{id: DEFAULT_DRIVE_FOLDER_ID, name: 'Family Drive'}]);
-  };
-
   const handleOpenFolder = (folder: DriveFileItem) => {
     setSearch('');
     setFilter('all');
@@ -698,15 +685,6 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             >
               <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              aria-label="Sign out of Google Drive"
-              title="Sign out"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           </div>
         </div>
 
@@ -856,7 +834,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             </a>
             <button
               type="button"
-              onClick={() => void handleSignOut()}
+              onClick={() => void handleLogin()}
               className="min-h-[40px] rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
             >
               Switch account
@@ -886,7 +864,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               </a>
               <button
                 type="button"
-                onClick={() => void handleSignOut()}
+                onClick={() => void handleLogin()}
                 className="min-h-[40px] rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
               >
                 Switch account
