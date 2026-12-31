@@ -1,6 +1,6 @@
 import type {DriveFileItem} from '../services/driveService';
 
-export type DateSource = 'exif' | 'filename' | 'drive';
+export type DateSource = 'exif' | 'filename' | 'folder' | 'drive';
 
 export interface TimelinePhoto {
   file: DriveFileItem;
@@ -165,6 +165,175 @@ function parseDateFromFileName(text: string): Date | null {
   return null;
 }
 
+function parseYearFromText(text: string): number | null {
+  const match = text.match(/(?:^|[^\d])(20\d{2}|199\d)(?!\d)/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  return year >= 1995 && year <= 2045 ? year : null;
+}
+
+function parseMonthYearFromText(
+  text: string,
+): {year: number; monthZeroBased: number} | null {
+  // 1. "November 2025", "Nov-2025", "Nov_2025"
+  const monthY = text.match(
+    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_.,\/]+(20\d{2}|199\d)(?!\d)/,
+  );
+  if (monthY) {
+    const mIdx = MONTH_NAMES[monthY[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      return {year: Number(monthY[2]), monthZeroBased: mIdx};
+    }
+  }
+
+  // 2. "2025 November", "2025-Nov", "2025_Nov"
+  const yMonth = text.match(
+    /(?:^|[^\d])(20\d{2}|199\d)[\s\-_.,\/]+([a-zA-Z]{3,9})(?:[^\w]|$)/,
+  );
+  if (yMonth) {
+    const mIdx = MONTH_NAMES[yMonth[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      return {year: Number(yMonth[1]), monthZeroBased: mIdx};
+    }
+  }
+
+  // 3. "2025-11", "2025_11", "2025.11", "2025/11"
+  const yNumM = text.match(
+    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/](0[1-9]|1[0-2])(?!\d)/,
+  );
+  if (yNumM) {
+    return {year: Number(yNumM[1]), monthZeroBased: Number(yNumM[2]) - 1};
+  }
+
+  // 4. "11-2025", "11_2025", "11.2025", "11/2025"
+  const numMY = text.match(
+    /(?:^|[^\d])(0?[1-9]|1[0-2])[-_.\/](20\d{2}|199\d)(?!\d)/,
+  );
+  if (numMY) {
+    return {year: Number(numMY[2]), monthZeroBased: Number(numMY[1]) - 1};
+  }
+
+  return null;
+}
+
+function parseDayMonthWithoutYear(
+  text: string,
+): {monthZeroBased: number; day: number} | null {
+  const dMonth = text.match(
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])[\s\-_,]+([a-zA-Z]{3,9})(?:[^\w]|$)/,
+  );
+  if (dMonth) {
+    const mIdx = MONTH_NAMES[dMonth[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      return {monthZeroBased: mIdx, day: Number(dMonth[1])};
+    }
+  }
+
+  const monthD = text.match(
+    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])(?!\d)/,
+  );
+  if (monthD) {
+    const mIdx = MONTH_NAMES[monthD[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      return {monthZeroBased: mIdx, day: Number(monthD[2])};
+    }
+  }
+
+  return null;
+}
+
+function parseMonthNameOnly(text: string): number | null {
+  const words = text.split(/[^a-zA-Z]+/).filter(Boolean);
+  for (const word of words) {
+    const mIdx = MONTH_NAMES[word.toLowerCase()];
+    if (mIdx !== undefined) return mIdx;
+  }
+  return null;
+}
+
+function getDriveFallbackDate(file: DriveFileItem): Date | null {
+  const createdMs = file.createdTime ? Date.parse(file.createdTime) : NaN;
+  const modifiedMs = file.modifiedTime ? Date.parse(file.modifiedTime) : NaN;
+  if (Number.isFinite(createdMs) && Number.isFinite(modifiedMs)) {
+    return new Date(Math.min(createdMs, modifiedMs));
+  }
+  if (Number.isFinite(createdMs)) return new Date(createdMs);
+  if (Number.isFinite(modifiedMs)) return new Date(modifiedMs);
+  return null;
+}
+
+function parseDateFromFolderPath(
+  folderPath: string | undefined,
+  driveDate: Date | null,
+): Date | null {
+  if (!folderPath) return null;
+  const segments = folderPath
+    .split('›')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (segments.length === 0) return null;
+
+  // Walk from deepest subfolder up to parent folders so specific folder dates win.
+  const deepestFirst = [...segments].reverse();
+
+  // 1. Full date in any folder name ("12 Nov 2025", "2025-11-12", "12-11-2025", etc.)
+  for (const seg of deepestFirst) {
+    const full = parseDateFromFileName(seg);
+    if (full) return full;
+  }
+
+  // 2. Month + Year in any folder name ("November 2025", "Nov 2025", "2025-11", "11-2025")
+  for (const seg of deepestFirst) {
+    const my = parseMonthYearFromText(seg);
+    if (my) {
+      if (
+        driveDate &&
+        driveDate.getFullYear() === my.year &&
+        driveDate.getMonth() === my.monthZeroBased
+      ) {
+        return driveDate;
+      }
+      const parsed = makeSafeLocalDate(my.year, my.monthZeroBased, 1);
+      if (parsed) return parsed;
+    }
+  }
+
+  // 3. Parent folder has a year (e.g., "2025 › 12 Nov" or "2025 › November")
+  const parentYear =
+    deepestFirst.map(parseYearFromText).find((y): y is number => y !== null) ?? null;
+  if (parentYear !== null) {
+    for (const seg of deepestFirst) {
+      const dm = parseDayMonthWithoutYear(seg);
+      if (dm) {
+        const parsed = makeSafeLocalDate(parentYear, dm.monthZeroBased, dm.day);
+        if (parsed) return parsed;
+      }
+    }
+    for (const seg of deepestFirst) {
+      const mIdx = parseMonthNameOnly(seg);
+      if (mIdx !== null) {
+        if (
+          driveDate &&
+          driveDate.getFullYear() === parentYear &&
+          driveDate.getMonth() === mIdx
+        ) {
+          return driveDate;
+        }
+        const parsed = makeSafeLocalDate(parentYear, mIdx, 1);
+        if (parsed) return parsed;
+      }
+    }
+    // Year-only folder: keep exact upload date if it already falls in that year.
+    if (driveDate && driveDate.getFullYear() === parentYear) {
+      return driveDate;
+    }
+    const yearDate = makeSafeLocalDate(parentYear, 0, 1);
+    if (yearDate) return yearDate;
+  }
+
+  return null;
+}
+
 export function resolvePhotoDate(file: DriveFileItem): {date: Date; source: DateSource} {
   const exif = parseExifTime(file.imageMediaMetadata?.time);
   if (exif) {
@@ -176,16 +345,14 @@ export function resolvePhotoDate(file: DriveFileItem): {date: Date; source: Date
     return {date: fromName, source: 'filename'};
   }
 
-  const createdMs = file.createdTime ? Date.parse(file.createdTime) : NaN;
-  const modifiedMs = file.modifiedTime ? Date.parse(file.modifiedTime) : NaN;
-  if (Number.isFinite(createdMs) && Number.isFinite(modifiedMs)) {
-    return {date: new Date(Math.min(createdMs, modifiedMs)), source: 'drive'};
+  const driveDate = getDriveFallbackDate(file);
+  const fromFolder = parseDateFromFolderPath(file.folderPath, driveDate);
+  if (fromFolder) {
+    return {date: fromFolder, source: 'folder'};
   }
-  if (Number.isFinite(createdMs)) {
-    return {date: new Date(createdMs), source: 'drive'};
-  }
-  if (Number.isFinite(modifiedMs)) {
-    return {date: new Date(modifiedMs), source: 'drive'};
+
+  if (driveDate) {
+    return {date: driveDate, source: 'drive'};
   }
 
   return {date: new Date(), source: 'drive'};

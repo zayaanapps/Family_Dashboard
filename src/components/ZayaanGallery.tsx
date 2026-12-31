@@ -1,19 +1,23 @@
 import {
   ArrowDownUp,
+  ArrowUp,
   Calendar,
+  Camera,
   Check,
   Clock,
   ExternalLink,
   Folder,
   FolderOpen,
+  Grid2x2,
+  Grid3x3,
   HardDrive,
   Image as ImageIcon,
   Images,
   Loader2,
   LogOut,
-  Maximize2,
   RefreshCw,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -41,6 +45,7 @@ import {
   buildTimelinePhotos,
   formatRelativeAge,
   groupTimelinePhotos,
+  type DateSource,
   type TimelinePhoto,
 } from '../utils/photoTimeline';
 import {isNativeAndroidApk} from '../utils/platform';
@@ -48,31 +53,101 @@ import {BottomSheet} from './BottomSheet';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
 
+const ZAYAAN_PORTRAIT = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
+const ZAYAAN_BIRTH_DATE = new Date(2025, 10, 12); // 12 November 2025
+
+type GridDensity = 'cozy' | 'balanced' | 'compact';
+
+const DATE_SOURCE_LABELS: Record<DateSource, string> = {
+  exif: 'Camera date',
+  filename: 'File name',
+  folder: 'Folder name',
+  drive: 'Upload date',
+};
+
+const DATE_SOURCE_STYLES: Record<DateSource, string> = {
+  exif: 'border-accent/25 bg-accent-soft text-accent',
+  filename: 'border-[#c5d4e6] bg-[#edf3fa] text-[#2f5282]',
+  folder: 'border-[#e8d1a8] bg-[#fdf4e3] text-[#8a5724]',
+  drive: 'border-line bg-surface-muted text-ink-soft',
+};
+
+function formatZayaanAgeOnDate(targetDate: Date): string | null {
+  const start = new Date(
+    ZAYAAN_BIRTH_DATE.getFullYear(),
+    ZAYAAN_BIRTH_DATE.getMonth(),
+    ZAYAAN_BIRTH_DATE.getDate(),
+  );
+  const end = new Date(
+    targetDate.getFullYear(),
+    targetDate.getMonth(),
+    targetDate.getDate(),
+  );
+  if (end < start) return null;
+
+  const diffDays = Math.round((end.getTime() - start.getTime()) / 86_400_000);
+  if (diffDays === 0) return 'Birth day';
+
+  let years = end.getFullYear() - start.getFullYear();
+  let months = end.getMonth() - start.getMonth();
+  let days = end.getDate() - start.getDate();
+
+  if (days < 0) {
+    months -= 1;
+    const prevMonthDays = new Date(end.getFullYear(), end.getMonth(), 0).getDate();
+    days += prevMonthDays;
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+
+  if (years > 0) {
+    return months > 0 ? `${years}Y ${months}M old` : `${years}Y old`;
+  }
+  if (months > 0) {
+    return days > 0 ? `${months}M ${days}D old` : `${months}M old`;
+  }
+  return `${days}D old`;
+}
+
 interface ZayaanGalleryProps {
   onOpenDrive?: () => void;
 }
 
 interface GalleryTileProps {
   photo: TimelinePhoto;
+  density: GridDensity;
   onClick: () => void;
 }
 
-function GalleryTile({photo, onClick}: GalleryTileProps) {
+function GalleryTile({photo, density, onClick}: GalleryTileProps) {
   const [thumbMode, setThumbMode] = useState<'sharp' | 'raw' | 'failed'>('sharp');
-  const sharpUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, 480);
+  const targetThumbSize = density === 'cozy' ? 720 : density === 'balanced' ? 480 : 320;
+  const sharpUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
   const rawUrl = photo.file.thumbnailLink;
   const activeSrc =
     thumbMode === 'sharp' ? sharpUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
   const sizeStr = formatFileSize(photo.file.size);
+  const isCompact = density === 'compact';
+  const isCozy = density === 'cozy';
 
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={`${photo.file.name}, ${photo.capturedAt.toLocaleDateString()}`}
-      className="group flex w-full flex-col overflow-hidden rounded-xl border border-line bg-surface p-1 text-left transition-all duration-150 hover:border-accent/50 hover:shadow-xs active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+      className={`group flex w-full flex-col overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+        isCompact
+          ? 'rounded-lg border border-line/80 bg-surface active:scale-[0.97]'
+          : 'rounded-2xl border border-line bg-surface p-1 shadow-[0_2px_8px_-4px_rgba(18,24,24,0.18)] hover:border-accent/45 hover:shadow-sm active:scale-[0.985]'
+      }`}
     >
-      <div className="relative aspect-square w-full overflow-hidden rounded-[8px] border border-line-subtle bg-[#eef2f1]">
+      <div
+        className={`relative aspect-square w-full overflow-hidden bg-[#eef2f1] ${
+          isCompact ? '' : 'rounded-xl border border-line-subtle'
+        }`}
+      >
         {activeSrc ? (
           <img
             src={activeSrc}
@@ -86,34 +161,53 @@ function GalleryTile({photo, onClick}: GalleryTileProps) {
                 setThumbMode('failed');
               }
             }}
-            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+            className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04]"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-ink-soft">
             <ImageIcon className="h-5 w-5" strokeWidth={1.7} />
-            <span className="line-clamp-1 text-[10px]">{photo.file.name}</span>
+            {!isCompact && (
+              <span className="line-clamp-1 text-[10px]">{photo.file.name}</span>
+            )}
           </div>
         )}
 
-        <span
-          aria-hidden="true"
-          className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/25 bg-black/45 text-white/90 backdrop-blur-[2px] opacity-80 transition-opacity group-hover:opacity-100"
-        >
-          <Maximize2 className="h-2.5 w-2.5" strokeWidth={2.2} />
-        </span>
-      </div>
+        {isCozy && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/45 via-black/15 to-transparent"
+          />
+        )}
 
-      <div className="flex items-center justify-between gap-1 px-1 pt-1 pb-0.5 text-[10px] leading-none text-ink-soft">
-        <span className="inline-flex min-w-0 items-center gap-1 truncate">
-          <Folder className="h-2.5 w-2.5 shrink-0 text-[#b46a14]" strokeWidth={2} />
-          <span className="truncate font-medium text-ink-muted">{photo.folderName}</span>
-        </span>
-        {sizeStr && (
-          <span className="hidden sm:inline shrink-0 tabular-nums text-[9.5px] text-ink-soft">
-            {sizeStr}
+        {isCozy && (
+          <span className="absolute bottom-1.5 left-1.5 inline-flex max-w-[85%] items-center gap-1 rounded-md bg-black/45 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-[2px]">
+            <Camera className="h-2.5 w-2.5 shrink-0 opacity-90" strokeWidth={2} />
+            <span className="truncate">{DATE_SOURCE_LABELS[photo.dateSource]}</span>
           </span>
         )}
       </div>
+
+      {!isCompact && (
+        <div
+          className={`flex items-center justify-between gap-1 px-1.5 ${
+            isCozy ? 'pt-1.5 pb-1 text-[11px]' : 'pt-1 pb-0.5 text-[10px]'
+          } leading-none text-ink-soft`}
+        >
+          <span className="inline-flex min-w-0 items-center gap-1 truncate">
+            <Folder className="h-2.5 w-2.5 shrink-0 text-[#b46a14]" strokeWidth={2.1} />
+            <span className="truncate font-medium text-ink-muted">{photo.folderName}</span>
+          </span>
+          {sizeStr && (
+            <span
+              className={`${
+                isCozy ? 'inline' : 'hidden sm:inline'
+              } shrink-0 tabular-nums text-[9.5px] text-ink-soft`}
+            >
+              {sizeStr}
+            </span>
+          )}
+        </div>
+      )}
     </button>
   );
 }
@@ -154,11 +248,19 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+  const [density, setDensity] = useState<GridDensity>('balanced');
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 420);
+    window.addEventListener('scroll', onScroll, {passive: true});
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
@@ -267,7 +369,6 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           setSelectedFolder(saved);
           setNeedsManualFolderPick(false);
           void runCrawl(token!, saved, false);
-          // Populate folder choices silently for the Change Folder button.
           discoverFolderChoices(token!, DEFAULT_DRIVE_FOLDER_ID, controller.signal)
             .then((res) => {
               if (active) setFolderChoices(res.folders);
@@ -305,7 +406,6 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           setNeedsManualFolderPick(false);
           await runCrawl(token!, only, false);
         } else {
-          // Let user confirm which folder belongs to Habibullah Zayaan with 1 tap.
           setIsScanning(false);
           setProgress(null);
           setNeedsManualFolderPick(true);
@@ -429,6 +529,13 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     [filteredPhotos, sortOrder, now],
   );
 
+  // O(1) index lookup for opening the lightbox cleanly even with large photo collections.
+  const photoIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    orderedPhotos.forEach((item, idx) => map.set(item.file.id, idx));
+    return map;
+  }, [orderedPhotos]);
+
   const spanText = useMemo(() => {
     if (orderedPhotos.length === 0) return '';
     const newest = orderedPhotos[0].capturedAt;
@@ -456,6 +563,25 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
     }
   };
 
+  const handleOpenMemory = () => {
+    if (orderedPhotos.length === 0) return;
+    const randomIdx = Math.floor(Math.random() * orderedPhotos.length);
+    setLightboxIndex(randomIdx);
+  };
+
+  const cycleDensity = () => {
+    setDensity((prev) =>
+      prev === 'balanced' ? 'cozy' : prev === 'cozy' ? 'compact' : 'balanced',
+    );
+  };
+
+  const gridClass =
+    density === 'cozy'
+      ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4'
+      : density === 'compact'
+        ? 'grid grid-cols-4 gap-1.5 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8'
+        : 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6';
+
   if (isCheckingAuth) {
     return (
       <div className="rounded-2xl border border-line bg-surface p-8 text-center">
@@ -467,24 +593,28 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
 
   if (needsAuth) {
     return (
-      <section className="overflow-hidden rounded-3xl border border-line bg-surface">
-        <div className="bg-gradient-to-br from-[#f6efe5] via-surface to-[#e9f2f0] px-5 py-8 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#6f4e22] text-white shadow-sm">
-            <Images className="h-7 w-7" strokeWidth={1.8} />
+      <section className="overflow-hidden rounded-3xl border border-line bg-surface shadow-xs">
+        <div className="bg-gradient-to-br from-[#fdf5e6] via-surface to-[#e9f5f3] px-5 py-7 text-center">
+          <div className="mx-auto h-24 w-24 overflow-hidden rounded-2xl border-2 border-[#d4a24c] bg-[#f6f1e4] shadow-md">
+            <img
+              src={ZAYAAN_PORTRAIT}
+              alt="Habibullah Zayaan"
+              className="h-full w-full object-cover object-top"
+              referrerPolicy="no-referrer"
+            />
           </div>
-          <h2 className="mt-4 text-lg font-semibold tracking-tight text-ink">
+          <h2 className="mt-4 font-display text-lg font-bold tracking-tight text-ink">
             Habibullah Zayaan Gallery
           </h2>
           <p className="mx-auto mt-1.5 max-w-sm text-xs leading-relaxed text-ink-muted">
-            Sign in with Google to gather all of Zayaan’s photos across every subfolder into one
-            timeline with capture dates, how long ago each photo was taken, and full original
-            quality viewing.
+            Sign in with Google to view all of Zayaan’s photos in a date-ordered timeline with
+            his age on each moment and full original quality viewing.
           </p>
 
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-4 text-[11px] font-medium text-ink-muted">
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] font-medium text-ink-muted">
             <span className="inline-flex items-center gap-1.5">
-              <Calendar className="h-3.5 w-3.5 text-[#6f4e22]" />
-              Date timeline
+              <Calendar className="h-3.5 w-3.5 text-[#8a5724]" />
+              Smart date timeline
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Folder className="h-3.5 w-3.5 text-[#b46a14]" />
@@ -568,25 +698,31 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
       ? orderedPhotos[lightboxIndex]
       : null;
 
+  const lightboxAge = activeLightboxPhoto
+    ? formatZayaanAgeOnDate(activeLightboxPhoto.capturedAt)
+    : null;
+
   const seenMonthAnchors = new Set<string>();
 
   return (
-    <div ref={timelineContainerRef} className="space-y-3">
-      {/* Gallery Header Card */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div className="flex items-start justify-between gap-2.5 px-3.5 py-3">
+    <div ref={timelineContainerRef} className="space-y-2.5 sm:space-y-3">
+      {/* Warm Keepsake Gallery Header Card */}
+      <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_3px_12px_-6px_rgba(18,24,24,0.18)]">
+        <div className="flex items-center justify-between gap-2.5 bg-gradient-to-r from-[#fff8ec] via-surface to-[#eff8f6] px-3 py-2.5 sm:px-4 sm:py-3">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f1e8dc] font-display text-xs font-bold text-[#6f4e22]"
-              aria-hidden="true"
-            >
-              HZ
-            </span>
+            <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 border-[#d4a24c] bg-[#f6f1e4] shadow-xs">
+              <img
+                src={ZAYAAN_PORTRAIT}
+                alt="Habibullah Zayaan"
+                className="h-full w-full object-cover object-top"
+                referrerPolicy="no-referrer"
+              />
+            </div>
             <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-semibold tracking-tight text-ink">
-                Habibullah Zayaan Gallery
+              <h2 className="truncate font-display text-[15px] font-bold tracking-tight text-ink sm:text-base">
+                Habibullah Zayaan
               </h2>
-              <p className="truncate text-[11px] text-ink-soft tabular-nums">
+              <p className="mt-0.5 truncate text-[11px] font-medium text-ink-muted tabular-nums">
                 {rawPhotos.length} photo{rawPhotos.length === 1 ? '' : 's'}
                 {foldersScanned > 0 && ` · ${foldersScanned} folder${foldersScanned === 1 ? '' : 's'}`}
                 {spanText && ` · ${spanText}`}
@@ -594,28 +730,19 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            {onOpenDrive && (
+          <div className="flex shrink-0 items-center gap-1">
+            {orderedPhotos.length > 0 && (
               <button
                 type="button"
-                onClick={onOpenDrive}
-                title="Browse all Family Drive files"
-                aria-label="Open Family Drive files"
-                className="inline-flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                onClick={handleOpenMemory}
+                title="View a random memory"
+                aria-label="Open a random memory"
+                className="inline-flex h-9 items-center gap-1 rounded-xl border border-[#e3b96e] border-b-2 border-b-[#c08c32] bg-gradient-to-b from-[#fffaf0] to-[#fcebc6] px-2.5 text-xs font-semibold text-[#6b460a] transition-all active:translate-y-[1px] cursor-pointer"
               >
-                <HardDrive className="h-4 w-4 text-accent" />
-                <span className="hidden sm:inline">Files</span>
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={2.2} />
+                <span className="hidden sm:inline">Memory</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => void handleOpenFolderPicker()}
-              title="Change source folder"
-              aria-label="Change source folder"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-            >
-              <Folder className="h-4 w-4" />
-            </button>
             <button
               type="button"
               onClick={() =>
@@ -626,52 +753,65 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               disabled={isScanning || !selectedFolder}
               title="Rescan all folders"
               aria-label="Refresh gallery"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
             </button>
             <button
               type="button"
               onClick={() => void handleSignOut()}
               title="Sign out"
               aria-label="Sign out of Google Drive"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
             >
               <LogOut className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Source folder & account strip */}
-        <div className="flex items-center justify-between gap-2 border-t border-line-subtle bg-canvas/50 px-3.5 py-2 text-[11px] text-ink-muted">
+        {/* Handy Source Folder & Drive Actions Strip */}
+        <div className="flex items-center justify-between gap-2 border-t border-line-subtle bg-canvas/55 px-3 py-1.5 text-[11px] text-ink-muted sm:px-4">
           <button
             type="button"
             onClick={() => void handleOpenFolderPicker()}
-            className="inline-flex min-w-0 items-center gap-1.5 hover:text-accent cursor-pointer"
+            className="inline-flex min-w-0 items-center gap-1.5 font-medium hover:text-accent cursor-pointer"
           >
             <Folder className="h-3.5 w-3.5 shrink-0 text-[#b46a14]" />
-            <span className="truncate font-medium">
-              Source: {selectedFolder?.name ?? 'Habibullah Zayaan'} (all subfolders)
+            <span className="truncate">
+              {selectedFolder?.name ?? 'Habibullah Zayaan'} · Change folder
             </span>
           </button>
-          {selectedFolder && (
-            <a
-              href={`https://drive.google.com/drive/folders/${selectedFolder.id}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={user?.email ? `Open in Drive (${user.email})` : 'Open in Google Drive'}
-              className="inline-flex shrink-0 items-center gap-1 font-medium text-accent hover:underline"
-            >
-              <span className="hidden sm:inline">Drive</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            {onOpenDrive && (
+              <button
+                type="button"
+                onClick={onOpenDrive}
+                className="inline-flex items-center gap-1 font-medium text-ink-muted hover:text-accent cursor-pointer"
+              >
+                <HardDrive className="h-3 w-3 text-accent" />
+                <span>Files</span>
+              </button>
+            )}
+            {selectedFolder && (
+              <a
+                href={`https://drive.google.com/drive/folders/${selectedFolder.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={user?.email ? `Open in Drive (${user.email})` : 'Open in Google Drive'}
+                className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+              >
+                <span>Drive</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
         </div>
       </section>
 
-      {/* Search + Order + Subfolder Filter */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex min-w-[180px] flex-1 items-center gap-2 rounded-2xl border border-line bg-surface px-3">
+      {/* Search + Sort + Grid View Toggle */}
+      <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl border border-line bg-surface px-3 shadow-2xs">
           <Search className="h-4 w-4 shrink-0 text-ink-soft" />
           <input
             type="search"
@@ -679,14 +819,14 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search photos or folder…"
             aria-label="Search Zayaan photos"
-            className="min-h-[42px] flex-1 bg-transparent text-sm text-ink placeholder:text-ink-soft focus:outline-none"
+            className="min-h-[40px] min-w-0 flex-1 bg-transparent text-xs sm:text-sm text-ink placeholder:text-ink-soft focus:outline-none"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
               aria-label="Clear search"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-soft hover:bg-surface-muted hover:text-ink cursor-pointer"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-soft hover:bg-surface-muted hover:text-ink cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -696,30 +836,77 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         <button
           type="button"
           onClick={() => setSortOrder((prev) => (prev === 'newest' ? 'oldest' : 'newest'))}
-          className="inline-flex h-[44px] shrink-0 items-center gap-1.5 rounded-2xl border border-line bg-surface px-3 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
+          title={sortOrder === 'newest' ? 'Showing newest first' : 'Showing oldest first'}
+          className="inline-flex h-[42px] shrink-0 items-center gap-1 rounded-2xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink shadow-2xs transition-colors hover:bg-surface-muted cursor-pointer sm:px-3"
         >
-          <ArrowDownUp className="h-3.5 w-3.5 text-ink-muted" />
-          <span>{sortOrder === 'newest' ? 'Newest first' : 'Oldest first'}</span>
+          <ArrowDownUp className="h-3.5 w-3.5 text-accent" />
+          <span>{sortOrder === 'newest' ? 'Newest' : 'Oldest'}</span>
         </button>
 
-        {subfolderNames.length > 1 && (
-          <select
-            value={folderFilter}
-            onChange={(e) => setFolderFilter(e.target.value)}
-            aria-label="Filter by subfolder"
-            className="h-[44px] max-w-[170px] rounded-2xl border border-line bg-surface px-3 text-xs font-medium text-ink focus:border-accent focus:outline-none"
-          >
-            <option value="all">All folders ({timelinePhotos.length})</option>
-            {subfolderNames.map(([name, count]) => (
-              <option key={name} value={name}>
-                {name} ({count})
-              </option>
-            ))}
-          </select>
-        )}
+        <button
+          type="button"
+          onClick={cycleDensity}
+          title={`Photo size: ${density} (tap to switch)`}
+          aria-label={`Change grid size (currently ${density})`}
+          className="inline-flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-2xl border border-line bg-surface text-ink shadow-2xs transition-colors hover:bg-surface-muted cursor-pointer"
+        >
+          {density === 'cozy' ? (
+            <Grid2x2 className="h-4 w-4 text-accent" />
+          ) : density === 'compact' ? (
+            <Grid3x3 className="h-4 w-4 text-accent" />
+          ) : (
+            <Images className="h-4 w-4 text-accent" />
+          )}
+        </button>
       </div>
 
-      {/* Google Photos-style Month Jump Timeline Strip */}
+      {/* Scrollable Subfolder Filter Chips */}
+      {subfolderNames.length > 1 && (
+        <div
+          aria-label="Filter by subfolder"
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setFolderFilter('all');
+              setActiveMonthKey(null);
+            }}
+            className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+              folderFilter === 'all'
+                ? 'border-[#b87b1e] bg-[#fdf3e3] text-[#7a4e0c]'
+                : 'border-line bg-surface text-ink-muted hover:text-ink'
+            }`}
+          >
+            <Folder className="h-3 w-3 shrink-0" />
+            <span>All</span>
+            <span className="opacity-70">{timelinePhotos.length}</span>
+          </button>
+          {subfolderNames.map(([name, count]) => {
+            const isActive = folderFilter === name;
+            return (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setFolderFilter(isActive ? 'all' : name);
+                  setActiveMonthKey(null);
+                }}
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                  isActive
+                    ? 'border-[#b87b1e] bg-[#fdf3e3] font-semibold text-[#7a4e0c]'
+                    : 'border-line bg-surface text-ink-muted hover:border-[#d4a24c]/50 hover:text-ink'
+                }`}
+              >
+                <span className="max-w-[140px] truncate">{name}</span>
+                <span className="opacity-70">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Month Jump Timeline Strip */}
       {months.length > 1 && (
         <div
           aria-label="Jump to month"
@@ -728,14 +915,14 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           <button
             type="button"
             onClick={() => handleJumpMonth(null)}
-            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
               activeMonthKey === null
-                ? 'border-accent bg-accent text-white'
+                ? 'border-accent bg-accent text-white shadow-2xs'
                 : 'border-line bg-surface text-ink-muted hover:text-ink'
             }`}
           >
-            <Calendar className="h-3.5 w-3.5" />
-            <span>Timeline</span>
+            <Calendar className="h-3 w-3" />
+            <span>All months</span>
           </button>
           {months.map((m) => {
             const isActive = activeMonthKey === m.key;
@@ -744,9 +931,9 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
                 key={m.key}
                 type="button"
                 onClick={() => handleJumpMonth(m.key)}
-                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
+                className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
                   isActive
-                    ? 'border-accent bg-accent text-white'
+                    ? 'border-accent bg-accent font-semibold text-white shadow-2xs'
                     : 'border-line bg-surface text-ink-muted hover:border-accent/40 hover:text-ink'
                 }`}
               >
@@ -760,11 +947,11 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
 
       {/* Live Recursive Scan Progress Banner */}
       {isScanning && progress && (
-        <div className="flex items-center gap-2.5 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-xs text-ink-muted">
+        <div className="flex items-center gap-2.5 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2.5 text-xs font-medium text-ink">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
           <span className="min-w-0 flex-1 truncate tabular-nums">
-            Scanning folders ({progress.foldersScanned} checked · {progress.photosFound} photos
-            found) — {progress.currentFolder}
+            Scanning {progress.foldersScanned} folders · {progress.photosFound} photos —{' '}
+            <span className="text-ink-muted">{progress.currentFolder}</span>
           </span>
         </div>
       )}
@@ -779,7 +966,7 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               onClick={() =>
                 token && selectedFolder && void runCrawl(token, selectedFolder, true)
               }
-              className="min-h-[40px] rounded-xl bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+              className="min-h-[40px] rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
             >
               Retry
             </button>
@@ -793,14 +980,14 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           </div>
         </section>
       ) : isScanning && rawPhotos.length === 0 ? (
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
+        <div className={gridClass}>
           {Array.from({length: 12}, (_, i) => (
             <div
               key={i}
-              className="overflow-hidden rounded-xl border border-line bg-surface p-1 animate-pulse"
+              className="overflow-hidden rounded-2xl border border-line bg-surface p-1 animate-pulse"
             >
-              <div className="aspect-square rounded-[8px] bg-surface-muted" />
-              <div className="mx-1 mt-1.5 mb-0.5 h-2.5 w-2/3 rounded bg-surface-muted" />
+              <div className="aspect-square rounded-xl bg-surface-muted" />
+              <div className="mx-1.5 mt-1.5 mb-0.5 h-2.5 w-2/3 rounded bg-surface-muted" />
             </div>
           ))}
         </div>
@@ -814,11 +1001,23 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               ? `No photos found inside "${selectedFolder?.name ?? 'this folder'}" or its subfolders.`
               : 'No photos match your search or folder filter.'}
           </p>
+          {(search || folderFilter !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFolderFilter('all');
+              }}
+              className="mt-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
           {rawPhotos.length === 0 && (
             <button
               type="button"
               onClick={() => void handleOpenFolderPicker()}
-              className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+              className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
             >
               <Folder className="h-4 w-4" />
               <span>Pick a different folder</span>
@@ -832,58 +1031,73 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             if (isFirstOfMonth) {
               seenMonthAnchors.add(group.monthKey);
             }
+            const firstPhoto = group.photos[0];
+            const zayaanAge = firstPhoto ? formatZayaanAgeOnDate(firstPhoto.capturedAt) : null;
+            const daySource = firstPhoto?.dateSource ?? 'drive';
 
             return (
               <section
                 key={group.dayKey}
                 data-month-anchor={isFirstOfMonth ? group.monthKey : undefined}
-                className="scroll-mt-[68px] space-y-2"
+                className="scroll-mt-[56px] space-y-2"
               >
-                {/* Compact, iconed, bordered timeline day header */}
-                <div className="flex items-center justify-between gap-2 border-b border-line-subtle pb-1.5">
+                {/* Clean, warm, informative timeline day header */}
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-line/80 bg-surface/90 px-2.5 py-2 shadow-[0_1px_4px_-2px_rgba(18,24,24,0.12)] sm:px-3">
                   <div className="flex min-w-0 items-center gap-2">
                     <span
                       aria-hidden="true"
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-accent shadow-2xs"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent-soft text-accent"
                     >
-                      <Calendar className="h-3.5 w-3.5" strokeWidth={2} />
+                      <Calendar className="h-4 w-4" strokeWidth={2} />
                     </span>
                     <div className="min-w-0">
-                      <h3 className="truncate text-[13px] font-semibold tracking-tight text-ink">
-                        {group.dateLabel}
-                      </h3>
-                      <p className="flex items-center gap-1 truncate text-[11px] font-medium text-accent tabular-nums">
-                        <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
-                        <span>{group.relativeLabel}</span>
-                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="truncate text-[13px] font-bold tracking-tight text-ink">
+                          {group.dateLabel}
+                        </h3>
+                        {zayaanAge && (
+                          <span className="shrink-0 rounded-md bg-[#fdf3e3] px-1.5 py-0.5 text-[10px] font-semibold text-[#8a5724] tabular-nums">
+                            {zayaanAge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
+                        <span className="inline-flex items-center gap-1 font-medium text-accent">
+                          <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
+                          {group.relativeLabel}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-px text-[9.5px] font-medium leading-tight ${DATE_SOURCE_STYLES[daySource]}`}
+                        >
+                          {DATE_SOURCE_LABELS[daySource]}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2.5 text-[11px] text-ink-soft tabular-nums">
-                    {group.folderSummary && (
-                      <span className="hidden sm:inline-flex max-w-[160px] items-center gap-1 truncate">
-                        <Folder className="h-3 w-3 shrink-0 text-[#b46a14]" strokeWidth={1.9} />
-                        <span className="truncate">{group.folderSummary}</span>
-                      </span>
-                    )}
-                    <span className="inline-flex items-center gap-1 font-medium text-ink-muted">
-                      <Images className="h-3 w-3 shrink-0 text-ink-soft" strokeWidth={1.9} />
+                  <div className="flex shrink-0 flex-col items-end gap-0.5 text-[11px] tabular-nums">
+                    <span className="inline-flex items-center gap-1 font-semibold text-ink">
+                      <Images className="h-3 w-3 shrink-0 text-accent" strokeWidth={2} />
                       <span>{group.photos.length}</span>
                     </span>
+                    {group.folderSummary && (
+                      <span className="max-w-[110px] truncate text-[10px] text-ink-soft sm:max-w-[180px]">
+                        {group.folderSummary}
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                {/* Compact bordered iconed photo grid */}
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
+                {/* Responsive photo grid */}
+                <div className={gridClass}>
                   {group.photos.map((photo) => {
-                    const globalIdx = orderedPhotos.findIndex(
-                      (item) => item.file.id === photo.file.id,
-                    );
+                    const globalIdx = photoIndexMap.get(photo.file.id) ?? 0;
                     return (
                       <GalleryTile
                         key={photo.file.id}
                         photo={photo}
-                        onClick={() => setLightboxIndex(globalIdx >= 0 ? globalIdx : 0)}
+                        density={density}
+                        onClick={() => setLightboxIndex(globalIdx)}
                       />
                     );
                   })}
@@ -892,6 +1106,18 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
             );
           })}
         </div>
+      )}
+
+      {/* Handy Back-to-Top floating button when scrolled deep */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({top: 0, behavior: 'smooth'})}
+          aria-label="Scroll back to top"
+          className="fixed right-4 bottom-5 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border-2 border-accent border-b-[4px] border-b-[#0a4f4a] bg-surface text-accent shadow-lg transition-transform active:translate-y-[2px] cursor-pointer"
+        >
+          <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+        </button>
       )}
 
       {/* Folder Picker Sheet */}
@@ -940,10 +1166,18 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
         <OriginalImageModal
           token={token}
           file={activeLightboxPhoto.file}
-          subtitle={`${formatRelativeAge(activeLightboxPhoto.capturedAt, now)} · ${activeLightboxPhoto.capturedAt.toLocaleDateString(
-            undefined,
-            {day: 'numeric', month: 'short', year: 'numeric'},
-          )}`}
+          subtitle={[
+            lightboxAge,
+            activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            }),
+            formatRelativeAge(activeLightboxPhoto.capturedAt, now),
+            DATE_SOURCE_LABELS[activeLightboxPhoto.dateSource],
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           index={lightboxIndex}
           total={orderedPhotos.length}
           onPrev={
