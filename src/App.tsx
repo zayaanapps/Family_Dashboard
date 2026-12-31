@@ -24,7 +24,7 @@ import type {FamilyMember, NavTab, QuickModule} from './types';
 import {isNativeAndroidApk} from './utils/platform';
 
 const TAB_TITLES: Record<NavTab, string> = {
-  home: 'Family Dashboard',
+  home: "Zayaan's Dashboard",
   family: 'Family',
   tasks: 'Tasks',
   calendar: 'Calendar',

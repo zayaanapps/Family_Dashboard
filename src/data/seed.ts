@@ -29,7 +29,7 @@ export function getNextPrayer(now: Date): {prayer: PrayerTime; remaining: string
 
 export function createEmptyFamilyState(): FamilyState {
   return {
-    familyName: 'Family Dashboard',
+    familyName: "Zayaan's Dashboard",
     activeMemberId: 'kuafi',
     members: [
       {

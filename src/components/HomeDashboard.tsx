@@ -1,6 +1,8 @@
-import {HardDrive, Images, LayoutGrid, Users} from 'lucide-react';
+import {Baby, Cake, GitFork, HardDrive, Hourglass, Images, LayoutGrid, Users} from 'lucide-react';
+import {useState} from 'react';
 import type {FamilyState, NavTab} from '../types';
 import {calculateCalendarAge} from '../utils/photoTimeline';
+import {FamilyTree} from './FamilyTree';
 
 const WELCOME_PHOTO = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
 const BIRTH_DATE = new Date(2025, 10, 12); // 12 November 2025
@@ -21,6 +23,7 @@ export function HomeDashboard({
   onOpenZayaanGallery,
 }: HomeDashboardProps) {
   const {years, months, days} = calculateCalendarAge(BIRTH_DATE, now);
+  const [showTree, setShowTree] = useState(false);
 
   const menuItems = [
     {
@@ -66,36 +69,64 @@ export function HomeDashboard({
   ];
 
   return (
-    <div className="-mx-2.5 -mt-2 flex flex-col sm:mx-auto sm:mt-0 sm:max-w-lg">
-      <div className="w-full overflow-hidden bg-[#f6f1e4] sm:rounded-t-2xl sm:border sm:border-b-0 sm:border-line">
-        <img
-          src={WELCOME_PHOTO}
-          alt={`${state.familyName} — Habibullah Zayaan`}
-          className="block h-auto w-full object-contain object-top"
-          referrerPolicy="no-referrer"
-        />
+    <div className="mx-auto flex w-full max-w-[420px] flex-col">
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_3px_14px_-6px_rgba(18,24,24,0.2)]">
+        <div className="aspect-square w-full overflow-hidden bg-[#f6f1e4]">
+          <img
+            src={WELCOME_PHOTO}
+            alt={`${state.familyName} — Habibullah Zayaan`}
+            className="block h-full w-full object-cover object-top"
+            referrerPolicy="no-referrer"
+          />
+        </div>
+
+        <footer className="relative border-t border-line bg-surface px-10 py-1.5 text-center sm:py-2">
+          <h1 className="inline-flex items-center justify-center gap-1 font-display text-[15px] font-bold leading-tight tracking-tight text-ink sm:text-base">
+            <Baby className="h-3.5 w-3.5 shrink-0 text-[#c98b2c]" strokeWidth={2.2} />
+            <span>Habibullah Zayaan</span>
+          </h1>
+          <div className="mt-0.5 flex justify-center">
+            <div className="inline-grid grid-cols-[auto_auto_auto_auto] items-center gap-x-1 gap-y-0 text-left text-[11px] leading-[1.3] sm:text-xs">
+              <Cake className="h-3 w-3 shrink-0 text-ink-soft" strokeWidth={2} />
+              <span className="font-medium text-ink-muted">Birth</span>
+              <span className="font-semibold text-ink-muted">:</span>
+              <span className="font-medium text-ink">12 November 2025</span>
+
+              <Hourglass className="h-3 w-3 shrink-0 text-accent" strokeWidth={2.2} />
+              <span className="font-semibold text-accent">Age</span>
+              <span className="font-bold text-accent">:</span>
+              <span className="font-semibold text-accent tabular-nums">
+                {years} Y, {months} M &amp; {days} D
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowTree((prev) => !prev)}
+            aria-expanded={showTree}
+            aria-label={showTree ? 'Hide family tree' : 'Show family tree'}
+            title="Family tree"
+            className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              showTree
+                ? 'border-accent/45 bg-accent-soft text-accent'
+                : 'border-line bg-canvas text-ink-muted hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent'
+            }`}
+          >
+            <GitFork className="h-3.5 w-3.5" strokeWidth={2.2} />
+          </button>
+        </footer>
       </div>
 
-      <footer className="border-t border-b border-line bg-surface px-4 py-2.5 text-center sm:rounded-b-2xl sm:border sm:py-3">
-        <h1 className="font-display text-lg font-bold tracking-tight text-ink sm:text-xl">
-          Habibullah Zayaan
-        </h1>
-        <div className="mt-1 inline-grid grid-cols-[auto_auto_auto] items-baseline gap-x-1.5 gap-y-0.5 text-left text-xs sm:text-sm">
-          <span className="font-medium text-ink-muted">Birth</span>
-          <span className="font-semibold text-ink-muted">:</span>
-          <span className="font-medium text-ink">12 November 2025</span>
-
-          <span className="font-semibold text-accent">Age</span>
-          <span className="font-bold text-accent">:</span>
-          <span className="font-semibold text-accent tabular-nums">
-            {years} Y, {months} M &amp; {days} D
-          </span>
+      {showTree && (
+        <div className="pt-2.5">
+          <FamilyTree />
         </div>
-      </footer>
+      )}
 
       <section
         aria-label="Quick menus"
-        className="grid grid-cols-2 gap-2.5 px-3 pt-3 pb-1 sm:px-0 sm:pt-3.5"
+        className="grid grid-cols-2 gap-2.5 pt-3 pb-1"
       >
         {menuItems.map(({id, label, icon: Icon, onClick, cardClass, iconClass}) => (
           <button

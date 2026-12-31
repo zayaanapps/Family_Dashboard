@@ -26,7 +26,7 @@ export function SideNav({activeTab, familyName, pendingCount, onSelect}: SideNav
       <div className="flex h-14 items-center gap-2.5 border-b border-line-subtle px-4">
         <img
           src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
-          alt="Family Dashboard"
+          alt="Zayaan's Dashboard"
           className="h-7 w-7 shrink-0 rounded-lg"
           referrerPolicy="no-referrer"
         />

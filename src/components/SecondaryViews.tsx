@@ -21,6 +21,7 @@ import type {EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {AppUpdateCard} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
+import {FamilyTree} from './FamilyTree';
 
 interface FamilyViewProps {
   state: FamilyState;
@@ -72,6 +73,7 @@ export function FamilyView({state, onSelectMember}: FamilyViewProps) {
           })}
         </ul>
       </section>
+      <FamilyTree />
     </div>
   );
 }

@@ -25,8 +25,12 @@ function loadInitialState(): FamilyState {
       return createEmptyFamilyState();
     }
     const state = parsed as FamilyState;
-    if (!state.familyName || state.familyName === 'KuafiZamilaZayaan') {
-      return {...state, familyName: 'Family Dashboard'};
+    if (
+      !state.familyName ||
+      state.familyName === 'KuafiZamilaZayaan' ||
+      state.familyName === 'Family Dashboard'
+    ) {
+      return {...state, familyName: "Zayaan's Dashboard"};
     }
     return state;
   } catch {
