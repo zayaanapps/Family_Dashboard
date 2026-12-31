@@ -189,8 +189,24 @@ export function DriveBrowser() {
       setToken(result.accessToken);
       setNeedsAuth(false);
       setBreadcrumbs([{id: DEFAULT_DRIVE_FOLDER_ID, name: 'Family Drive'}]);
-    } catch {
-      setAuthNotice('Sign-in was cancelled or blocked. Allow pop-ups and try again.');
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as {code: unknown}).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthNotice(
+          `Add "${window.location.hostname}" under Firebase Console → family-dashboard-a11bb → Authentication → Settings → Authorized domains.`,
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthNotice(
+          'Enable Google under Firebase Console → family-dashboard-a11bb → Authentication → Sign-in method.',
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setAuthNotice('Pop-up was blocked. Allow pop-ups for this site and try again.');
+      } else {
+        setAuthNotice('Sign-in was cancelled or blocked. Allow pop-ups and try again.');
+      }
     } finally {
       setIsLoggingIn(false);
     }

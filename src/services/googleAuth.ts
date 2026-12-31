@@ -6,11 +6,11 @@ import {
   signInWithPopup,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {familyFirebaseConfig} from '../config/firebase';
 
 export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly'] as const;
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+const app = getApps().length > 0 ? getApp() : initializeApp(familyFirebaseConfig);
 const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
