@@ -78,7 +78,7 @@ jobs:
           npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
           cat <<EOF > capacitor.config.json
           {
-            "appId": "com.kuafizamilazayaan.familydashboard",
+            "appId": "com.zayaanapps.familydashboard",
             "appName": "Family Dashboard",
             "webDir": "dist",
             "appendUserAgent": "FamilyDashboardAPK/${APP_VERSION}",
@@ -111,7 +111,8 @@ jobs:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           RUN_NUM: ${{ github.run_number }}
         run: |
-          APP_JAVA_DIR="android/app/src/main/java/com/kuafizamilazayaan/familydashboard"
+          APP_JAVA_DIR="android/app/src/main/java/com/zayaanapps/familydashboard"
+          rm -rf android/app/src/main/java/com/kuafizamilazayaan
           mkdir -p "$APP_JAVA_DIR"
           cp -f resources/android-native/NativeGoogleAuthPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeAppUpdaterPlugin.java "$APP_JAVA_DIR/"
@@ -151,6 +152,7 @@ jobs:
           cat android/app/src/main/res/xml/file_paths.xml
 
       - name: Build Android APK (Signed Release if secrets set, else Debug)
+        id: apkbuild
         working-directory: android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -162,16 +164,8 @@ jobs:
           mkdir -p ../release
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "Building permanently signed release APK..."
+            SIGN_MODE="Signed Release"
             echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.keystore"
-            SHA1=$(keytool -list -v -keystore "$RUNNER_TEMP/release.keystore" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" 2>/dev/null | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
-            if [ -n "$SHA1" ]; then
-              echo "APK Signing SHA-1 (for Firebase Android app): $SHA1"
-              {
-                echo "### APK Signing SHA-1"
-                echo "Add this to Firebase Console → \`family-dashboard-a11bb\` → Android app \`com.kuafizamilazayaan.familydashboard\`:"
-                echo "\`$SHA1\`"
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
             ./gradlew assembleRelease --no-daemon --stacktrace \
               -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
@@ -180,10 +174,24 @@ jobs:
             rm -f "$RUNNER_TEMP/release.keystore"
             cp app/build/outputs/apk/release/app-release.apk ../release/Family-Dashboard.apk
           else
-            echo "Signing secrets not configured yet — building debug APK..."
+            echo "Signing secrets not configured — building debug APK..."
+            SIGN_MODE="Debug"
             ./gradlew assembleDebug --no-daemon --stacktrace
             cp app/build/outputs/apk/debug/app-debug.apk ../release/Family-Dashboard.apk
           fi
+          SHA1=$(keytool -printcert -jarfile ../release/Family-Dashboard.apk 2>/dev/null | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
+          if [ -z "$SHA1" ]; then
+            SHA1=$(unzip -p ../release/Family-Dashboard.apk 'META-INF/*.RSA' 'META-INF/*.EC' 2>/dev/null | openssl pkcs7 -inform DER -print_certs | openssl x509 -noout -fingerprint -sha1 2>/dev/null | sed 's/.*=//')
+          fi
+          echo "sha1=${SHA1:-Unavailable}" >> "$GITHUB_OUTPUT"
+          echo "sign_mode=${SIGN_MODE}" >> "$GITHUB_OUTPUT"
+          echo "APK Signing Mode: $SIGN_MODE | SHA-1: ${SHA1:-Unavailable}"
+          {
+            echo "### APK Signing Info"
+            echo "- Package: \`com.zayaanapps.familydashboard\`"
+            echo "- Mode: **${SIGN_MODE}**"
+            echo "- SHA-1: \`${SHA1:-Unavailable}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
           ls -lh ../release/Family-Dashboard.apk
 
       - name: Upload APK build artifact
@@ -202,6 +210,8 @@ jobs:
             Installable Android APK built automatically on **${{ steps.meta.outputs.build_date }}**.
 
             - Latest change: ${{ steps.meta.outputs.short_msg }}
+            - Package ID: `com.zayaanapps.familydashboard`
+            - Signing: ${{ steps.apkbuild.outputs.sign_mode }} (`${{ steps.apkbuild.outputs.sha1 }}`)
             - Download `Family-Dashboard.apk` below to install or update.
           files: release/Family-Dashboard.apk
           make_latest: 'true'

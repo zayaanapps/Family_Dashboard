@@ -365,7 +365,7 @@ export function DriveBrowser() {
       const message = err instanceof Error ? err.message : '';
       if (code === 'DEVELOPER_ERROR') {
         setAuthNotice(
-          'Add the Android app (com.kuafizamilazayaan.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.',
+          'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.',
         );
       } else if (code === 'SIGN_IN_CANCELLED') {
         setAuthNotice('Sign-in was cancelled.');

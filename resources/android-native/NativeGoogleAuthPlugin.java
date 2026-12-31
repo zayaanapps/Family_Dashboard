@@ -1,4 +1,4 @@
-package com.kuafizamilazayaan.familydashboard;
+package com.zayaanapps.familydashboard;
 
 import android.accounts.Account;
 import android.app.Activity;

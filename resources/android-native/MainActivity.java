@@ -1,4 +1,4 @@
-package com.kuafizamilazayaan.familydashboard;
+package com.zayaanapps.familydashboard;
 
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
