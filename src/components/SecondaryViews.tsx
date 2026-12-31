@@ -14,15 +14,12 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {useState, type FormEvent} from 'react';
+import type {AppUpdateState} from '../hooks/useAppUpdate';
 import {computeEventTiming} from '../hooks/useFamilyState';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import type {EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
-import {
-  ApkFeaturesSection,
-  AppUpdateCard,
-  type ApkControlsProps,
-} from './ApkFeaturesSection';
+import {AppUpdateCard} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
 
 interface FamilyViewProps {
@@ -485,7 +482,7 @@ interface MoreViewProps {
   onOpenDrive: () => void;
   onOpenZayaanGallery: () => void;
   onClearAllData: () => void;
-  apkControls: ApkControlsProps;
+  appUpdate: AppUpdateState;
 }
 
 export function MoreView({
@@ -494,7 +491,7 @@ export function MoreView({
   onOpenDrive,
   onOpenZayaanGallery,
   onClearAllData,
-  apkControls,
+  appUpdate,
 }: MoreViewProps) {
   const isOnline = useOnlineStatus();
   const isApk = isNativeAndroidApk();
@@ -606,14 +603,9 @@ export function MoreView({
         </ul>
       </section>
 
-      {isApk ? (
-        <ApkFeaturesSection {...apkControls} onOpenDrive={onOpenDrive} />
-      ) : (
+      {isApk && (
         <section className="rounded-2xl border border-line bg-surface p-3.5">
-          <AppUpdateCard
-            appUpdate={apkControls.appUpdate}
-            onTriggerHaptic={apkControls.onTriggerHaptic}
-          />
+          <AppUpdateCard appUpdate={appUpdate} />
         </section>
       )}
 

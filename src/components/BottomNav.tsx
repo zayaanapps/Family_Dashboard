@@ -23,9 +23,9 @@ export function BottomNav({activeTab, pendingCount, onSelect}: BottomNavProps) {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed bottom-0 left-0 right-0 z-30 border-t border-line bg-surface/95 backdrop-blur-md pb-safe lg:hidden"
+      className="border-t border-line bg-surface pb-safe lg:hidden"
     >
-      <div className="mx-auto grid h-[60px] max-w-2xl grid-cols-5 items-center px-1">
+      <div className="mx-auto grid h-[52px] max-w-2xl grid-cols-5 items-center px-1">
         {NAV_ITEMS.map(({id, label, icon: Icon}) => {
           const isActive = activeTab === id;
           return (

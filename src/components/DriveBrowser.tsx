@@ -45,6 +45,7 @@ import {
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../services/googleAuth';
+import {isNativeAndroidApk} from '../utils/platform';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
 
@@ -377,7 +378,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           ? String((err as {code: unknown}).code)
           : '';
       const message = err instanceof Error ? err.message : '';
-      if (code === 'DEVELOPER_ERROR') {
+      if (isNativeAndroidApk() && code === 'DEVELOPER_ERROR') {
         setAuthNotice(
           'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.',
         );

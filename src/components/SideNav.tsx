@@ -22,7 +22,7 @@ const NAV_ITEMS: Array<{
 
 export function SideNav({activeTab, familyName, pendingCount, onSelect}: SideNavProps) {
   return (
-    <aside className="hidden lg:flex lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-line lg:bg-surface lg:sticky lg:top-0 lg:h-dvh">
+    <aside className="hidden lg:flex lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-line lg:bg-surface lg:min-h-dvh">
       <div className="flex h-14 items-center gap-2.5 border-b border-line-subtle px-4">
         <img
           src={`${import.meta.env.BASE_URL}pwa-192x192.png`}

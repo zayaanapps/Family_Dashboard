@@ -4,11 +4,9 @@ import {
   Images,
   MapPin,
   Plus,
-  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
-import {ApkControlsContent} from './components/ApkFeaturesSection';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
@@ -20,7 +18,6 @@ import {CalendarView, FamilyView, MoreView, TasksView} from './components/Second
 import {SideNav} from './components/SideNav';
 import {ZayaanGallery} from './components/ZayaanGallery';
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
-import {useAppPreferences} from './hooks/useAppPreferences';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
 import type {FamilyMember, NavTab, QuickModule} from './types';
@@ -61,23 +58,11 @@ export default function App() {
     clearAllData,
   } = useFamilyState();
 
-  const {
-    prefs,
-    setHapticsEnabled,
-    setTextScale,
-    triggerHaptic,
-    wakeLockActive,
-    wakeLockSupported,
-    toggleWakeLock,
-    isFullscreen,
-    toggleFullscreen,
-  } = useAppPreferences();
   const isApk = isNativeAndroidApk();
   const appUpdate = useAppUpdate();
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [driveSection, setDriveSection] = useState<'none' | 'drive' | 'gallery'>('none');
-  const [showApkMenu, setShowApkMenu] = useState(false);
   const [openModule, setOpenModule] = useState<QuickModule | null>(null);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
 
@@ -110,7 +95,6 @@ export default function App() {
   const handleShoppingSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!shoppingDraft.trim()) return;
-    triggerHaptic(10);
     addShoppingItem(shoppingDraft, shoppingQty || '1');
     setShoppingDraft('');
     setShoppingQty('');
@@ -119,7 +103,6 @@ export default function App() {
   const handleQuickEventSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!eventTitle.trim()) return;
-    triggerHaptic(10);
     addEvent({
       title: eventTitle,
       dateIso: eventDate,
@@ -134,7 +117,6 @@ export default function App() {
   const handleNoteSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!noteTitle.trim() && !noteBody.trim()) return;
-    triggerHaptic(10);
     addAnnouncement(noteTitle, noteBody);
     setNoteTitle('');
     setNoteBody('');
@@ -143,49 +125,29 @@ export default function App() {
   const handleMemberNoteSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!selectedMember) return;
-    triggerHaptic(10);
     updateMemberNote(selectedMember.id, memberNoteDraft);
     setSelectedMember({...selectedMember, note: memberNoteDraft.trim()});
   };
 
   const handleSelectTab = (tab: NavTab) => {
-    triggerHaptic();
     setDriveSection('none');
     setActiveTab(tab);
   };
 
   const handleToggleTask = (taskId: string) => {
-    triggerHaptic(12);
     toggleTask(taskId);
   };
 
   const handleToggleShopping = (itemId: string) => {
-    triggerHaptic(12);
     toggleShopping(itemId);
   };
 
   const openDrive = () => {
-    triggerHaptic();
     setDriveSection('drive');
   };
 
   const openZayaanGallery = () => {
-    triggerHaptic();
     setDriveSection('gallery');
-  };
-
-  const apkControls = {
-    hapticsEnabled: prefs.hapticsEnabled,
-    onToggleHaptics: setHapticsEnabled,
-    textScale: prefs.textScale,
-    onChangeTextScale: setTextScale,
-    wakeLockActive,
-    wakeLockSupported,
-    onToggleWakeLock: toggleWakeLock,
-    isFullscreen,
-    onToggleFullscreen: toggleFullscreen,
-    onTriggerHaptic: triggerHaptic,
-    appUpdate,
   };
 
   const pageTitle =
@@ -218,7 +180,7 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact sticky top header */}
         <header className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur-md pt-safe">
-          <div className="mx-auto flex h-[52px] lg:h-14 max-w-5xl items-center justify-between gap-3 px-3.5 sm:px-5">
+          <div className="mx-auto flex h-11 lg:h-14 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               {driveSection !== 'none' ? (
                 <button
@@ -243,32 +205,6 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {isApk && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    triggerHaptic();
-                    setShowApkMenu(true);
-                  }}
-                  aria-label={
-                    appUpdate.status === 'available'
-                      ? 'Open Android app menu (update available)'
-                      : 'Open Android app menu'
-                  }
-                  title={
-                    appUpdate.status === 'available' ? 'Update available' : 'App menu'
-                  }
-                  className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent transition-colors hover:bg-accent/15 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                >
-                  <SlidersHorizontal className="h-4 w-4" strokeWidth={2} />
-                  {appUpdate.status === 'available' && (
-                    <span
-                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#be2c4a] ring-2 ring-surface"
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setSelectedMember(activeMember)}
@@ -281,7 +217,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pt-3 pb-[76px] sm:px-5 lg:py-5 lg:pb-8">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 py-2 sm:px-5 lg:py-5 lg:pb-8">
           {driveSection === 'drive' ? (
             <DriveBrowser onOpenZayaanGallery={openZayaanGallery} />
           ) : driveSection === 'gallery' ? (
@@ -296,8 +232,6 @@ export default function App() {
                   onOpenModule={setOpenModule}
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
-                  onSelectMember={setSelectedMember}
-                  onToggleTask={handleToggleTask}
                 />
               )}
               {activeTab === 'family' && (
@@ -327,19 +261,19 @@ export default function App() {
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
                   onClearAllData={clearAllData}
-                  apkControls={apkControls}
+                  appUpdate={appUpdate}
                 />
               )}
             </>
           )}
         </main>
-      </div>
 
-      <BottomNav
-        activeTab={activeTab}
-        pendingCount={pendingCount}
-        onSelect={handleSelectTab}
-      />
+        <BottomNav
+          activeTab={activeTab}
+          pendingCount={pendingCount}
+          onSelect={handleSelectTab}
+        />
+      </div>
 
       <OfflineIndicator />
 
@@ -732,24 +666,8 @@ export default function App() {
         )}
       </BottomSheet>
 
-      {/* APK-only Android Quick Menu Sheet */}
-      {isApk && (
-        <BottomSheet
-          open={showApkMenu}
-          title="App Menu & Updates"
-          subtitle={`Family Dashboard v${appUpdate.installedVersion}`}
-          onClose={() => setShowApkMenu(false)}
-        >
-          <ApkControlsContent
-            {...apkControls}
-            onOpenDrive={openDrive}
-            onCloseMenu={() => setShowApkMenu(false)}
-          />
-        </BottomSheet>
-      )}
-
-      {/* Self-update prompt shown at APK opening or when triggered from menu */}
-      <AppUpdatePrompt update={appUpdate} onTriggerHaptic={triggerHaptic} />
+      {/* Self-update prompt shown only inside Android APK */}
+      {isApk && <AppUpdatePrompt update={appUpdate} />}
     </div>
   );
 }

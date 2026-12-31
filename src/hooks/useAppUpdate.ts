@@ -192,6 +192,7 @@ export function useAppUpdate(): AppUpdateState {
 
   const checkForUpdate = useCallback(
     async (options?: {manual?: boolean}) => {
+      if (!isApk) return;
       const manual = options?.manual ?? false;
       setStatus('checking');
       setError(null);
@@ -297,11 +298,11 @@ export function useAppUpdate(): AppUpdateState {
         );
       }
     },
-    [installedVersion],
+    [isApk, installedVersion],
   );
 
   const startSelfInstall = useCallback(async () => {
-    if (!release || isDownloading) return;
+    if (!isApk || !release || isDownloading) return;
     const updater = getNativeAppUpdater();
     if (!updater) {
       // Older APK without native installer — trigger direct APK download without opening GitHub page.
@@ -333,7 +334,7 @@ export function useAppUpdate(): AppUpdateState {
     } finally {
       setIsDownloading(false);
     }
-  }, [release, isDownloading]);
+  }, [isApk, release, isDownloading]);
 
   useEffect(() => {
     if (!isApk) return;

@@ -1,8 +1,11 @@
+import firebaseAppletConfig from '../../firebase-applet-config.json';
+
 export const familyFirebaseConfig = {
-  apiKey: 'AIzaSyATvVogNc3X1kWHnsZshSEVC86h3uqAooM',
-  authDomain: 'family-dashboard-a11bb.firebaseapp.com',
-  projectId: 'family-dashboard-a11bb',
-  storageBucket: 'family-dashboard-a11bb.firebasestorage.app',
-  messagingSenderId: '1001186490965',
-  appId: '1:1001186490965:web:b94d550afcb6800bd8b2dc',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
 } as const;

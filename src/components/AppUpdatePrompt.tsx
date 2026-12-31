@@ -4,10 +4,9 @@ import {formatApkSize} from '../utils/platform';
 
 interface AppUpdatePromptProps {
   update: AppUpdateState;
-  onTriggerHaptic?: () => void;
 }
 
-export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps) {
+export function AppUpdatePrompt({update}: AppUpdatePromptProps) {
   const {
     showPrompt,
     release,
@@ -138,7 +137,6 @@ export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps)
               type="button"
               disabled={isDownloading}
               onClick={() => {
-                onTriggerHaptic?.();
                 void startSelfInstall();
               }}
               className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover cursor-pointer disabled:opacity-75"
@@ -168,20 +166,14 @@ export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps)
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    onTriggerHaptic?.();
-                    dismissPrompt();
-                  }}
+                  onClick={dismissPrompt}
                   className="min-h-[40px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
                 >
                   Later
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    onTriggerHaptic?.();
-                    skipVersion();
-                  }}
+                  onClick={skipVersion}
                   className="min-h-[40px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
                 >
                   Skip version
