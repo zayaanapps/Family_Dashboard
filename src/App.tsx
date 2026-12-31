@@ -225,14 +225,7 @@ export default function App() {
           ) : (
             <>
               {activeTab === 'home' && (
-                <HomeDashboard
-                  state={state}
-                  now={now}
-                  onSelectTab={handleSelectTab}
-                  onOpenModule={setOpenModule}
-                  onOpenDrive={openDrive}
-                  onOpenZayaanGallery={openZayaanGallery}
-                />
+                <HomeDashboard state={state} now={now} />
               )}
               {activeTab === 'family' && (
                 <FamilyView state={state} onSelectMember={setSelectedMember} />
