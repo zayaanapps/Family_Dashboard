@@ -42,60 +42,36 @@ export function HomeDashboard({
       label: 'Zayaan Gallery',
       icon: Images,
       onClick: onOpenZayaanGallery,
-      cardClass:
-        'border-[#c98b2c] border-b-[#9a6516] bg-gradient-to-b from-[#fffaf0] to-[#fdeccb] text-[#5e3d0a] shadow-[0_5px_12px_-3px_rgba(154,101,22,0.28)]',
-      iconClass:
-        'border-[#b87b1e] border-b-[#87560d] bg-gradient-to-b from-[#f4b952] to-[#d98e20] text-white shadow-[0_2px_4px_rgba(135,86,13,0.3)]',
     },
     {
       id: 'drive',
       label: 'Family Drive',
       icon: HardDrive,
       onClick: onOpenDrive,
-      cardClass:
-        'border-[#0f766e] border-b-[#0a4f4a] bg-gradient-to-b from-[#f0fbf9] to-[#d4f0ec] text-[#09423e] shadow-[0_5px_12px_-3px_rgba(15,118,110,0.28)]',
-      iconClass:
-        'border-[#0d625b] border-b-[#073d39] bg-gradient-to-b from-[#1ca397] to-[#0f766e] text-white shadow-[0_2px_4px_rgba(7,61,57,0.3)]',
     },
     {
       id: 'family',
       label: 'Family',
       icon: Users,
       onClick: () => onSelectTab('family'),
-      cardClass:
-        'border-[#3b5d8c] border-b-[#253d5f] bg-gradient-to-b from-[#f3f7fc] to-[#dbe7f6] text-[#1d3352] shadow-[0_5px_12px_-3px_rgba(37,61,95,0.26)]',
-      iconClass:
-        'border-[#2f4d78] border-b-[#1e3350] bg-gradient-to-b from-[#557cb0] to-[#345685] text-white shadow-[0_2px_4px_rgba(30,51,80,0.3)]',
     },
     {
       id: 'tasks',
       label: 'Tasks',
       icon: CheckSquare,
       onClick: () => onSelectTab('tasks'),
-      cardClass:
-        'border-[#2e7d5b] border-b-[#1e543d] bg-gradient-to-b from-[#f2fbf6] to-[#d6f0e3] text-[#174230] shadow-[0_5px_12px_-3px_rgba(30,84,61,0.26)]',
-      iconClass:
-        'border-[#266b4d] border-b-[#194733] bg-gradient-to-b from-[#45a67b] to-[#2e7d5b] text-white shadow-[0_2px_4px_rgba(25,71,51,0.3)]',
     },
     {
       id: 'calendar',
       label: 'Calendar',
       icon: CalendarDays,
       onClick: () => onSelectTab('calendar'),
-      cardClass:
-        'border-[#b85d43] border-b-[#873f2b] bg-gradient-to-b from-[#fff5f2] to-[#f8ddd5] text-[#5e291b] shadow-[0_5px_12px_-3px_rgba(135,63,43,0.26)]',
-      iconClass:
-        'border-[#a34e36] border-b-[#753523] bg-gradient-to-b from-[#de7c61] to-[#b85d43] text-white shadow-[0_2px_4px_rgba(117,53,35,0.3)]',
     },
     {
       id: 'more',
       label: 'More Menu',
       icon: LayoutGrid,
       onClick: () => onSelectTab('more'),
-      cardClass:
-        'border-[#6b4d78] border-b-[#4a3254] bg-gradient-to-b from-[#f9f4fb] to-[#e9dcf0] text-[#3d2547] shadow-[0_5px_12px_-3px_rgba(74,50,84,0.26)]',
-      iconClass:
-        'border-[#5b3f68] border-b-[#3b2644] bg-gradient-to-b from-[#8b689b] to-[#654573] text-white shadow-[0_2px_4px_rgba(59,38,68,0.3)]',
     },
   ];
 
@@ -157,22 +133,22 @@ export function HomeDashboard({
 
       <section
         aria-label="Quick menus"
-        className="grid grid-cols-2 gap-2.5 pt-3 pb-1"
+        className="mt-3 grid grid-cols-2 gap-2.5 rounded-2xl border border-line bg-surface/70 p-2.5 shadow-2xs"
       >
-        {menuItems.map(({id, label, icon: Icon, onClick, cardClass, iconClass}) => (
+        {menuItems.map(({id, label, icon: Icon, onClick}) => (
           <button
             key={id}
             type="button"
             onClick={onClick}
-            className={`group flex min-h-[54px] items-center gap-2.5 rounded-2xl border-2 border-b-[5px] px-3 py-2 text-left transition-all duration-100 hover:-translate-y-0.5 active:translate-y-[3px] active:border-b-2 active:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[60px] sm:gap-3 sm:px-3.5 ${cardClass}`}
+            className="group flex min-h-[54px] items-center gap-2.5 rounded-2xl border border-line border-b-[3px] border-b-[#cfd8d6] bg-gradient-to-b from-surface to-[#f4f7f6] px-3 py-2 text-left text-ink shadow-[0_2px_6px_-2px_rgba(18,24,24,0.08)] transition-all duration-100 hover:-translate-y-0.5 hover:border-accent/35 hover:to-[#ecf4f2] active:translate-y-[2px] active:border-b active:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[58px] sm:gap-3 sm:px-3.5"
           >
             <span
-              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-b-[3px] transition-transform duration-100 group-hover:scale-105 sm:h-10 sm:w-10 ${iconClass}`}
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/20 border-b-2 border-b-accent/30 bg-gradient-to-b from-[#f1faf8] to-[#e1f1ee] text-accent transition-transform duration-100 group-hover:scale-105 sm:h-10 sm:w-10"
               aria-hidden="true"
             >
-              <Icon className="h-5 w-5" strokeWidth={2.3} />
+              <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
             </span>
-            <span className="min-w-0 flex-1 text-[13px] font-bold leading-tight tracking-tight sm:text-sm">
+            <span className="min-w-0 flex-1 text-[13px] font-semibold leading-tight tracking-tight sm:text-sm">
               {label}
             </span>
           </button>
