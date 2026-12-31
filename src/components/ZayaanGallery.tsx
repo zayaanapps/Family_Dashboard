@@ -699,45 +699,78 @@ export function ZayaanGallery() {
         </div>
       </section>
 
-      {/* Month Filter Strip (only month filter — newest first automatic) */}
-      {months.length > 1 && (
+      {/* Compact, minimal Month + Page toolbar (newest first automatic) */}
+      {(months.length > 1 || totalPages > 1) && (
         <div
-          aria-label="Filter by month"
-          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+          aria-label="Gallery filters"
+          className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-2 py-1.5 shadow-2xs"
         >
-          <button
-            type="button"
-            onClick={() => handleSelectMonth(null)}
-            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
-              activeMonthKey === null
-                ? 'border-accent bg-accent text-white shadow-2xs'
-                : 'border-line bg-surface text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Calendar className="h-3.5 w-3.5" />
-            <span>All months</span>
-            <span className={activeMonthKey === null ? 'text-white/80' : 'text-ink-soft'}>
-              {allOrderedPhotos.length}
-            </span>
-          </button>
-          {months.map((m) => {
-            const isActive = activeMonthKey === m.key;
-            return (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => handleSelectMonth(isActive ? null : m.key)}
-                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
-                  isActive
-                    ? 'border-accent bg-accent font-semibold text-white shadow-2xs'
-                    : 'border-line bg-surface text-ink-muted hover:border-accent/40 hover:text-ink'
-                }`}
+          {months.length > 1 ? (
+            <label className="relative flex min-w-0 flex-1 items-center">
+              <Calendar
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-accent"
+                strokeWidth={2}
+              />
+              <select
+                aria-label="Filter by month"
+                value={activeMonthKey ?? ''}
+                onChange={(e) => handleSelectMonth(e.target.value || null)}
+                className="h-8 w-full max-w-[190px] truncate rounded-lg border border-line bg-canvas pl-7 pr-6 text-[11px] font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer tabular-nums"
               >
-                <span>{m.label}</span>
-                <span className={isActive ? 'text-white/80' : 'text-ink-soft'}>{m.count}</span>
+                <option value="">All ({allOrderedPhotos.length})</option>
+                {months.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label} ({m.count})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className="text-[11px] font-medium text-ink-soft tabular-nums pl-1">
+              {filteredOrderedPhotos.length} photo{filteredOrderedPhotos.length === 1 ? '' : 's'}
+            </span>
+          )}
+
+          {totalPages > 1 && (
+            <nav
+              aria-label="Gallery pages top"
+              className="flex shrink-0 items-center gap-1 tabular-nums"
+            >
+              <button
+                type="button"
+                onClick={() => handlePageChange(safePage - 1)}
+                disabled={safePage <= 1}
+                aria-label="Previous page"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink transition-colors hover:bg-surface-muted disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="h-4 w-4" />
               </button>
-            );
-          })}
+
+              <select
+                aria-label="Jump to page"
+                value={safePage}
+                onChange={(e) => handlePageChange(Number(e.target.value))}
+                className="h-8 rounded-lg border border-line bg-canvas px-1.5 text-[11px] font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer tabular-nums"
+              >
+                {Array.from({length: totalPages}, (_, i) => i + 1).map((pageNum) => (
+                  <option key={pageNum} value={pageNum}>
+                    {pageNum}/{totalPages}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => handlePageChange(safePage + 1)}
+                disabled={safePage >= totalPages}
+                aria-label="Next page"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink transition-colors hover:bg-surface-muted disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </nav>
+          )}
         </div>
       )}
 
@@ -797,8 +830,7 @@ export function ZayaanGallery() {
           )}
         </section>
       ) : (
-        <div className="space-y-4">
-          {totalPages > 1 && renderPagination('Gallery pages top')}
+        <div className="space-y-3.5">
 
           {pageGroups.map((group) => {
             const firstPhoto = group.photos[0];
