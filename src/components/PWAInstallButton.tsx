@@ -1,6 +1,7 @@
 import {Download, Share, X} from 'lucide-react';
 import {useState} from 'react';
 import {usePWAInstall} from '../hooks/usePWAInstall';
+import {isNativeAndroidApk} from '../utils/platform';
 
 interface PWAInstallButtonProps {
   variant?: 'icon' | 'row';
@@ -10,7 +11,7 @@ export function PWAInstallButton({variant = 'icon'}: PWAInstallButtonProps) {
   const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  if (isInstalled || isNativeAndroidApk()) {
     return null;
   }
 

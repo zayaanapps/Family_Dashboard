@@ -1,5 +1,6 @@
-import {ArrowLeft, Check, MapPin, Plus} from 'lucide-react';
+import {ArrowLeft, Check, MapPin, Plus, SlidersHorizontal} from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
+import {ApkControlsContent} from './components/ApkFeaturesSection';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
@@ -10,8 +11,10 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
+import {useAppPreferences} from './hooks/useAppPreferences';
 import {useFamilyState} from './hooks/useFamilyState';
 import type {FamilyMember, NavTab, QuickModule} from './types';
+import {isNativeAndroidApk} from './utils/platform';
 
 const TAB_TITLES: Record<NavTab, string> = {
   home: 'Family Dashboard',
@@ -32,8 +35,22 @@ export default function App() {
     resetDemoData,
   } = useFamilyState();
 
+  const {
+    prefs,
+    setHapticsEnabled,
+    setTextScale,
+    triggerHaptic,
+    wakeLockActive,
+    wakeLockSupported,
+    toggleWakeLock,
+    isFullscreen,
+    toggleFullscreen,
+  } = useAppPreferences();
+  const isApk = isNativeAndroidApk();
+
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [showDrive, setShowDrive] = useState(false);
+  const [showApkMenu, setShowApkMenu] = useState(false);
   const [openModule, setOpenModule] = useState<QuickModule | null>(null);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [shoppingDraft, setShoppingDraft] = useState('');
@@ -58,8 +75,32 @@ export default function App() {
   };
 
   const handleSelectTab = (tab: NavTab) => {
+    triggerHaptic();
     setShowDrive(false);
     setActiveTab(tab);
+  };
+
+  const handleToggleTask = (taskId: string) => {
+    triggerHaptic(12);
+    toggleTask(taskId);
+  };
+
+  const handleToggleShopping = (itemId: string) => {
+    triggerHaptic(12);
+    toggleShopping(itemId);
+  };
+
+  const apkControls = {
+    hapticsEnabled: prefs.hapticsEnabled,
+    onToggleHaptics: setHapticsEnabled,
+    textScale: prefs.textScale,
+    onChangeTextScale: setTextScale,
+    wakeLockActive,
+    wakeLockSupported,
+    onToggleWakeLock: toggleWakeLock,
+    isFullscreen,
+    onToggleFullscreen: toggleFullscreen,
+    onTriggerHaptic: triggerHaptic,
   };
 
   const pageTitle = showDrive
@@ -106,6 +147,20 @@ export default function App() {
 
             <div className="flex items-center gap-2 shrink-0">
               <PWAInstallButton variant="icon" />
+              {isApk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic();
+                    setShowApkMenu(true);
+                  }}
+                  aria-label="Open Android app menu"
+                  title="App menu"
+                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent transition-colors hover:bg-accent/15 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <SlidersHorizontal className="h-4 w-4" strokeWidth={2} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedMember(activeMember)}
@@ -129,9 +184,12 @@ export default function App() {
                   now={now}
                   onSelectTab={handleSelectTab}
                   onOpenModule={setOpenModule}
-                  onOpenDrive={() => setShowDrive(true)}
+                  onOpenDrive={() => {
+                    triggerHaptic();
+                    setShowDrive(true);
+                  }}
                   onSelectMember={setSelectedMember}
-                  onToggleTask={toggleTask}
+                  onToggleTask={handleToggleTask}
                 />
               )}
               {activeTab === 'family' && (
@@ -140,7 +198,7 @@ export default function App() {
               {activeTab === 'tasks' && (
                 <TasksView
                   state={state}
-                  onToggleTask={toggleTask}
+                  onToggleTask={handleToggleTask}
                   onAddTask={addTask}
                 />
               )}
@@ -149,8 +207,12 @@ export default function App() {
                 <MoreView
                   state={state}
                   onOpenModule={setOpenModule}
-                  onOpenDrive={() => setShowDrive(true)}
+                  onOpenDrive={() => {
+                    triggerHaptic();
+                    setShowDrive(true);
+                  }}
                   onResetDemo={resetDemoData}
+                  apkControls={apkControls}
                 />
               )}
             </>
@@ -254,7 +316,7 @@ export default function App() {
             <li key={item.id}>
               <button
                 type="button"
-                onClick={() => toggleShopping(item.id)}
+                onClick={() => handleToggleShopping(item.id)}
                 className="flex w-full min-h-[46px] items-center gap-3 py-2 text-left cursor-pointer"
               >
                 <span
@@ -378,6 +440,18 @@ export default function App() {
           </div>
         )}
       </BottomSheet>
+
+      {/* APK-only Android Quick Menu Sheet */}
+      {isApk && (
+        <BottomSheet
+          open={showApkMenu}
+          title="Android App Menu"
+          subtitle="Available in the installed APK"
+          onClose={() => setShowApkMenu(false)}
+        >
+          <ApkControlsContent {...apkControls} />
+        </BottomSheet>
+      )}
     </div>
   );
 }

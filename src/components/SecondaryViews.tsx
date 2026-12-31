@@ -14,7 +14,10 @@ import {
 } from 'lucide-react';
 import {useState, type FormEvent} from 'react';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
+import type {TextScale} from '../hooks/useAppPreferences';
 import type {FamilyMember, FamilyState, QuickModule} from '../types';
+import {isNativeAndroidApk} from '../utils/platform';
+import {ApkFeaturesSection} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
 import {PWAInstallButton} from './PWAInstallButton';
 
@@ -269,15 +272,36 @@ export function CalendarView({state, now}: CalendarViewProps) {
   );
 }
 
+interface MoreApkControls {
+  hapticsEnabled: boolean;
+  onToggleHaptics: (enabled: boolean) => void;
+  textScale: TextScale;
+  onChangeTextScale: (scale: TextScale) => void;
+  wakeLockActive: boolean;
+  wakeLockSupported: boolean;
+  onToggleWakeLock: () => Promise<boolean>;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => Promise<void>;
+  onTriggerHaptic: () => void;
+}
+
 interface MoreViewProps {
   state: FamilyState;
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
   onResetDemo: () => void;
+  apkControls: MoreApkControls;
 }
 
-export function MoreView({state, onOpenModule, onOpenDrive, onResetDemo}: MoreViewProps) {
+export function MoreView({
+  state,
+  onOpenModule,
+  onOpenDrive,
+  onResetDemo,
+  apkControls,
+}: MoreViewProps) {
   const isOnline = useOnlineStatus();
+  const isApk = isNativeAndroidApk();
   const shoppingLeft = state.shopping.filter((s) => !s.checked).length;
 
   const links: Array<{
@@ -335,6 +359,8 @@ export function MoreView({state, onOpenModule, onOpenDrive, onResetDemo}: MoreVi
           ))}
         </ul>
       </section>
+
+      {isApk && <ApkFeaturesSection {...apkControls} />}
 
       <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
