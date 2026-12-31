@@ -1,0 +1,6 @@
+{
+  "name": "Family & Life",
+  "description": "Compact mobile-first family dashboard for daily prayers, tasks, calendar events, shopping, and announcements.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
