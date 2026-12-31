@@ -1,6 +1,7 @@
 export const DEFAULT_DRIVE_FOLDER_ID = '1dY90BSO3f6pma6mN6-wQGjymOJieJU0m';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
+const ZAYAAN_FOLDER_STORAGE_KEY = 'zayaan_gallery_folder_v1';
 
 export type DriveFileCategory =
   | 'folder'
@@ -13,20 +14,42 @@ export type DriveFileCategory =
   | 'slide'
   | 'other';
 
+export interface DriveImageMetadata {
+  width?: number;
+  height?: number;
+  time?: string;
+}
+
 export interface DriveFileItem {
   id: string;
   name: string;
   mimeType: string;
   size?: string;
+  createdTime?: string;
   modifiedTime?: string;
   webViewLink?: string;
   iconLink?: string;
   thumbnailLink?: string;
+  folderPath?: string;
+  imageMediaMetadata?: DriveImageMetadata;
   shortcutDetails?: {
     targetId?: string;
     targetMimeType?: string;
   };
   category: DriveFileCategory;
+}
+
+export interface FolderChoice {
+  id: string;
+  name: string;
+  path: string;
+  score: number;
+}
+
+export interface CrawlProgress {
+  foldersScanned: number;
+  photosFound: number;
+  currentFolder: string;
 }
 
 export class DriveApiError extends Error {
@@ -80,6 +103,19 @@ export function formatFileSize(bytes?: string): string {
   const idx = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
   const scaled = value / 1024 ** idx;
   return `${scaled >= 10 || idx === 0 ? Math.round(scaled) : scaled.toFixed(1)} ${units[idx]}`;
+}
+
+export function getSharpThumbnailUrl(thumbnailLink?: string, size = 480): string | undefined {
+  if (!thumbnailLink) return undefined;
+  if (thumbnailLink.includes('googleusercontent.com')) {
+    if (/=s\d+(-[a-z0-9-]+)?$/i.test(thumbnailLink)) {
+      return thumbnailLink.replace(/=s\d+(-[a-z0-9-]+)?$/i, `=s${size}`);
+    }
+    if (/=w\d+(-h\d+)?(-[a-z0-9-]+)?$/i.test(thumbnailLink)) {
+      return thumbnailLink.replace(/=w\d+(-h\d+)?(-[a-z0-9-]+)?$/i, `=s${size}`);
+    }
+  }
+  return thumbnailLink;
 }
 
 function getExportConfig(mimeType: string): {mime: string; ext: string} | null {
@@ -143,6 +179,7 @@ export async function getFolderName(token: string, folderId: string): Promise<st
 export async function listFolderContents(
   token: string,
   folderId: string,
+  signal?: AbortSignal,
 ): Promise<DriveFileItem[]> {
   const escapedId = folderId.replace(/'/g, "\\'");
   const q = `'${escapedId}' in parents and trashed = false`;
@@ -152,11 +189,11 @@ export async function listFolderContents(
   do {
     const params = new URLSearchParams({
       q,
-      pageSize: '100',
+      pageSize: '200',
       orderBy: 'folder,name',
       corpora: 'allDrives',
       fields:
-        'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,iconLink,thumbnailLink,shortcutDetails)',
+        'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink,iconLink,thumbnailLink,imageMediaMetadata(width,height,time),shortcutDetails)',
       includeItemsFromAllDrives: 'true',
       supportsAllDrives: 'true',
     });
@@ -166,6 +203,7 @@ export async function listFolderContents(
 
     const res = await fetch(`${DRIVE_API_BASE}/files?${params}`, {
       headers: {Authorization: `Bearer ${token}`},
+      signal,
     });
     if (!res.ok) {
       throw await parseDriveError(res);
@@ -177,10 +215,12 @@ export async function listFolderContents(
         name: string;
         mimeType: string;
         size?: string;
+        createdTime?: string;
         modifiedTime?: string;
         webViewLink?: string;
         iconLink?: string;
         thumbnailLink?: string;
+        imageMediaMetadata?: DriveImageMetadata;
         shortcutDetails?: {
           targetId?: string;
           targetMimeType?: string;
@@ -211,9 +251,217 @@ export async function listFolderContents(
   return allFiles;
 }
 
+export function loadSavedZayaanFolder(): {id: string; name: string} | null {
+  try {
+    const raw = window.localStorage.getItem(ZAYAAN_FOLDER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {id?: unknown; name?: unknown};
+    if (typeof parsed.id === 'string' && parsed.id.trim()) {
+      return {
+        id: parsed.id,
+        name: typeof parsed.name === 'string' && parsed.name ? parsed.name : 'Habibullah Zayaan',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveZayaanFolder(folder: {id: string; name: string}): void {
+  try {
+    window.localStorage.setItem(ZAYAAN_FOLDER_STORAGE_KEY, JSON.stringify(folder));
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+export function clearSavedZayaanFolder(): void {
+  try {
+    window.localStorage.removeItem(ZAYAAN_FOLDER_STORAGE_KEY);
+  } catch {
+    // Ignore.
+  }
+}
+
+function scoreZayaanFolderName(name: string): number {
+  const lower = name.toLowerCase();
+  const hasHabib = /habib/.test(lower);
+  const hasZayaan = /zayaan|zayan|zaian|jayan/.test(lower);
+  if (hasHabib && hasZayaan) return 100;
+  if (hasZayaan) return 80;
+  if (hasHabib) return 60;
+  if (/baby|son|kid|child/.test(lower)) return 30;
+  return 0;
+}
+
+export async function discoverFolderChoices(
+  token: string,
+  rootFolderId = DEFAULT_DRIVE_FOLDER_ID,
+  signal?: AbortSignal,
+): Promise<{bestMatch: FolderChoice | null; folders: FolderChoice[]; rootName: string}> {
+  const [rootName, topItems] = await Promise.all([
+    getFolderName(token, rootFolderId).catch(() => 'Family Drive'),
+    listFolderContents(token, rootFolderId, signal),
+  ]);
+
+  const topFolders = topItems.filter((item) => item.category === 'folder');
+  const choices: FolderChoice[] = [
+    {
+      id: rootFolderId,
+      name: rootName,
+      path: rootName,
+      score: scoreZayaanFolderName(rootName),
+    },
+  ];
+
+  for (const folder of topFolders) {
+    choices.push({
+      id: folder.id,
+      name: folder.name,
+      path: folder.name,
+      score: scoreZayaanFolderName(folder.name),
+    });
+  }
+
+  // Also check 1 level deeper inside top folders in case Zayaan's folder is nested inside a parent folder.
+  await Promise.all(
+    topFolders.slice(0, 12).map(async (parent) => {
+      try {
+        const subItems = await listFolderContents(token, parent.id, signal);
+        for (const sub of subItems) {
+          if (sub.category === 'folder') {
+            choices.push({
+              id: sub.id,
+              name: sub.name,
+              path: `${parent.name} › ${sub.name}`,
+              score: scoreZayaanFolderName(sub.name),
+            });
+          }
+        }
+      } catch {
+        // Ignore unreadable subfolder during discovery.
+      }
+    }),
+  );
+
+  const uniqueMap = new Map<string, FolderChoice>();
+  for (const c of choices) {
+    const existing = uniqueMap.get(c.id);
+    if (!existing || c.score > existing.score) {
+      uniqueMap.set(c.id, c);
+    }
+  }
+
+  const deduped = Array.from(uniqueMap.values());
+  const bestMatch =
+    deduped
+      .filter((c) => c.score >= 60)
+      .sort((a, b) => b.score - a.score || a.path.length - b.path.length)[0] ?? null;
+
+  return {bestMatch, folders: deduped, rootName};
+}
+
+export async function crawlFolderPhotosRecursively(
+  token: string,
+  rootFolderId: string,
+  rootFolderName: string,
+  options?: {
+    onProgress?: (progress: CrawlProgress) => void;
+    signal?: AbortSignal;
+  },
+): Promise<{photos: DriveFileItem[]; foldersScanned: number}> {
+  const queue: Array<{id: string; path: string}> = [{id: rootFolderId, path: ''}];
+  const seenFolders = new Set<string>([rootFolderId]);
+  const photos: DriveFileItem[] = [];
+  const seenPhotoIds = new Set<string>();
+  let foldersScanned = 0;
+
+  const CONCURRENCY = 4;
+
+  const worker = async () => {
+    while (queue.length > 0) {
+      if (options?.signal?.aborted) return;
+      const current = queue.shift();
+      if (!current) continue;
+
+      const label = current.path || rootFolderName;
+      options?.onProgress?.({
+        foldersScanned,
+        photosFound: photos.length,
+        currentFolder: label,
+      });
+
+      const items = await listFolderContents(token, current.id, options?.signal);
+      foldersScanned += 1;
+
+      for (const item of items) {
+        if (item.category === 'folder') {
+          if (!seenFolders.has(item.id)) {
+            seenFolders.add(item.id);
+            const nextPath = current.path ? `${current.path} › ${item.name}` : item.name;
+            queue.push({id: item.id, path: nextPath});
+          }
+        } else if (item.category === 'image') {
+          if (!seenPhotoIds.has(item.id)) {
+            seenPhotoIds.add(item.id);
+            photos.push({
+              ...item,
+              folderPath: current.path || rootFolderName,
+            });
+          }
+        }
+      }
+
+      options?.onProgress?.({
+        foldersScanned,
+        photosFound: photos.length,
+        currentFolder: label,
+      });
+    }
+  };
+
+  // Seed initial folder first so queue fills before workers spin up.
+  const firstBatch = queue.shift();
+  if (firstBatch) {
+    const items = await listFolderContents(token, firstBatch.id, options?.signal);
+    foldersScanned = 1;
+    for (const item of items) {
+      if (item.category === 'folder') {
+        if (!seenFolders.has(item.id)) {
+          seenFolders.add(item.id);
+          queue.push({id: item.id, path: item.name});
+        }
+      } else if (item.category === 'image') {
+        if (!seenPhotoIds.has(item.id)) {
+          seenPhotoIds.add(item.id);
+          photos.push({
+            ...item,
+            folderPath: rootFolderName,
+          });
+        }
+      }
+    }
+    options?.onProgress?.({
+      foldersScanned,
+      photosFound: photos.length,
+      currentFolder: rootFolderName,
+    });
+  }
+
+  if (queue.length > 0) {
+    await Promise.all(
+      Array.from({length: Math.min(CONCURRENCY, queue.length)}, () => worker()),
+    );
+  }
+
+  return {photos, foldersScanned};
+}
+
 export async function fetchDriveFileBlob(
   token: string,
   file: DriveFileItem,
+  signal?: AbortSignal,
 ): Promise<{blob: Blob; downloadName: string; previewMime: string}> {
   const exportConfig = getExportConfig(file.mimeType);
   const url = exportConfig
@@ -222,6 +470,7 @@ export async function fetchDriveFileBlob(
 
   const res = await fetch(url, {
     headers: {Authorization: `Bearer ${token}`},
+    signal,
   });
   if (!res.ok) {
     throw await parseDriveError(res);

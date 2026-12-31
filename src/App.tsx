@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Check,
+  Images,
   MapPin,
   Plus,
   SlidersHorizontal,
@@ -17,6 +18,7 @@ import {HomeDashboard} from './components/HomeDashboard';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
+import {ZayaanGallery} from './components/ZayaanGallery';
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
 import {useAppPreferences} from './hooks/useAppPreferences';
 import {useAppUpdate} from './hooks/useAppUpdate';
@@ -74,7 +76,7 @@ export default function App() {
   const appUpdate = useAppUpdate();
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
-  const [showDrive, setShowDrive] = useState(false);
+  const [driveSection, setDriveSection] = useState<'none' | 'drive' | 'gallery'>('none');
   const [showApkMenu, setShowApkMenu] = useState(false);
   const [openModule, setOpenModule] = useState<QuickModule | null>(null);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
@@ -148,7 +150,7 @@ export default function App() {
 
   const handleSelectTab = (tab: NavTab) => {
     triggerHaptic();
-    setShowDrive(false);
+    setDriveSection('none');
     setActiveTab(tab);
   };
 
@@ -164,7 +166,12 @@ export default function App() {
 
   const openDrive = () => {
     triggerHaptic();
-    setShowDrive(true);
+    setDriveSection('drive');
+  };
+
+  const openZayaanGallery = () => {
+    triggerHaptic();
+    setDriveSection('gallery');
   };
 
   const apkControls = {
@@ -181,11 +188,14 @@ export default function App() {
     appUpdate,
   };
 
-  const pageTitle = showDrive
-    ? 'Family Drive'
-    : activeTab === 'home'
-      ? state.familyName
-      : TAB_TITLES[activeTab];
+  const pageTitle =
+    driveSection === 'drive'
+      ? 'Family Drive'
+      : driveSection === 'gallery'
+        ? 'Zayaan Gallery'
+        : activeTab === 'home'
+          ? state.familyName
+          : TAB_TITLES[activeTab];
 
   const sortedEvents = state.events
     .map((ev) => ({
@@ -210,10 +220,10 @@ export default function App() {
         <header className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur-md pt-safe">
           <div className="mx-auto flex h-[52px] lg:h-14 max-w-5xl items-center justify-between gap-3 px-3.5 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
-              {showDrive ? (
+              {driveSection !== 'none' ? (
                 <button
                   type="button"
-                  onClick={() => setShowDrive(false)}
+                  onClick={() => setDriveSection('none')}
                   aria-label="Back to dashboard"
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
                 >
@@ -272,8 +282,10 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-3.5 pt-3 pb-[76px] sm:px-5 lg:py-5 lg:pb-8">
-          {showDrive ? (
-            <DriveBrowser />
+          {driveSection === 'drive' ? (
+            <DriveBrowser onOpenZayaanGallery={openZayaanGallery} />
+          ) : driveSection === 'gallery' ? (
+            <ZayaanGallery onOpenDrive={openDrive} />
           ) : (
             <>
               {activeTab === 'home' && (
@@ -283,6 +295,7 @@ export default function App() {
                   onSelectTab={handleSelectTab}
                   onOpenModule={setOpenModule}
                   onOpenDrive={openDrive}
+                  onOpenZayaanGallery={openZayaanGallery}
                   onSelectMember={setSelectedMember}
                   onToggleTask={handleToggleTask}
                 />
@@ -312,6 +325,7 @@ export default function App() {
                   state={state}
                   onOpenModule={setOpenModule}
                   onOpenDrive={openDrive}
+                  onOpenZayaanGallery={openZayaanGallery}
                   onClearAllData={clearAllData}
                   apkControls={apkControls}
                 />
@@ -648,6 +662,20 @@ export default function App() {
                 Save note
               </button>
             </form>
+
+            {selectedMember.id === 'zayaan' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMember(null);
+                  openZayaanGallery();
+                }}
+                className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-line bg-[#f6efe5] px-4 py-2 text-sm font-medium text-[#6f4e22] transition-colors hover:bg-[#efe3d1] cursor-pointer"
+              >
+                <Images className="h-4 w-4" />
+                <span>Open Zayaan Photo Gallery</span>
+              </button>
+            )}
 
             {selectedMember.id !== state.activeMemberId && (
               <button

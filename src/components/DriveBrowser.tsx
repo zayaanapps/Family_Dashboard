@@ -14,6 +14,7 @@ import {
   Folder,
   FolderOpen,
   HardDrive,
+  Images,
   LayoutGrid,
   List,
   Loader2,
@@ -22,8 +23,6 @@ import {
   RefreshCw,
   Search,
   X,
-  ZoomIn,
-  ZoomOut,
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -34,6 +33,7 @@ import {
   fetchDriveFileBlob,
   formatFileSize,
   getFolderName,
+  getSharpThumbnailUrl,
   listFolderContents,
   type DriveFileCategory,
   type DriveFileItem,
@@ -46,6 +46,7 @@ import {
   type GoogleAccountProfile,
 } from '../services/googleAuth';
 import {GoogleSignInButton} from './GoogleSignInButton';
+import {OriginalImageModal} from './OriginalImageModal';
 
 const PdfViewer = lazy(() =>
   import('./PdfViewer').then((mod) => ({default: mod.PdfViewer})),
@@ -165,12 +166,15 @@ interface DriveThumbnailProps {
 }
 
 function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProps) {
-  const [failed, setFailed] = useState(false);
+  const [thumbMode, setThumbMode] = useState<'sharp' | 'raw' | 'failed'>('sharp');
+  const sharpSrc = getSharpThumbnailUrl(src, 480);
+  const activeSrc =
+    thumbMode === 'sharp' ? sharpSrc || src : thumbMode === 'raw' ? src : undefined;
 
-  if (src && !failed) {
+  if (activeSrc) {
     return (
       <img
-        src={src}
+        src={activeSrc}
         alt={alt}
         referrerPolicy="no-referrer"
         loading="lazy"
@@ -179,7 +183,13 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
             ? 'h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]'
             : 'h-full w-full object-cover'
         }
-        onError={() => setFailed(true)}
+        onError={() => {
+          if (thumbMode === 'sharp' && src && src !== sharpSrc) {
+            setThumbMode('raw');
+          } else {
+            setThumbMode('failed');
+          }
+        }}
       />
     );
   }
@@ -197,7 +207,11 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
   return <Icon className="h-5 w-5" strokeWidth={1.9} />;
 }
 
-export function DriveBrowser() {
+interface DriveBrowserProps {
+  onOpenZayaanGallery?: () => void;
+}
+
+export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
   const [user, setUser] = useState<GoogleAccountProfile | null>(null);
@@ -218,7 +232,7 @@ export function DriveBrowser() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
-  const [imageZoom, setImageZoom] = useState(1);
+  const [imagePreviewFile, setImagePreviewFile] = useState<DriveFileItem | null>(null);
 
   const previewUrlRef = useRef<string | null>(null);
   const currentFolder = breadcrumbs[breadcrumbs.length - 1];
@@ -440,8 +454,13 @@ export function DriveBrowser() {
     }
 
     revokePreviewUrl();
-    setImageZoom(1);
     setActionNotice(null);
+
+    if (file.category === 'image') {
+      setPreview(null);
+      setImagePreviewFile(file);
+      return;
+    }
 
     if (!canPreviewInline(file)) {
       setPreview({file, url: null, mime: file.mimeType, loading: false, error: null});
@@ -525,8 +544,8 @@ export function DriveBrowser() {
     () => filteredFiles.filter((f) => f.category === 'image'),
     [filteredFiles],
   );
-  const currentImageIndex = preview
-    ? galleryImages.findIndex((img) => img.id === preview.file.id)
+  const currentImageIndex = imagePreviewFile
+    ? galleryImages.findIndex((img) => img.id === imagePreviewFile.id)
     : -1;
 
   if (isCheckingAuth) {
@@ -643,6 +662,18 @@ export function DriveBrowser() {
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">
+            {onOpenZayaanGallery && (
+              <button
+                type="button"
+                onClick={onOpenZayaanGallery}
+                aria-label="Open Zayaan Photo Gallery"
+                title="Zayaan Gallery"
+                className="inline-flex h-9 items-center gap-1 rounded-xl px-2 text-xs font-medium text-[#6f4e22] transition-colors hover:bg-[#f6efe5] cursor-pointer"
+              >
+                <Images className="h-4 w-4" />
+                <span className="hidden sm:inline">Zayaan Gallery</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleChangeView(viewMode === 'grid' ? 'list' : 'grid')}
@@ -1076,28 +1107,6 @@ export function DriveBrowser() {
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
-                {preview.url && preview.mime.startsWith('image/') && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setImageZoom((z) => Math.max(1, +(z - 0.5).toFixed(1)))}
-                      disabled={imageZoom <= 1}
-                      aria-label="Zoom out image"
-                      className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
-                    >
-                      <ZoomOut className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setImageZoom((z) => Math.min(2.5, +(z + 0.5).toFixed(1)))}
-                      disabled={imageZoom >= 2.5}
-                      aria-label="Zoom in image"
-                      className="hidden sm:inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
-                    >
-                      <ZoomIn className="h-4 w-4" />
-                    </button>
-                  </>
-                )}
                 <button
                   type="button"
                   onClick={() => void handleDownload(preview.file)}
@@ -1156,47 +1165,6 @@ export function DriveBrowser() {
                 >
                   <PdfViewer blobUrl={preview.url} fileName={preview.file.name} />
                 </Suspense>
-              ) : preview.url && preview.mime.startsWith('image/') ? (
-                <div className="flex h-full w-full items-center justify-center overflow-auto p-3">
-                  <img
-                    src={preview.url}
-                    alt={preview.file.name}
-                    onClick={() => setImageZoom((z) => (z === 1 ? 1.75 : 1))}
-                    style={{transform: `scale(${imageZoom})`}}
-                    className="max-h-full max-w-full cursor-zoom-in rounded-lg object-contain transition-transform duration-150"
-                  />
-                  {galleryImages.length > 1 && currentImageIndex >= 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const prevIdx =
-                            (currentImageIndex - 1 + galleryImages.length) %
-                            galleryImages.length;
-                          void handleOpenPreview(galleryImages[prevIdx]);
-                        }}
-                        aria-label="Previous image"
-                        className="fixed left-3 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface/90 text-ink shadow-md hover:bg-surface cursor-pointer sm:absolute"
-                      >
-                        <ChevronLeft className="h-5 w-5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextIdx = (currentImageIndex + 1) % galleryImages.length;
-                          void handleOpenPreview(galleryImages[nextIdx]);
-                        }}
-                        aria-label="Next image"
-                        className="fixed right-3 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-full bg-surface/90 text-ink shadow-md hover:bg-surface cursor-pointer sm:absolute"
-                      >
-                        <ChevronRight className="h-5 w-5" />
-                      </button>
-                      <div className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 rounded-full bg-ink/80 px-3 py-1 text-[11px] font-medium text-white tabular-nums sm:absolute sm:bottom-4">
-                        {currentImageIndex + 1} / {galleryImages.length}
-                      </div>
-                    </>
-                  )}
-                </div>
               ) : preview.url && preview.mime.startsWith('video/') ? (
                 <div className="flex h-full w-full items-center justify-center bg-black p-2">
                   <video src={preview.url} controls className="max-h-full max-w-full rounded-lg" />
@@ -1233,6 +1201,41 @@ export function DriveBrowser() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Original-Quality Image Lightbox */}
+      {token && imagePreviewFile && (
+        <OriginalImageModal
+          token={token}
+          file={imagePreviewFile}
+          index={currentImageIndex >= 0 ? currentImageIndex : undefined}
+          total={galleryImages.length > 1 ? galleryImages.length : undefined}
+          onPrev={
+            galleryImages.length > 1 && currentImageIndex >= 0
+              ? () => {
+                  const prevIdx =
+                    (currentImageIndex - 1 + galleryImages.length) % galleryImages.length;
+                  setImagePreviewFile(galleryImages[prevIdx]);
+                }
+              : undefined
+          }
+          onNext={
+            galleryImages.length > 1 && currentImageIndex >= 0
+              ? () => {
+                  const nextIdx = (currentImageIndex + 1) % galleryImages.length;
+                  setImagePreviewFile(galleryImages[nextIdx]);
+                }
+              : undefined
+          }
+          onClose={() => setImagePreviewFile(null)}
+          onSessionExpired={() => {
+            setImagePreviewFile(null);
+            clearAccessToken();
+            setToken(null);
+            setNeedsAuth(true);
+            setAuthNotice('Session expired. Please sign in again to view original photos.');
+          }}
+        />
       )}
     </div>
   );

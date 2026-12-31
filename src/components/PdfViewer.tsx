@@ -37,7 +37,10 @@ interface PdfPageCanvasProps {
   containerWidth: number;
   zoom: number;
   onVisible: (page: number) => void;
+  onToggleDoubleTapZoom: () => void;
 }
+
+const MAX_CANVAS_PIXELS = 12_500_000;
 
 function PdfPageCanvas({
   pdfDoc,
@@ -45,11 +48,19 @@ function PdfPageCanvas({
   containerWidth,
   zoom,
   onVisible,
+  onToggleDoubleTapZoom,
 }: PdfPageCanvasProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastTapRef = useRef<number>(0);
   const [rendered, setRendered] = useState(false);
+  const [shouldRender, setShouldRender] = useState(pageNumber <= 2);
+  const [boxSize, setBoxSize] = useState<{width: number; height: number}>({
+    width: Math.max(containerWidth - 16, 220),
+    height: Math.round(Math.max(containerWidth - 16, 220) * 1.414),
+  });
 
+  // Track active visibility for page counter.
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') return;
@@ -61,11 +72,30 @@ function PdfPageCanvas({
           }
         }
       },
-      {threshold: 0.45},
+      {threshold: 0.4},
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, [pageNumber, onVisible]);
+
+  // Pre-render pages near the viewport while releasing far-offscreen canvases to preserve mobile RAM.
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setShouldRender(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          setShouldRender(entry.isIntersecting);
+        }
+      },
+      {rootMargin: '750px 0px'},
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,28 +103,48 @@ function PdfPageCanvas({
 
     async function draw() {
       const canvas = canvasRef.current;
-      if (!canvas || containerWidth <= 0) return;
+      if (containerWidth <= 0) return;
       try {
         const page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
 
         const baseViewport = page.getViewport({scale: 1});
         const fitWidth = Math.max(containerWidth - 16, 220);
-        const fitScale = Math.min(fitWidth / baseViewport.width, 2.2);
+        const fitScale = Math.min(fitWidth / baseViewport.width, 2.5);
         const cssScale = fitScale * zoom;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-
         const cssViewport = page.getViewport({scale: cssScale});
-        const renderViewport = page.getViewport({scale: cssScale * dpr});
+
+        const cssW = Math.max(1, Math.floor(cssViewport.width));
+        const cssH = Math.max(1, Math.floor(cssViewport.height));
+        setBoxSize({width: cssW, height: cssH});
+
+        if (!shouldRender || !canvas) {
+          if (!shouldRender && canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+            setRendered(false);
+          }
+          return;
+        }
+
+        // Minimum 2.5x supersampling (up to 3.5x on high-DPI phones) bounded by safe canvas pixel cap.
+        const nativeDpr = window.devicePixelRatio || 1;
+        const targetDpr = Math.min(Math.max(nativeDpr, 2.5), 3.5);
+        const maxSafeDpr = Math.sqrt(MAX_CANVAS_PIXELS / (cssW * cssH));
+        const renderScaleFactor = Math.max(1, Math.min(targetDpr, maxSafeDpr));
+
+        const renderViewport = page.getViewport({scale: cssScale * renderScaleFactor});
 
         canvas.width = Math.floor(renderViewport.width);
         canvas.height = Math.floor(renderViewport.height);
-        canvas.style.width = `${Math.floor(cssViewport.width)}px`;
-        canvas.style.height = `${Math.floor(cssViewport.height)}px`;
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
 
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', {alpha: false});
         if (!ctx || cancelled) return;
 
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -108,7 +158,7 @@ function PdfPageCanvas({
           setRendered(true);
         }
       } catch {
-        // Ignore cancellations when zooming or closing quickly.
+        // Ignore cancellations when zooming, scrolling rapidly, or closing.
       }
     }
 
@@ -117,18 +167,32 @@ function PdfPageCanvas({
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [pdfDoc, pageNumber, containerWidth, zoom]);
+  }, [pdfDoc, pageNumber, containerWidth, zoom, shouldRender]);
+
+  const handleTap = () => {
+    const now = Date.now();
+    if (now - lastTapRef.current < 300) {
+      lastTapRef.current = 0;
+      onToggleDoubleTapZoom();
+    } else {
+      lastTapRef.current = now;
+    }
+  };
 
   return (
     <div
       ref={wrapperRef}
       data-pdf-page={pageNumber}
+      onClick={handleTap}
       className="relative flex justify-center"
     >
-      <div className="overflow-hidden rounded-lg border border-line bg-white shadow-sm">
+      <div
+        className="relative overflow-hidden rounded-lg border border-line bg-white shadow-sm"
+        style={{width: `${boxSize.width}px`, minHeight: `${boxSize.height}px`}}
+      >
         <canvas ref={canvasRef} className="block" />
         {!rendered && (
-          <div className="flex h-40 w-56 items-center justify-center bg-surface text-xs text-ink-soft">
+          <div className="absolute inset-0 flex items-center justify-center bg-surface text-xs text-ink-soft">
             Page {pageNumber}
           </div>
         )}
@@ -213,7 +277,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
               onClick={() => jumpToPage(currentPage - 1)}
               disabled={currentPage <= 1}
               aria-label="Previous page"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -225,7 +289,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
               onClick={() => jumpToPage(currentPage + 1)}
               disabled={currentPage >= numPages}
               aria-label="Next page"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -234,10 +298,10 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.25).toFixed(2)))}
+              onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.5).toFixed(2)))}
               disabled={zoom <= 0.75}
               aria-label="Zoom out"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
             >
               <ZoomOut className="h-4 w-4" />
             </button>
@@ -245,16 +309,16 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
               type="button"
               onClick={() => setZoom(1)}
               title="Reset zoom"
-              className="min-w-[44px] rounded-lg px-1.5 py-1 text-center text-[11px] font-medium text-ink-muted hover:bg-surface-muted hover:text-ink tabular-nums cursor-pointer"
+              className="min-w-[46px] rounded-lg px-1.5 py-1 text-center text-[11px] font-medium text-ink-muted hover:bg-surface-muted hover:text-ink tabular-nums cursor-pointer"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.25).toFixed(2)))}
-              disabled={zoom >= 2.5}
+              onClick={() => setZoom((z) => Math.min(4, +(z + 0.5).toFixed(2)))}
+              disabled={zoom >= 4}
               aria-label="Zoom in"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink disabled:opacity-35 cursor-pointer"
             >
               <ZoomIn className="h-4 w-4" />
             </button>
@@ -263,7 +327,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
                 type="button"
                 onClick={() => setZoom(1)}
                 aria-label="Fit width"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
@@ -272,7 +336,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
         </div>
       )}
 
-      {/* Scrollable HiDPI PDF pages */}
+      {/* Scrollable supersampled HiDPI PDF pages */}
       <div
         ref={scrollRef}
         aria-label={`PDF document ${fileName}`}
@@ -281,7 +345,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
         {loading ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 text-center">
             <Loader2 className="h-6 w-6 animate-spin text-accent" />
-            <p className="text-xs text-ink-muted">Rendering PDF pages…</p>
+            <p className="text-xs text-ink-muted">Rendering crisp original PDF…</p>
           </div>
         ) : error ? (
           <div className="flex h-64 flex-col items-center justify-center px-4 text-center">
@@ -297,6 +361,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
                 containerWidth={containerWidth}
                 zoom={zoom}
                 onVisible={setCurrentPage}
+                onToggleDoubleTapZoom={() => setZoom((z) => (z === 1 ? 2 : 1))}
               />
             ))}
           </div>

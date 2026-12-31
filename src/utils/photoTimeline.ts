@@ -1,0 +1,331 @@
+import type {DriveFileItem} from '../services/driveService';
+
+export type DateSource = 'exif' | 'filename' | 'folder' | 'drive';
+
+export interface TimelinePhoto {
+  file: DriveFileItem;
+  capturedAt: Date;
+  dateSource: DateSource;
+  dayKey: string;
+  monthKey: string;
+  monthLabel: string;
+  folderName: string;
+}
+
+export interface TimelineDayGroup {
+  dayKey: string;
+  dateLabel: string;
+  relativeLabel: string;
+  monthKey: string;
+  monthLabel: string;
+  folderSummary: string;
+  photos: TimelinePhoto[];
+}
+
+export interface TimelineMonthNav {
+  key: string;
+  label: string;
+  count: number;
+}
+
+const MONTH_NAMES: Record<string, number> = {
+  jan: 0,
+  january: 0,
+  feb: 1,
+  february: 1,
+  mar: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  may: 4,
+  jun: 5,
+  june: 5,
+  jul: 6,
+  july: 6,
+  aug: 7,
+  august: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  november: 10,
+  dec: 11,
+  december: 11,
+};
+
+function makeSafeLocalDate(
+  year: number,
+  monthZeroBased: number,
+  day: number,
+  hour = 12,
+  minute = 0,
+  second = 0,
+): Date | null {
+  if (year < 1995 || year > 2045) return null;
+  if (monthZeroBased < 0 || monthZeroBased > 11) return null;
+  if (day < 1 || day > 31) return null;
+  const d = new Date(year, monthZeroBased, day, hour, minute, second);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== year ||
+    d.getMonth() !== monthZeroBased ||
+    d.getDate() !== day
+  ) {
+    return null;
+  }
+  return d;
+}
+
+function parseExifTime(raw?: string): Date | null {
+  if (!raw) return null;
+  const match = raw
+    .trim()
+    .match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const hour = match[4] ? Number(match[4]) : 12;
+  const min = match[5] ? Number(match[5]) : 0;
+  const sec = match[6] ? Number(match[6]) : 0;
+  return makeSafeLocalDate(year, month, day, hour, min, sec);
+}
+
+function parseDateFromText(text: string): Date | null {
+  // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HHMMSS
+  const ymd = text.match(
+    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:\-]?([0-5]\d)[:\-]?([0-5]\d))?(?!\d)/,
+  );
+  if (ymd) {
+    const parsed = makeSafeLocalDate(
+      Number(ymd[1]),
+      Number(ymd[2]) - 1,
+      Number(ymd[3]),
+      ymd[4] ? Number(ymd[4]) : 12,
+      ymd[5] ? Number(ymd[5]) : 0,
+      ymd[6] ? Number(ymd[6]) : 0,
+    );
+    if (parsed) return parsed;
+  }
+
+  // 2. DD-MM-YYYY / DD.MM.YYYY / DD/MM/YYYY
+  const dmy = text.match(
+    /(?:^|[^\d])(0?[1-9]|[12]\d|3[01])[-_.\/](0?[1-9]|1[0-2])[-_.\/](20\d{2})(?!\d)/,
+  );
+  if (dmy) {
+    const parsed = makeSafeLocalDate(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+    if (parsed) return parsed;
+  }
+
+  // 3. Named month with day & year ("12 Apr 2025", "Apr 12 2025", "12-April-2025")
+  const dMonthY = text.match(
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])[\s\-_,]+([a-zA-Z]{3,9})[\s\-_,]+(20\d{2})(?!\d)/,
+  );
+  if (dMonthY) {
+    const mIdx = MONTH_NAMES[dMonthY[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      const parsed = makeSafeLocalDate(Number(dMonthY[3]), mIdx, Number(dMonthY[1]));
+      if (parsed) return parsed;
+    }
+  }
+
+  const monthDY = text.match(
+    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])[\s\-_,]+(20\d{2})(?!\d)/,
+  );
+  if (monthDY) {
+    const mIdx = MONTH_NAMES[monthDY[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      const parsed = makeSafeLocalDate(Number(monthDY[3]), mIdx, Number(monthDY[2]));
+      if (parsed) return parsed;
+    }
+  }
+
+  // 4. Month + Year only ("April 2025" or "2025-04")
+  const monthY = text.match(/(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(20\d{2})(?!\d)/);
+  if (monthY) {
+    const mIdx = MONTH_NAMES[monthY[1].toLowerCase()];
+    if (mIdx !== undefined) {
+      const parsed = makeSafeLocalDate(Number(monthY[2]), mIdx, 1);
+      if (parsed) return parsed;
+    }
+  }
+
+  return null;
+}
+
+export function resolvePhotoDate(file: DriveFileItem): {date: Date; source: DateSource} {
+  const exif = parseExifTime(file.imageMediaMetadata?.time);
+  if (exif) {
+    return {date: exif, source: 'exif'};
+  }
+
+  const fromName = parseDateFromText(file.name);
+  if (fromName) {
+    return {date: fromName, source: 'filename'};
+  }
+
+  if (file.folderPath) {
+    const segments = file.folderPath.split('›').map((s) => s.trim()).reverse();
+    for (const seg of segments) {
+      const fromFolder = parseDateFromText(seg);
+      if (fromFolder) {
+        return {date: fromFolder, source: 'folder'};
+      }
+    }
+  }
+
+  const createdMs = file.createdTime ? Date.parse(file.createdTime) : NaN;
+  const modifiedMs = file.modifiedTime ? Date.parse(file.modifiedTime) : NaN;
+  if (Number.isFinite(createdMs) && Number.isFinite(modifiedMs)) {
+    return {date: new Date(Math.min(createdMs, modifiedMs)), source: 'drive'};
+  }
+  if (Number.isFinite(createdMs)) {
+    return {date: new Date(createdMs), source: 'drive'};
+  }
+  if (Number.isFinite(modifiedMs)) {
+    return {date: new Date(modifiedMs), source: 'drive'};
+  }
+
+  return {date: new Date(), source: 'drive'};
+}
+
+export function toDayKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function toMonthKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+export function formatRelativeAge(targetDate: Date, nowInput = new Date()): string {
+  const start = new Date(
+    targetDate.getFullYear(),
+    targetDate.getMonth(),
+    targetDate.getDate(),
+  );
+  const end = new Date(
+    nowInput.getFullYear(),
+    nowInput.getMonth(),
+    nowInput.getDate(),
+  );
+
+  const diffDays = Math.round((end.getTime() - start.getTime()) / 86_400_000);
+  if (diffDays < 0) {
+    const ahead = Math.abs(diffDays);
+    return ahead === 1 ? 'Tomorrow' : `In ${ahead} days`;
+  }
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday (1 day ago)';
+  if (diffDays < 30) return `${diffDays} days ago`;
+
+  let years = end.getFullYear() - start.getFullYear();
+  let months = end.getMonth() - start.getMonth();
+  let days = end.getDate() - start.getDate();
+
+  if (days < 0) {
+    months -= 1;
+    const prevMonthLastDay = new Date(end.getFullYear(), end.getMonth(), 0).getDate();
+    days += prevMonthLastDay;
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+
+  if (years >= 1) {
+    const yrPart = `${years} yr${years > 1 ? 's' : ''}`;
+    const moPart = months > 0 ? `, ${months} mo` : '';
+    return `${yrPart}${moPart} ago`;
+  }
+
+  const moPart = `${months} month${months > 1 ? 's' : ''}`;
+  const dayPart = days > 0 ? `, ${days} day${days > 1 ? 's' : ''}` : '';
+  return `${moPart}${dayPart} ago`;
+}
+
+export function buildTimelinePhotos(files: DriveFileItem[]): TimelinePhoto[] {
+  return files.map((file) => {
+    const {date, source} = resolvePhotoDate(file);
+    const segments = (file.folderPath || '').split('›').map((s) => s.trim()).filter(Boolean);
+    const folderName = segments[segments.length - 1] || 'Habibullah Zayaan';
+    return {
+      file,
+      capturedAt: date,
+      dateSource: source,
+      dayKey: toDayKey(date),
+      monthKey: toMonthKey(date),
+      monthLabel: date.toLocaleDateString(undefined, {month: 'short', year: 'numeric'}),
+      folderName,
+    };
+  });
+}
+
+export function groupTimelinePhotos(
+  items: TimelinePhoto[],
+  order: 'newest' | 'oldest',
+  now = new Date(),
+): {groups: TimelineDayGroup[]; months: TimelineMonthNav[]; orderedPhotos: TimelinePhoto[]} {
+  const sorted = [...items].sort((a, b) => {
+    const diff = b.capturedAt.getTime() - a.capturedAt.getTime();
+    if (diff !== 0) return order === 'newest' ? diff : -diff;
+    return a.file.name.localeCompare(b.file.name);
+  });
+
+  const groupsMap = new Map<string, TimelineDayGroup>();
+  const monthsMap = new Map<string, TimelineMonthNav>();
+
+  for (const item of sorted) {
+    const existingMonth = monthsMap.get(item.monthKey);
+    if (existingMonth) {
+      existingMonth.count += 1;
+    } else {
+      monthsMap.set(item.monthKey, {
+        key: item.monthKey,
+        label: item.monthLabel,
+        count: 1,
+      });
+    }
+
+    const existingGroup = groupsMap.get(item.dayKey);
+    if (existingGroup) {
+      existingGroup.photos.push(item);
+    } else {
+      const dateLabel = item.capturedAt.toLocaleDateString(undefined, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      });
+      groupsMap.set(item.dayKey, {
+        dayKey: item.dayKey,
+        dateLabel,
+        relativeLabel: formatRelativeAge(item.capturedAt, now),
+        monthKey: item.monthKey,
+        monthLabel: item.monthLabel,
+        folderSummary: item.folderName,
+        photos: [item],
+      });
+    }
+  }
+
+  for (const group of groupsMap.values()) {
+    const uniqueFolders = Array.from(new Set(group.photos.map((p) => p.folderName)));
+    group.folderSummary =
+      uniqueFolders.length <= 2
+        ? uniqueFolders.join(' · ')
+        : `${uniqueFolders[0]} +${uniqueFolders.length - 1} folders`;
+  }
+
+  return {
+    groups: Array.from(groupsMap.values()),
+    months: Array.from(monthsMap.values()),
+    orderedPhotos: sorted,
+  };
+}

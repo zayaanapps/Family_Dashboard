@@ -3,6 +3,7 @@ import {
   Check,
   ChevronRight,
   HardDrive,
+  Images,
   MapPin,
   Megaphone,
   MoonStar,
@@ -482,6 +483,7 @@ interface MoreViewProps {
   state: FamilyState;
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
+  onOpenZayaanGallery: () => void;
   onClearAllData: () => void;
   apkControls: ApkControlsProps;
 }
@@ -490,6 +492,7 @@ export function MoreView({
   state,
   onOpenModule,
   onOpenDrive,
+  onOpenZayaanGallery,
   onClearAllData,
   apkControls,
 }: MoreViewProps) {
@@ -546,7 +549,7 @@ export function MoreView({
           <h2 className="text-xs font-semibold text-ink">Quick Menu</h2>
         </div>
         <ul className="divide-y divide-line-subtle">
-          <li>
+            <li>
             <button
               type="button"
               onClick={onOpenDrive}
@@ -558,7 +561,25 @@ export function MoreView({
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-semibold text-ink">Family Drive</div>
                 <div className="text-xs text-ink-muted">
-                  Browse &amp; download PDFs, photos &amp; files
+                  Original quality PDFs, photos &amp; shared files
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              onClick={onOpenZayaanGallery}
+              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+            >
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#f1e8dc] text-[#6f4e22]">
+                <Images className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-ink">Zayaan Gallery</div>
+                <div className="text-xs text-ink-muted">
+                  Habibullah Zayaan’s timeline across all folders
                 </div>
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />

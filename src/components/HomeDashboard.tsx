@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Clock,
   HardDrive,
+  Images,
   Megaphone,
   MoonStar,
   Plus,
@@ -24,6 +25,7 @@ interface HomeDashboardProps {
   onSelectTab: (tab: NavTab) => void;
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
+  onOpenZayaanGallery: () => void;
   onSelectMember: (member: FamilyMember) => void;
   onToggleTask: (taskId: string) => void;
 }
@@ -41,6 +43,7 @@ export function HomeDashboard({
   onSelectTab,
   onOpenModule,
   onOpenDrive,
+  onOpenZayaanGallery,
   onSelectMember,
   onToggleTask,
 }: HomeDashboardProps) {
@@ -319,27 +322,51 @@ export function HomeDashboard({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={onOpenDrive}
-                className="mt-2 flex w-full min-h-[50px] items-center gap-3 rounded-2xl border border-line/90 bg-surface/88 px-3 py-2 text-left backdrop-blur-[2px] transition-colors hover:border-accent/35 hover:bg-surface active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              >
-                <span
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"
-                  aria-hidden="true"
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={onOpenDrive}
+                  className="flex w-full min-h-[52px] items-center gap-3 rounded-2xl border border-line/90 bg-surface/88 px-3 py-2 text-left backdrop-blur-[2px] transition-colors hover:border-accent/35 hover:bg-surface active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
-                  <HardDrive className="h-4 w-4" strokeWidth={2} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-ink">
-                    Family Drive
+                  <span
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent"
+                    aria-hidden="true"
+                  >
+                    <HardDrive className="h-4 w-4" strokeWidth={2} />
                   </span>
-                  <span className="block truncate text-[11px] text-ink-soft">
-                    Browse PDFs, photos, and shared folders
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold text-ink">
+                      Family Drive
+                    </span>
+                    <span className="block truncate text-[11px] text-ink-soft">
+                      Original PDFs, docs &amp; files
+                    </span>
                   </span>
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-              </button>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenZayaanGallery}
+                  className="flex w-full min-h-[52px] items-center gap-3 rounded-2xl border border-line/90 bg-surface/88 px-3 py-2 text-left backdrop-blur-[2px] transition-colors hover:border-accent/35 hover:bg-surface active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <span
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f1e8dc] text-[#6f4e22]"
+                    aria-hidden="true"
+                  >
+                    <Images className="h-4 w-4" strokeWidth={2} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold text-ink">
+                      Zayaan Gallery
+                    </span>
+                    <span className="block truncate text-[11px] text-ink-soft">
+                      All photos in date timeline
+                    </span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+                </button>
+              </div>
             </section>
 
             {/* Compact checkable tasks preview */}
