@@ -49,14 +49,39 @@ jobs:
       - name: Accept Android SDK licenses
         run: yes | sdkmanager --licenses > /dev/null || true
 
+      - name: Determine release tag and APK version
+        id: meta
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          BUILD_DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${GITHUB_REF_NAME#v}"
+            NAME="Family Dashboard ${GITHUB_REF_NAME}"
+          else
+            VERSION="1.0.${GITHUB_RUN_NUMBER}"
+            TAG="v${VERSION}"
+            NAME="Family Dashboard ${TAG}"
+          fi
+          SHORT_MSG=$(printf '%s' "${COMMIT_MSG}" | tr -d '\r' | head -n 1)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
+          echo "short_msg=${SHORT_MSG:-Manual APK build}" >> "$GITHUB_OUTPUT"
+
       - name: Initialize Capacitor 6 Android project
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           npm install --no-save --no-audit --no-fund --legacy-peer-deps @capacitor/core@6.2.0 @capacitor/cli@6.2.0 @capacitor/android@6.2.0
-          cat <<'EOF' > capacitor.config.json
+          cat <<EOF > capacitor.config.json
           {
             "appId": "com.kuafizamilazayaan.familydashboard",
             "appName": "Family Dashboard",
             "webDir": "dist",
+            "appendUserAgent": "FamilyDashboardAPK/${APP_VERSION}",
             "server": {
               "url": "https://zayaanapps.github.io/Family_Dashboard/",
               "cleartext": false,
@@ -114,23 +139,18 @@ jobs:
           name: Family-Dashboard-APK
           path: release/Family-Dashboard.apk
 
-      - name: Determine release tag
-        id: meta
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "name=Family Dashboard ${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
-            echo "name=Family Dashboard (Latest APK)" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: ${{ steps.meta.outputs.name }}
-          body: "Installable Android APK built automatically with the Family Dashboard launcher icon."
+          body: |
+            Installable Android APK built automatically on **${{ steps.meta.outputs.build_date }}**.
+
+            - Latest change: ${{ steps.meta.outputs.short_msg }}
+            - Download `Family-Dashboard.apk` below to install or update.
           files: release/Family-Dashboard.apk
           make_latest: 'true'
+          draft: false
+          prerelease: false

@@ -1,6 +1,7 @@
 import {ArrowLeft, Check, MapPin, Plus, SlidersHorizontal} from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
 import {ApkControlsContent} from './components/ApkFeaturesSection';
+import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
@@ -12,6 +13,7 @@ import {CalendarView, FamilyView, MoreView, TasksView} from './components/Second
 import {SideNav} from './components/SideNav';
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
 import {useAppPreferences} from './hooks/useAppPreferences';
+import {useAppUpdate} from './hooks/useAppUpdate';
 import {useFamilyState} from './hooks/useFamilyState';
 import type {FamilyMember, NavTab, QuickModule} from './types';
 import {isNativeAndroidApk} from './utils/platform';
@@ -47,6 +49,7 @@ export default function App() {
     toggleFullscreen,
   } = useAppPreferences();
   const isApk = isNativeAndroidApk();
+  const appUpdate = useAppUpdate();
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [showDrive, setShowDrive] = useState(false);
@@ -101,6 +104,7 @@ export default function App() {
     isFullscreen,
     onToggleFullscreen: toggleFullscreen,
     onTriggerHaptic: triggerHaptic,
+    appUpdate,
   };
 
   const pageTitle = showDrive
@@ -154,11 +158,23 @@ export default function App() {
                     triggerHaptic();
                     setShowApkMenu(true);
                   }}
-                  aria-label="Open Android app menu"
-                  title="App menu"
-                  className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent transition-colors hover:bg-accent/15 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  aria-label={
+                    appUpdate.status === 'available'
+                      ? 'Open Android app menu (update available)'
+                      : 'Open Android app menu'
+                  }
+                  title={
+                    appUpdate.status === 'available' ? 'Update available' : 'App menu'
+                  }
+                  className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl bg-accent-soft text-accent transition-colors hover:bg-accent/15 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   <SlidersHorizontal className="h-4 w-4" strokeWidth={2} />
+                  {appUpdate.status === 'available' && (
+                    <span
+                      className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#be2c4a] ring-2 ring-surface"
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
               )}
               <button
@@ -452,6 +468,9 @@ export default function App() {
           <ApkControlsContent {...apkControls} />
         </BottomSheet>
       )}
+
+      {/* Self-update prompt shown at APK opening or when triggered from menu */}
+      <AppUpdatePrompt update={appUpdate} onTriggerHaptic={triggerHaptic} />
     </div>
   );
 }

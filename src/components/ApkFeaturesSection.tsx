@@ -1,6 +1,7 @@
 import {
   Check,
   Download,
+  Loader2,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -12,13 +13,10 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 import type {TextScale} from '../hooks/useAppPreferences';
-import {
-  APK_LATEST_RELEASE_URL,
-  APK_VERSION_LABEL,
-  LIVE_WEB_APP_URL,
-} from '../utils/platform';
+import type {AppUpdateState} from '../hooks/useAppUpdate';
+import {LIVE_WEB_APP_URL} from '../utils/platform';
 
-interface ApkControlsProps {
+export interface ApkControlsProps {
   hapticsEnabled: boolean;
   onToggleHaptics: (enabled: boolean) => void;
   textScale: TextScale;
@@ -29,6 +27,7 @@ interface ApkControlsProps {
   isFullscreen: boolean;
   onToggleFullscreen: () => Promise<void>;
   onTriggerHaptic: () => void;
+  appUpdate: AppUpdateState;
 }
 
 const TEXT_OPTIONS: Array<{id: TextScale; label: string}> = [
@@ -48,6 +47,7 @@ export function ApkControlsContent({
   isFullscreen,
   onToggleFullscreen,
   onTriggerHaptic,
+  appUpdate,
 }: ApkControlsProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -101,16 +101,32 @@ export function ApkControlsContent({
   return (
     <div className="space-y-2.5">
       <div className="grid grid-cols-2 gap-2">
-        <a
-          href={APK_LATEST_RELEASE_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={onTriggerHaptic}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
+        <button
+          type="button"
+          onClick={() => {
+            onTriggerHaptic();
+            if (appUpdate.status === 'available' && appUpdate.release) {
+              appUpdate.openPrompt();
+            } else {
+              void appUpdate.checkForUpdate({manual: true});
+            }
+          }}
+          disabled={appUpdate.status === 'checking'}
+          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-medium text-white transition-colors hover:bg-accent-hover cursor-pointer disabled:opacity-70"
         >
-          <Download className="h-3.5 w-3.5 shrink-0" />
-          <span className="whitespace-nowrap">Check update</span>
-        </a>
+          {appUpdate.status === 'checking' ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          ) : (
+            <Download className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span className="whitespace-nowrap">
+            {appUpdate.status === 'checking'
+              ? 'Checking…'
+              : appUpdate.status === 'available' && appUpdate.release
+                ? `Update v${appUpdate.release.version}`
+                : 'Check update'}
+          </span>
+        </button>
         <button
           type="button"
           onClick={() => void handleShare()}
@@ -120,6 +136,33 @@ export function ApkControlsContent({
           <span className="whitespace-nowrap">Share app</span>
         </button>
       </div>
+
+      {appUpdate.status === 'available' && appUpdate.release && (
+        <button
+          type="button"
+          onClick={() => {
+            onTriggerHaptic();
+            appUpdate.openPrompt();
+          }}
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft px-3 py-2 text-left text-xs text-accent transition-colors hover:bg-accent/15 cursor-pointer"
+        >
+          <span className="font-medium">
+            New version v{appUpdate.release.version} is ready
+          </span>
+          <span className="shrink-0 font-semibold underline">Install</span>
+        </button>
+      )}
+      {appUpdate.status === 'up_to_date' && (
+        <p className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-accent">
+          <Check className="h-3.5 w-3.5" />
+          <span>You’re up to date (v{appUpdate.installedVersion})</span>
+        </p>
+      )}
+      {appUpdate.status === 'error' && appUpdate.error && (
+        <p className="px-1 text-[11px] text-[#9b3d2b]" role="alert">
+          {appUpdate.error}
+        </p>
+      )}
 
       <ul className="divide-y divide-line-subtle rounded-xl border border-line-subtle bg-canvas/40">
         <li>
@@ -267,7 +310,7 @@ export function ApkControlsContent({
           <Smartphone className="h-3.5 w-3.5" />
           <span>Android App</span>
         </span>
-        <span>v{APK_VERSION_LABEL}</span>
+        <span>v{appUpdate.installedVersion}</span>
       </p>
     </div>
   );

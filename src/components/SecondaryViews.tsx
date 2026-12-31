@@ -2,7 +2,9 @@ import {
   CalendarHeart,
   Check,
   ChevronRight,
+  Download,
   HardDrive,
+  Loader2,
   MapPin,
   Megaphone,
   MoonStar,
@@ -14,10 +16,9 @@ import {
 } from 'lucide-react';
 import {useState, type FormEvent} from 'react';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
-import type {TextScale} from '../hooks/useAppPreferences';
 import type {FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
-import {ApkFeaturesSection} from './ApkFeaturesSection';
+import {ApkFeaturesSection, type ApkControlsProps} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
 import {PWAInstallButton} from './PWAInstallButton';
 
@@ -272,25 +273,12 @@ export function CalendarView({state, now}: CalendarViewProps) {
   );
 }
 
-interface MoreApkControls {
-  hapticsEnabled: boolean;
-  onToggleHaptics: (enabled: boolean) => void;
-  textScale: TextScale;
-  onChangeTextScale: (scale: TextScale) => void;
-  wakeLockActive: boolean;
-  wakeLockSupported: boolean;
-  onToggleWakeLock: () => Promise<boolean>;
-  isFullscreen: boolean;
-  onToggleFullscreen: () => Promise<void>;
-  onTriggerHaptic: () => void;
-}
-
 interface MoreViewProps {
   state: FamilyState;
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
   onResetDemo: () => void;
-  apkControls: MoreApkControls;
+  apkControls: ApkControlsProps;
 }
 
 export function MoreView({
@@ -374,6 +362,50 @@ export function MoreView({
           Saved locally on this device so your dashboard loads quickly even without a connection.
         </p>
         <PWAInstallButton variant="row" />
+        {!isApk && (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (
+                  apkControls.appUpdate.status === 'available' &&
+                  apkControls.appUpdate.release
+                ) {
+                  apkControls.appUpdate.openPrompt();
+                } else {
+                  void apkControls.appUpdate.checkForUpdate({manual: true});
+                }
+              }}
+              disabled={apkControls.appUpdate.status === 'checking'}
+              className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer disabled:opacity-70"
+            >
+              {apkControls.appUpdate.status === 'checking' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-accent" />
+              )}
+              <span>
+                {apkControls.appUpdate.status === 'checking'
+                  ? 'Checking for updates…'
+                  : apkControls.appUpdate.status === 'available' &&
+                      apkControls.appUpdate.release
+                    ? `Update available (v${apkControls.appUpdate.release.version})`
+                    : 'Check for app updates'}
+              </span>
+            </button>
+            {apkControls.appUpdate.status === 'up_to_date' && (
+              <p className="px-1 text-[11px] font-medium text-accent">
+                Up to date (v{apkControls.appUpdate.installedVersion})
+              </p>
+            )}
+            {apkControls.appUpdate.status === 'error' &&
+              apkControls.appUpdate.error && (
+                <p className="px-1 text-[11px] text-[#9b3d2b]" role="alert">
+                  {apkControls.appUpdate.error}
+                </p>
+              )}
+          </div>
+        )}
         <button
           type="button"
           onClick={onResetDemo}
