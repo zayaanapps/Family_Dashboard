@@ -881,7 +881,7 @@ export function ZayaanGallery() {
           type="button"
           onClick={() => window.scrollTo({top: 0, behavior: 'smooth'})}
           aria-label="Scroll back to top"
-          className="fixed right-4 bottom-5 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full border-2 border-accent border-b-[4px] border-b-[#0a4f4a] bg-surface text-accent shadow-lg transition-transform active:translate-y-[2px] cursor-pointer"
+          className="fixed right-4 bottom-[calc(68px+env(safe-area-inset-bottom,0px))] z-20 inline-flex h-11 w-11 items-center justify-center rounded-full border-2 border-accent border-b-[4px] border-b-[#0a4f4a] bg-surface text-accent shadow-lg transition-transform active:translate-y-[2px] cursor-pointer"
         >
           <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
         </button>

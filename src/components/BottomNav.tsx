@@ -2,7 +2,7 @@ import {CalendarDays, CheckSquare, Home, Menu, Users} from 'lucide-react';
 import type {NavTab} from '../types';
 
 interface BottomNavProps {
-  activeTab: NavTab;
+  activeTab: NavTab | null;
   pendingCount: number;
   onSelect: (tab: NavTab) => void;
 }
@@ -23,7 +23,7 @@ export function BottomNav({activeTab, pendingCount, onSelect}: BottomNavProps) {
   return (
     <nav
       aria-label="Primary navigation"
-      className="border-t border-line bg-surface pb-safe lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 backdrop-blur-md pb-safe lg:left-56"
     >
       <div className="mx-auto grid h-[52px] max-w-2xl grid-cols-5 items-center px-1">
         {NAV_ITEMS.map(({id, label, icon: Icon}) => {

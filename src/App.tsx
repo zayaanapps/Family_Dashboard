@@ -178,9 +178,9 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact sticky top header */}
-        <header className="sticky top-0 z-20 border-b border-line bg-surface/95 backdrop-blur-md pt-safe">
-          <div className="mx-auto flex h-11 lg:h-14 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
+        {/* Compact sticky top header (identical across every page) */}
+        <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur-md pt-safe">
+          <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               {driveSection !== 'none' ? (
                 <button
@@ -217,7 +217,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 py-2 sm:px-5 lg:py-5 lg:pb-8">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-[calc(68px+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4">
           {driveSection === 'drive' ? (
             <DriveBrowser onOpenZayaanGallery={openZayaanGallery} />
           ) : driveSection === 'gallery' ? (
@@ -268,7 +268,7 @@ export default function App() {
         </main>
 
         <BottomNav
-          activeTab={activeTab}
+          activeTab={driveSection === 'none' ? activeTab : null}
           pendingCount={pendingCount}
           onSelect={handleSelectTab}
         />
