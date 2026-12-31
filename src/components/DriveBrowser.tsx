@@ -894,9 +894,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           )}
         </section>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
           {filteredFiles.map((file) => {
-            const {Icon, badge, tileClass, surfaceClass, label} = getFileVisual(file.category);
+            const {Icon, tileClass, surfaceClass, label} = getFileVisual(file.category);
             const sizeStr = formatFileSize(file.size);
             const dateStr = file.modifiedTime
               ? new Date(file.modifiedTime).toLocaleDateString(undefined, {
@@ -909,7 +909,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             return (
               <div
                 key={file.id}
-                className="group relative flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-colors hover:border-accent/40"
+                className="group relative flex flex-col overflow-hidden rounded-2xl border border-line bg-surface p-1.5 transition-all duration-150 hover:border-accent/45 hover:shadow-xs"
               >
                 <button
                   type="button"
@@ -917,7 +917,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   className="flex flex-1 flex-col text-left cursor-pointer"
                 >
                   <div
-                    className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden ${surfaceClass}`}
+                    className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[10px] border border-line-subtle ${surfaceClass}`}
                   >
                     <DriveThumbnail
                       src={file.category === 'image' ? file.thumbnailLink : undefined}
@@ -927,17 +927,18 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                       variant="grid"
                     />
                     <span
-                      className={`absolute left-2 top-2 rounded-md px-1.5 py-0.5 text-[9px] font-bold tracking-wide shadow-xs ${tileClass}`}
+                      aria-hidden="true"
+                      className={`absolute left-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-lg border border-line/60 shadow-2xs ${tileClass}`}
                     >
-                      {badge}
+                      <Icon className="h-3.5 w-3.5" strokeWidth={2} />
                     </span>
                   </div>
 
-                  <div className="flex flex-1 flex-col justify-between p-2.5">
-                    <p className="line-clamp-2 text-xs font-semibold leading-snug text-ink">
+                  <div className="flex flex-1 flex-col justify-between px-1 pt-1.5 pb-0.5">
+                    <p className="line-clamp-1 text-xs font-semibold leading-snug text-ink">
                       {file.name}
                     </p>
-                    <p className="mt-1.5 truncate text-[10px] text-ink-soft tabular-nums">
+                    <p className="mt-1 truncate text-[10px] text-ink-soft tabular-nums">
                       {file.category === 'folder' ? 'Open folder' : sizeStr || label}
                       {dateStr && (
                         <>
@@ -956,7 +957,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                     disabled={isDownloading}
                     aria-label={`Download ${file.name}`}
                     title="Download"
-                    className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-surface/90 text-accent shadow-sm backdrop-blur-xs transition-colors hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
+                    className="absolute right-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-surface/92 text-accent shadow-2xs backdrop-blur-xs transition-colors hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
                   >
                     {isDownloading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -2,6 +2,7 @@ import {
   ArrowDownUp,
   Calendar,
   Check,
+  Clock,
   ExternalLink,
   Folder,
   FolderOpen,
@@ -10,6 +11,7 @@ import {
   Images,
   Loader2,
   LogOut,
+  Maximize2,
   RefreshCw,
   Search,
   X,
@@ -20,6 +22,7 @@ import {
   DEFAULT_DRIVE_FOLDER_ID,
   discoverFolderChoices,
   DriveApiError,
+  formatFileSize,
   getSharpThumbnailUrl,
   loadSavedZayaanFolder,
   saveZayaanFolder,
@@ -59,38 +62,56 @@ function GalleryTile({photo, onClick}: GalleryTileProps) {
   const rawUrl = photo.file.thumbnailLink;
   const activeSrc =
     thumbMode === 'sharp' ? sharpUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
+  const sizeStr = formatFileSize(photo.file.size);
 
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={`${photo.file.name}, ${photo.capturedAt.toLocaleDateString()}`}
-      className="group relative aspect-square w-full overflow-hidden rounded-lg bg-[#e6eceb] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+      className="group flex w-full flex-col overflow-hidden rounded-xl border border-line bg-surface p-1 text-left transition-all duration-150 hover:border-accent/50 hover:shadow-xs active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
     >
-      {activeSrc ? (
-        <img
-          src={activeSrc}
-          alt={photo.file.name}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          onError={() => {
-            if (thumbMode === 'sharp' && rawUrl && rawUrl !== sharpUrl) {
-              setThumbMode('raw');
-            } else {
-              setThumbMode('failed');
-            }
-          }}
-          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
-        />
-      ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-ink-soft">
-          <ImageIcon className="h-5 w-5" />
-          <span className="line-clamp-1 text-[10px]">{photo.file.name}</span>
-        </div>
-      )}
+      <div className="relative aspect-square w-full overflow-hidden rounded-[8px] border border-line-subtle bg-[#eef2f1]">
+        {activeSrc ? (
+          <img
+            src={activeSrc}
+            alt={photo.file.name}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => {
+              if (thumbMode === 'sharp' && rawUrl && rawUrl !== sharpUrl) {
+                setThumbMode('raw');
+              } else {
+                setThumbMode('failed');
+              }
+            }}
+            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+          />
+        ) : (
+          <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-ink-soft">
+            <ImageIcon className="h-5 w-5" strokeWidth={1.7} />
+            <span className="line-clamp-1 text-[10px]">{photo.file.name}</span>
+          </div>
+        )}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/65 via-black/20 to-transparent px-1.5 pb-1 pt-4 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-        <p className="truncate text-[10px] font-medium text-white">{photo.folderName}</p>
+        <span
+          aria-hidden="true"
+          className="absolute right-1.5 top-1.5 inline-flex h-5 w-5 items-center justify-center rounded-md border border-white/25 bg-black/45 text-white/90 backdrop-blur-[2px] opacity-80 transition-opacity group-hover:opacity-100"
+        >
+          <Maximize2 className="h-2.5 w-2.5" strokeWidth={2.2} />
+        </span>
+      </div>
+
+      <div className="flex items-center justify-between gap-1 px-1 pt-1 pb-0.5 text-[10px] leading-none text-ink-soft">
+        <span className="inline-flex min-w-0 items-center gap-1 truncate">
+          <Folder className="h-2.5 w-2.5 shrink-0 text-[#b46a14]" strokeWidth={2} />
+          <span className="truncate font-medium text-ink-muted">{photo.folderName}</span>
+        </span>
+        {sizeStr && (
+          <span className="hidden sm:inline shrink-0 tabular-nums text-[9.5px] text-ink-soft">
+            {sizeStr}
+          </span>
+        )}
       </div>
     </button>
   );
@@ -771,14 +792,20 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
           </div>
         </section>
       ) : isScanning && rawPhotos.length === 0 ? (
-        <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-5">
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
           {Array.from({length: 12}, (_, i) => (
-            <div key={i} className="aspect-square rounded-lg bg-surface-muted animate-pulse" />
+            <div
+              key={i}
+              className="overflow-hidden rounded-xl border border-line bg-surface p-1 animate-pulse"
+            >
+              <div className="aspect-square rounded-[8px] bg-surface-muted" />
+              <div className="mx-1 mt-1.5 mb-0.5 h-2.5 w-2/3 rounded bg-surface-muted" />
+            </div>
           ))}
         </div>
       ) : groups.length === 0 ? (
         <section className="rounded-2xl border border-line bg-surface px-4 py-10 text-center">
-          <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-muted text-ink-soft">
+          <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-canvas text-ink-soft">
             <FolderOpen className="h-6 w-6" strokeWidth={1.7} />
           </span>
           <p className="mt-3 text-xs text-ink-muted">
@@ -809,26 +836,44 @@ export function ZayaanGallery({onOpenDrive}: ZayaanGalleryProps) {
               <section
                 key={group.dayKey}
                 data-month-anchor={isFirstOfMonth ? group.monthKey : undefined}
-                className="scroll-mt-[68px]"
+                className="scroll-mt-[68px] space-y-2"
               >
-                {/* Google Photos-style Date + "How Long Ago" Timeline Header */}
-                <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
-                  <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <h3 className="text-[14px] font-semibold tracking-tight text-ink">
-                      {group.dateLabel}
-                    </h3>
-                    <span className="text-xs font-medium text-accent tabular-nums">
-                      {group.relativeLabel}
+                {/* Compact, iconed, bordered timeline day header */}
+                <div className="flex items-center justify-between gap-2 border-b border-line-subtle pb-1.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-accent shadow-2xs"
+                    >
+                      <Calendar className="h-3.5 w-3.5" strokeWidth={2} />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="truncate text-[13px] font-semibold tracking-tight text-ink">
+                        {group.dateLabel}
+                      </h3>
+                      <p className="flex items-center gap-1 truncate text-[11px] font-medium text-accent tabular-nums">
+                        <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
+                        <span>{group.relativeLabel}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2.5 text-[11px] text-ink-soft tabular-nums">
+                    {group.folderSummary && (
+                      <span className="hidden sm:inline-flex max-w-[160px] items-center gap-1 truncate">
+                        <Folder className="h-3 w-3 shrink-0 text-[#b46a14]" strokeWidth={1.9} />
+                        <span className="truncate">{group.folderSummary}</span>
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1 font-medium text-ink-muted">
+                      <Images className="h-3 w-3 shrink-0 text-ink-soft" strokeWidth={1.9} />
+                      <span>{group.photos.length}</span>
                     </span>
                   </div>
-                  <p className="shrink-0 truncate text-[11px] text-ink-soft tabular-nums">
-                    {group.photos.length} photo{group.photos.length === 1 ? '' : 's'}
-                    {group.folderSummary && ` · ${group.folderSummary}`}
-                  </p>
                 </div>
 
-                {/* Tight Photo Grid */}
-                <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 sm:gap-1.5 lg:grid-cols-5">
+                {/* Compact bordered iconed photo grid */}
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
                   {group.photos.map((photo) => {
                     const globalIdx = orderedPhotos.findIndex(
                       (item) => item.file.id === photo.file.id,
