@@ -33,12 +33,16 @@ interface DownloadProgressEvent {
   totalBytes?: number;
 }
 
+interface PluginListenerHandle {
+  remove: () => Promise<void> | void;
+}
+
 interface NativeAppUpdaterPlugin {
   downloadAndInstall(options: {url: string}): Promise<{started?: boolean}>;
   addListener?(
     eventName: 'downloadProgress',
     listenerFunc: (event: DownloadProgressEvent) => void,
-  ): Promise<{remove: () => Promise<void>}>;
+  ): PluginListenerHandle | Promise<PluginListenerHandle>;
 }
 
 function getNativeAppUpdater(): NativeAppUpdaterPlugin | null {
@@ -139,15 +143,15 @@ export function useAppUpdate(): AppUpdateState {
   const [downloadedBytes, setDownloadedBytes] = useState(0);
   const [installError, setInstallError] = useState<string | null>(null);
 
-  const listenerRef = useRef<{remove: () => Promise<void>} | null>(null);
+  const listenerRef = useRef<PluginListenerHandle | null>(null);
 
   useEffect(() => {
     const updater = getNativeAppUpdater();
     if (!updater || typeof updater.addListener !== 'function') return;
 
     let active = true;
-    void updater
-      .addListener('downloadProgress', (ev) => {
+    try {
+      const maybeHandle = updater.addListener('downloadProgress', (ev) => {
         if (!active) return;
         if (typeof ev.percent === 'number') {
           setDownloadProgress(ev.percent);
@@ -155,22 +159,32 @@ export function useAppUpdate(): AppUpdateState {
         if (typeof ev.downloadedBytes === 'number') {
           setDownloadedBytes(ev.downloadedBytes);
         }
-      })
-      .then((handle) => {
-        if (!active) {
-          void handle.remove();
-        } else {
-          listenerRef.current = handle;
-        }
-      })
-      .catch(() => {
-        // Progress events are optional.
       });
+
+      void Promise.resolve(maybeHandle)
+        .then((handle) => {
+          if (!handle || typeof handle.remove !== 'function') return;
+          if (!active) {
+            void handle.remove();
+          } else {
+            listenerRef.current = handle;
+          }
+        })
+        .catch(() => {
+          // Progress events are optional.
+        });
+    } catch {
+      // Progress events are optional.
+    }
 
     return () => {
       active = false;
-      if (listenerRef.current) {
-        void listenerRef.current.remove();
+      if (listenerRef.current && typeof listenerRef.current.remove === 'function') {
+        try {
+          void listenerRef.current.remove();
+        } catch {
+          // Ignore.
+        }
         listenerRef.current = null;
       }
     };
