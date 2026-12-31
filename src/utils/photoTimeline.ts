@@ -148,9 +148,9 @@ function parseExifTime(raw?: string): Date | null {
 
 function parseDateFromFileName(rawText: string): Date | null {
   const text = normalizeDateText(rawText);
-  // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HH:MM:SS / HH.MM.SS / HHMMSS
+  // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HH:MM:SS / HH.MM.SS / HHMMSS(mmm)
   const ymd = text.match(
-    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:.\-]?([0-5]\d)[:.\-]?([0-5]\d))?(?!\d)/,
+    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:.\-]?([0-5]\d)[:.\-]?([0-5]\d)(?:\d{1,3})?)?(?!\d)/,
   );
   if (ymd) {
     const parsed = makeSafeLocalDate(
@@ -183,9 +183,41 @@ function parseDateFromFileName(rawText: string): Date | null {
     if (parsed) return parsed;
   }
 
-  // 3. Named month with day & year ("12 Apr 2025", "21st Dec 2026", "Apr 12th, 2025", "12-April-26")
+  // 2c. Unambiguous US MM-DD-YYYY / MM/DD/YYYY (day 13..31 so no conflict with DD-MM-YYYY)
+  const mdy = text.match(
+    /(?:^|[^\d])(0?[1-9]|1[0-2])[-_.\/](1[3-9]|2\d|3[01])[-_.\/](20\d{2})(?!\d)/,
+  );
+  if (mdy) {
+    const parsed = makeSafeLocalDate(Number(mdy[3]), Number(mdy[1]) - 1, Number(mdy[2]));
+    if (parsed) return parsed;
+  }
+
+  // 2d. Unambiguous US MM-DD-YY / MM/DD/YY (day 13..31)
+  const mdyShort = text.match(
+    /(?:^|[^\d])(0?[1-9]|1[0-2])[-_.\/](1[3-9]|2\d|3[01])[-_.\/](\d{2})(?!\d)/,
+  );
+  if (mdyShort) {
+    const yr = 2000 + Number(mdyShort[3]);
+    const parsed = makeSafeLocalDate(yr, Number(mdyShort[1]) - 1, Number(mdyShort[2]));
+    if (parsed) return parsed;
+  }
+
+  // 2e. Compact DDMMYYYY (e.g. photo_13112025.jpg)
+  const dmyCompact = text.match(
+    /(?:^|[^\d])(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(20\d{2})(?!\d)/,
+  );
+  if (dmyCompact) {
+    const parsed = makeSafeLocalDate(
+      Number(dmyCompact[3]),
+      Number(dmyCompact[2]) - 1,
+      Number(dmyCompact[1]),
+    );
+    if (parsed) return parsed;
+  }
+
+  // 3. Named month with day & year ("12 Apr 2025", "21st Dec 2026", "13Nov2025", "Apr 12th, 2025", "12-April-26")
   const dMonthY = text.match(
-    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]+([a-zA-Z]{3,9})[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]*([a-zA-Z]{3,9})[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
   );
   if (dMonthY) {
     const mIdx = MONTH_NAMES[dMonthY[2].toLowerCase()];
@@ -197,8 +229,23 @@ function parseDateFromFileName(rawText: string): Date | null {
     }
   }
 
+  const dMonthYCompact = text.match(
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]*([a-zA-Z]{3,9})(20\d{2})(?!\d)/i,
+  );
+  if (dMonthYCompact) {
+    const mIdx = MONTH_NAMES[dMonthYCompact[2].toLowerCase()];
+    if (mIdx !== undefined) {
+      const parsed = makeSafeLocalDate(
+        Number(dMonthYCompact[3]),
+        mIdx,
+        Number(dMonthYCompact[1]),
+      );
+      if (parsed) return parsed;
+    }
+  }
+
   const monthDY = text.match(
-    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
+    /(?:^|[^\w])([a-zA-Z]{3,9})[\s\-_,]*(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
   );
   if (monthDY) {
     const mIdx = MONTH_NAMES[monthDY[1].toLowerCase()];
@@ -516,14 +563,19 @@ export function buildTimelinePhotos(files: DriveFileItem[]): TimelinePhoto[] {
         : precision === 'month'
           ? `${toMonthKey(date)}-month`
           : `${date.getFullYear()}-year`;
+    const monthKey = precision === 'year' ? `${date.getFullYear()}-year` : toMonthKey(date);
+    const monthLabel =
+      precision === 'year'
+        ? String(date.getFullYear())
+        : date.toLocaleDateString(undefined, {month: 'short', year: 'numeric'});
     return {
       file,
       capturedAt: date,
       dateSource: source,
       datePrecision: precision,
       dayKey,
-      monthKey: toMonthKey(date),
-      monthLabel: date.toLocaleDateString(undefined, {month: 'short', year: 'numeric'}),
+      monthKey,
+      monthLabel,
       folderName,
     };
   });

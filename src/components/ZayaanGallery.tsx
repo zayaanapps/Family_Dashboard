@@ -76,7 +76,7 @@ function formatZayaanAgeOnDate(targetDate: Date): string | null {
   if (years > 0) parts.push(`${years}Y`);
   if (months > 0) parts.push(`${months}M`);
   if (days > 0 || parts.length === 0) parts.push(`${days}D`);
-  return `${parts.join(' ')} ago`;
+  return `${parts.join(' ')} old`;
 }
 
 interface GalleryTileProps {
@@ -442,14 +442,15 @@ export function ZayaanGallery() {
 
   const spanText = useMemo(() => {
     if (allOrderedPhotos.length === 0) return '';
-    const newest = allOrderedPhotos[0].capturedAt;
-    const oldest = allOrderedPhotos[allOrderedPhotos.length - 1].capturedAt;
-    const fmt = (d: Date) =>
-      d.toLocaleDateString(undefined, {month: 'short', year: 'numeric'});
-    return oldest.getMonth() === newest.getMonth() &&
-      oldest.getFullYear() === newest.getFullYear()
-      ? fmt(newest)
-      : `${fmt(oldest)} – ${fmt(newest)}`;
+    const newest = allOrderedPhotos[0];
+    const oldest = allOrderedPhotos[allOrderedPhotos.length - 1];
+    const fmt = (item: TimelinePhoto) =>
+      item.datePrecision === 'year'
+        ? String(item.capturedAt.getFullYear())
+        : item.capturedAt.toLocaleDateString(undefined, {month: 'short', year: 'numeric'});
+    const newestLabel = fmt(newest);
+    const oldestLabel = fmt(oldest);
+    return oldestLabel === newestLabel ? newestLabel : `${oldestLabel} – ${newestLabel}`;
   }, [allOrderedPhotos]);
 
   const handleSelectMonth = (monthKey: string | null) => {
