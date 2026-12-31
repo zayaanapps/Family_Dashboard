@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {
   APK_LATEST_RELEASE_API_URL,
   APK_LATEST_RELEASE_URL,
@@ -27,6 +27,41 @@ export interface AppReleaseInfo {
   htmlUrl: string;
 }
 
+interface DownloadProgressEvent {
+  percent?: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+}
+
+interface NativeAppUpdaterPlugin {
+  downloadAndInstall(options: {url: string}): Promise<{started?: boolean}>;
+  addListener?(
+    eventName: 'downloadProgress',
+    listenerFunc: (event: DownloadProgressEvent) => void,
+  ): Promise<{remove: () => Promise<void>}>;
+}
+
+function getNativeAppUpdater(): NativeAppUpdaterPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      Plugins?: {
+        NativeAppUpdater?: NativeAppUpdaterPlugin;
+      };
+    };
+  };
+  const plugin = win.Capacitor?.Plugins?.NativeAppUpdater;
+  if (
+    win.Capacitor?.isNativePlatform?.() &&
+    plugin &&
+    typeof plugin.downloadAndInstall === 'function'
+  ) {
+    return plugin;
+  }
+  return null;
+}
+
 export interface AppUpdateState {
   status: UpdateStatus;
   installedVersion: string;
@@ -35,7 +70,13 @@ export interface AppUpdateState {
   lastCheckedAt: Date | null;
   showPrompt: boolean;
   isApk: boolean;
+  hasNativeInstaller: boolean;
+  isDownloading: boolean;
+  downloadProgress: number;
+  downloadedBytes: number;
+  installError: string | null;
   checkForUpdate: (options?: {manual?: boolean}) => Promise<void>;
+  startSelfInstall: () => Promise<void>;
   openPrompt: () => void;
   dismissPrompt: () => void;
   skipVersion: () => void;
@@ -65,7 +106,8 @@ function isSafeGithubUrl(url: unknown): url is string {
       parsed.protocol === 'https:' &&
       (parsed.hostname === 'github.com' ||
         parsed.hostname === 'objects.githubusercontent.com' ||
-        parsed.hostname.endsWith('.github.com'))
+        parsed.hostname.endsWith('.github.com') ||
+        parsed.hostname.endsWith('.githubusercontent.com'))
     );
   } catch {
     return false;
@@ -83,6 +125,7 @@ function parseReleaseNotes(body: unknown): string[] {
 
 export function useAppUpdate(): AppUpdateState {
   const isApk = isNativeAndroidApk();
+  const hasNativeInstaller = getNativeAppUpdater() !== null;
   const installedVersion = getInstalledApkVersion();
 
   const [status, setStatus] = useState<UpdateStatus>('idle');
@@ -91,13 +134,55 @@ export function useAppUpdate(): AppUpdateState {
   const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
 
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(0);
+  const [downloadedBytes, setDownloadedBytes] = useState(0);
+  const [installError, setInstallError] = useState<string | null>(null);
+
+  const listenerRef = useRef<{remove: () => Promise<void>} | null>(null);
+
+  useEffect(() => {
+    const updater = getNativeAppUpdater();
+    if (!updater || typeof updater.addListener !== 'function') return;
+
+    let active = true;
+    void updater
+      .addListener('downloadProgress', (ev) => {
+        if (!active) return;
+        if (typeof ev.percent === 'number') {
+          setDownloadProgress(ev.percent);
+        }
+        if (typeof ev.downloadedBytes === 'number') {
+          setDownloadedBytes(ev.downloadedBytes);
+        }
+      })
+      .then((handle) => {
+        if (!active) {
+          void handle.remove();
+        } else {
+          listenerRef.current = handle;
+        }
+      })
+      .catch(() => {
+        // Progress events are optional.
+      });
+
+    return () => {
+      active = false;
+      if (listenerRef.current) {
+        void listenerRef.current.remove();
+        listenerRef.current = null;
+      }
+    };
+  }, []);
+
   const checkForUpdate = useCallback(
     async (options?: {manual?: boolean}) => {
       const manual = options?.manual ?? false;
       setStatus('checking');
       setError(null);
+      setInstallError(null);
 
-      // Also ask the browser/WebView to refresh the PWA service worker when manually checking.
       if (manual && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
         try {
           const regs = await navigator.serviceWorker.getRegistrations();
@@ -210,7 +295,41 @@ export function useAppUpdate(): AppUpdateState {
     [installedVersion],
   );
 
-  // Automatically check GitHub Releases on app opening when running inside the Android APK.
+  const startSelfInstall = useCallback(async () => {
+    if (!release || isDownloading) return;
+    const updater = getNativeAppUpdater();
+    if (!updater) {
+      // Older APK without native installer — trigger direct APK download without opening GitHub page.
+      const link = document.createElement('a');
+      link.href = release.downloadUrl;
+      link.setAttribute('download', 'Family-Dashboard.apk');
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setShowPrompt(false);
+      return;
+    }
+
+    setIsDownloading(true);
+    setDownloadProgress(0);
+    setDownloadedBytes(0);
+    setInstallError(null);
+    try {
+      await updater.downloadAndInstall({url: release.downloadUrl});
+      // Android package installer sheet is now on top.
+      setDownloadProgress(100);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not download or start the installer.';
+      setInstallError(msg);
+    } finally {
+      setIsDownloading(false);
+    }
+  }, [release, isDownloading]);
+
   useEffect(() => {
     if (!isApk) return;
     const timer = window.setTimeout(() => {
@@ -221,20 +340,23 @@ export function useAppUpdate(): AppUpdateState {
 
   const openPrompt = useCallback(() => {
     if (release) {
+      setInstallError(null);
       setShowPrompt(true);
     }
   }, [release]);
 
   const dismissPrompt = useCallback(() => {
+    if (isDownloading) return;
     setShowPrompt(false);
-  }, []);
+  }, [isDownloading]);
 
   const skipVersion = useCallback(() => {
+    if (isDownloading) return;
     if (release) {
       saveSkippedTag(release.tagName);
     }
     setShowPrompt(false);
-  }, [release]);
+  }, [release, isDownloading]);
 
   return {
     status,
@@ -244,7 +366,13 @@ export function useAppUpdate(): AppUpdateState {
     lastCheckedAt,
     showPrompt,
     isApk,
+    hasNativeInstaller,
+    isDownloading,
+    downloadProgress,
+    downloadedBytes,
+    installError,
     checkForUpdate,
+    startSelfInstall,
     openPrompt,
     dismissPrompt,
     skipVersion,

@@ -1,6 +1,6 @@
-import {ArrowRight, Download, ExternalLink, Sparkles, X} from 'lucide-react';
-import {formatApkSize} from '../utils/platform';
+import {ArrowRight, Download, Loader2, Sparkles, X} from 'lucide-react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
+import {formatApkSize} from '../utils/platform';
 
 interface AppUpdatePromptProps {
   update: AppUpdateState;
@@ -8,10 +8,23 @@ interface AppUpdatePromptProps {
 }
 
 export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps) {
-  const {showPrompt, release, installedVersion, dismissPrompt, skipVersion} = update;
+  const {
+    showPrompt,
+    release,
+    installedVersion,
+    hasNativeInstaller,
+    isDownloading,
+    downloadProgress,
+    downloadedBytes,
+    installError,
+    startSelfInstall,
+    dismissPrompt,
+    skipVersion,
+  } = update;
   if (!showPrompt || !release) return null;
 
   const sizeLabel = formatApkSize(release.apkSizeBytes);
+  const downloadedLabel = formatApkSize(downloadedBytes);
   const dateLabel = release.publishedAt
     ? new Date(release.publishedAt).toLocaleDateString(undefined, {
         day: 'numeric',
@@ -37,21 +50,23 @@ export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps)
             <span className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent text-white shadow-sm">
               <Sparkles className="h-6 w-6" strokeWidth={1.9} />
             </span>
-            <button
-              type="button"
-              onClick={dismissPrompt}
-              aria-label="Close update prompt"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            {!isDownloading && (
+              <button
+                type="button"
+                onClick={dismissPrompt}
+                aria-label="Close update prompt"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           <h2
             id="app-update-title"
             className="mt-3 text-base font-semibold tracking-tight text-ink"
           >
-            New app update available
+            {isDownloading ? 'Downloading update…' : 'New app update available'}
           </h2>
 
           <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted tabular-nums">
@@ -74,7 +89,7 @@ export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps)
         </div>
 
         <div className="space-y-4 px-5 pb-5">
-          {release.notes.length > 0 && (
+          {release.notes.length > 0 && !isDownloading && (
             <ul className="space-y-1.5 rounded-2xl border border-line-subtle bg-canvas/60 px-3.5 py-2.5 text-xs text-ink-muted">
               {release.notes.map((line, idx) => (
                 <li key={idx} className="leading-snug">
@@ -84,54 +99,96 @@ export function AppUpdatePrompt({update, onTriggerHaptic}: AppUpdatePromptProps)
             </ul>
           )}
 
+          {isDownloading && (
+            <div className="space-y-2 rounded-2xl border border-line-subtle bg-canvas/60 px-3.5 py-3">
+              <div className="flex items-center justify-between text-xs font-medium text-ink tabular-nums">
+                <span>
+                  {downloadProgress >= 100
+                    ? 'Opening installer…'
+                    : 'Downloading inside app'}
+                </span>
+                <span>
+                  {downloadProgress >= 0
+                    ? `${downloadProgress}%`
+                    : downloadedLabel || '…'}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-surface-muted">
+                <div
+                  className="h-full rounded-full bg-accent transition-all duration-150"
+                  style={{
+                    width: `${downloadProgress >= 0 ? Math.max(4, downloadProgress) : 45}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {installError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] px-3 py-2 text-xs text-[#9b3d2b]"
+            >
+              {installError}
+            </p>
+          )}
+
           <div className="space-y-2">
-            <a
-              href={release.downloadUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <button
+              type="button"
+              disabled={isDownloading}
               onClick={() => {
                 onTriggerHaptic?.();
-                dismissPrompt();
+                void startSelfInstall();
               }}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover"
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-hover cursor-pointer disabled:opacity-75"
             >
-              <Download className="h-4 w-4" />
-              <span>Update now</span>
-            </a>
+              {isDownloading ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>
+                    {downloadProgress >= 100
+                      ? 'Launching installer…'
+                      : 'Downloading…'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" />
+                  <span>
+                    {hasNativeInstaller
+                      ? 'Download & install'
+                      : 'Download APK'}
+                  </span>
+                </>
+              )}
+            </button>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onTriggerHaptic?.();
-                  dismissPrompt();
-                }}
-                className="min-h-[40px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
-              >
-                Later
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onTriggerHaptic?.();
-                  skipVersion();
-                }}
-                className="min-h-[40px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-              >
-                Skip version
-              </button>
-            </div>
+            {!isDownloading && (
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTriggerHaptic?.();
+                    dismissPrompt();
+                  }}
+                  className="min-h-[40px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
+                >
+                  Later
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTriggerHaptic?.();
+                    skipVersion();
+                  }}
+                  className="min-h-[40px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                >
+                  Skip version
+                </button>
+              </div>
+            )}
           </div>
-
-          <a
-            href={release.htmlUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center justify-center gap-1 text-[11px] font-medium text-accent hover:underline"
-          >
-            <span>View release notes on GitHub</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
         </div>
       </div>
     </div>

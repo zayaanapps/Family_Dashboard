@@ -106,6 +106,43 @@ jobs:
           cp -rf resources/android-res/* android/app/src/main/res/
           npx cap copy android
 
+      - name: Add native Android Google picker & self-updater plugins
+        run: |
+          APP_JAVA_DIR="android/app/src/main/java/com/kuafizamilazayaan/familydashboard"
+          mkdir -p "$APP_JAVA_DIR"
+          cp -f resources/android-native/NativeGoogleAuthPlugin.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/NativeAppUpdaterPlugin.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
+          node -e '
+            const fs = require("fs");
+            // Add Play Services Auth for native Android Google account picker
+            const gradlePath = "android/app/build.gradle";
+            let g = fs.readFileSync(gradlePath, "utf8");
+            if (!g.includes("play-services-auth")) {
+              g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.android.gms:play-services-auth:21.2.0'\''");
+              fs.writeFileSync(gradlePath, g);
+            }
+            // Add REQUEST_INSTALL_PACKAGES permission for in-app APK self-install
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let m = fs.readFileSync(manifestPath, "utf8");
+            if (!m.includes("REQUEST_INSTALL_PACKAGES")) {
+              m = m.replace(/<application/, "    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n\n    <application");
+              fs.writeFileSync(manifestPath, m);
+            }
+            // Ensure FileProvider exposes cache directory for downloaded APK
+            const pathsPath = "android/app/src/main/res/xml/file_paths.xml";
+            if (fs.existsSync(pathsPath)) {
+              let fp = fs.readFileSync(pathsPath, "utf8");
+              if (!fp.includes("<cache-path")) {
+                fp = fp.replace("</paths>", "    <cache-path name=\"apk_updates\" path=\".\" />\n</paths>");
+                fs.writeFileSync(pathsPath, fp);
+              }
+            }
+          '
+          grep -n "play-services-auth" android/app/build.gradle
+          grep -n "REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml
+          cat android/app/src/main/res/xml/file_paths.xml
+
       - name: Build Android APK (Signed Release if secrets set, else Debug)
         working-directory: android
         env:
@@ -119,6 +156,15 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
             echo "Building permanently signed release APK..."
             echo "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.keystore"
+            SHA1=$(keytool -list -v -keystore "$RUNNER_TEMP/release.keystore" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" 2>/dev/null | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
+            if [ -n "$SHA1" ]; then
+              echo "APK Signing SHA-1 (for Firebase Android app): $SHA1"
+              {
+                echo "### APK Signing SHA-1"
+                echo "Add this to Firebase Console → \`family-dashboard-a11bb\` → Android app \`com.kuafizamilazayaan.familydashboard\`:"
+                echo "\`$SHA1\`"
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
             ./gradlew assembleRelease --no-daemon --stacktrace \
               -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \

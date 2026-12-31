@@ -1,4 +1,3 @@
-import type {User} from 'firebase/auth';
 import {
   ArrowUpDown,
   ChevronLeft,
@@ -44,6 +43,7 @@ import {
   googleSignIn,
   googleSignOut,
   initGoogleAuth,
+  type GoogleAccountProfile,
 } from '../services/googleAuth';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {PdfViewer} from './PdfViewer';
@@ -197,7 +197,7 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
 export function DriveBrowser() {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<GoogleAccountProfile | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -359,7 +359,14 @@ export function DriveBrowser() {
         err && typeof err === 'object' && 'code' in err
           ? String((err as {code: unknown}).code)
           : '';
-      if (code === 'auth/unauthorized-domain') {
+      const message = err instanceof Error ? err.message : '';
+      if (code === 'DEVELOPER_ERROR') {
+        setAuthNotice(
+          'Add the Android app (com.kuafizamilazayaan.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.',
+        );
+      } else if (code === 'SIGN_IN_CANCELLED') {
+        setAuthNotice('Sign-in was cancelled.');
+      } else if (code === 'auth/unauthorized-domain') {
         setAuthNotice(
           `Add "${window.location.hostname}" under Firebase Console → family-dashboard-a11bb → Authentication → Settings → Authorized domains.`,
         );
@@ -370,7 +377,7 @@ export function DriveBrowser() {
       } else if (code === 'auth/popup-blocked') {
         setAuthNotice('Pop-up was blocked. Allow pop-ups for this site and try again.');
       } else {
-        setAuthNotice('Sign-in was cancelled or blocked. Allow pop-ups and try again.');
+        setAuthNotice(message || 'Sign-in was cancelled or blocked. Please try again.');
       }
     } finally {
       setIsLoggingIn(false);
