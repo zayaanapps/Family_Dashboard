@@ -22,6 +22,10 @@ export interface DriveFileItem {
   webViewLink?: string;
   iconLink?: string;
   thumbnailLink?: string;
+  shortcutDetails?: {
+    targetId?: string;
+    targetMimeType?: string;
+  };
   category: DriveFileCategory;
 }
 
@@ -150,8 +154,9 @@ export async function listFolderContents(
       q,
       pageSize: '100',
       orderBy: 'folder,name',
+      corpora: 'allDrives',
       fields:
-        'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,iconLink,thumbnailLink)',
+        'nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,iconLink,thumbnailLink,shortcutDetails)',
       includeItemsFromAllDrives: 'true',
       supportsAllDrives: 'true',
     });
@@ -176,13 +181,28 @@ export async function listFolderContents(
         webViewLink?: string;
         iconLink?: string;
         thumbnailLink?: string;
+        shortcutDetails?: {
+          targetId?: string;
+          targetMimeType?: string;
+        };
       }>;
     };
 
     for (const file of data.files ?? []) {
+      const effectiveMime =
+        file.mimeType === 'application/vnd.google-apps.shortcut' &&
+        file.shortcutDetails?.targetMimeType
+          ? file.shortcutDetails.targetMimeType
+          : file.mimeType;
       allFiles.push({
         ...file,
-        category: getFileCategory(file.mimeType),
+        id:
+          file.mimeType === 'application/vnd.google-apps.shortcut' &&
+          file.shortcutDetails?.targetId
+            ? file.shortcutDetails.targetId
+            : file.id,
+        mimeType: effectiveMime,
+        category: getFileCategory(effectiveMime),
       });
     }
     pageToken = data.nextPageToken;

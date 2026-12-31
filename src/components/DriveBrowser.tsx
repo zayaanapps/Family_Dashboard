@@ -139,18 +139,34 @@ export function DriveBrowser() {
       setActionNotice(null);
       try {
         const items = await listFolderContents(activeToken, folderId);
-        setFiles(items);
-        if (resolveRootName) {
+        let folderAccessDenied = false;
+
+        if (resolveRootName || items.length === 0) {
           try {
             const name = await getFolderName(activeToken, folderId);
-            setBreadcrumbs((prev) =>
-              prev.length > 0 && prev[0].id === folderId
-                ? [{id: folderId, name}, ...prev.slice(1)]
-                : prev,
-            );
-          } catch {
-            // Keep default label if metadata read is skipped.
+            if (resolveRootName) {
+              setBreadcrumbs((prev) =>
+                prev.length > 0 && prev[0].id === folderId
+                  ? [{id: folderId, name}, ...prev.slice(1)]
+                  : prev,
+              );
+            }
+          } catch (metaErr) {
+            if (
+              metaErr instanceof DriveApiError &&
+              (metaErr.status === 403 || metaErr.status === 404) &&
+              items.length === 0
+            ) {
+              folderAccessDenied = true;
+            }
           }
+        }
+
+        setFiles(items);
+        if (folderAccessDenied) {
+          setLoadError(
+            `This account doesn't have access to folder ${folderId} yet. Share the folder with this email (Viewer) or switch to the owner account.`,
+          );
         }
       } catch (err) {
         if (err instanceof DriveApiError && err.status === 401) {
@@ -160,7 +176,7 @@ export function DriveBrowser() {
           setAuthNotice('Your Google Drive session expired. Please sign in again.');
         } else if (err instanceof DriveApiError && err.status === 403) {
           setLoadError(
-            'Access denied. Make sure this Google account has view access to the folder.',
+            'Access denied. Sign in again and make sure the Google Drive permission box is checked, and that this account can view the folder.',
           );
         } else {
           setLoadError(
@@ -543,9 +559,29 @@ export function DriveBrowser() {
             <FolderOpen className="mx-auto h-6 w-6 text-ink-soft" strokeWidth={1.7} />
             <p className="mt-2 text-xs text-ink-muted">
               {files.length === 0
-                ? 'This folder is currently empty.'
+                ? 'No files found in this folder for the signed-in account.'
                 : 'No files match your search or filter.'}
             </p>
+            {files.length === 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <a
+                  href={`https://drive.google.com/drive/folders/${currentFolder.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover"
+                >
+                  <span>Open folder in Drive</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="min-h-[38px] rounded-xl border border-line bg-canvas px-3.5 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+                >
+                  Switch account
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <ul className="divide-y divide-line-subtle">
