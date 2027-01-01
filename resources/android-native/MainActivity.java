@@ -1,6 +1,7 @@
 package com.zayaanapps.familydashboard;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -45,6 +46,9 @@ public class MainActivity extends BridgeActivity {
     super.onCreate(savedInstanceState);
 
     configureSystemBars();
+    AppUpdateNotifier.ensureChannels(this);
+    AppUpdateNotifier.schedulePeriodicCheck(this);
+    handleLaunchIntent(getIntent(), false);
 
     if (this.bridge != null && this.bridge.getWebView() != null) {
       WebView webView = this.bridge.getWebView();
@@ -189,6 +193,31 @@ public class MainActivity extends BridgeActivity {
         .setOnDismissListener(dialog -> exitDialog = null)
         .create();
     exitDialog.show();
+  }
+
+  @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    handleLaunchIntent(intent, true);
+  }
+
+  private void handleLaunchIntent(Intent intent, boolean notifyWebViewNow) {
+    if (intent == null) return;
+    if (!intent.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE_PROMPT, false)) {
+      return;
+    }
+    intent.removeExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE_PROMPT);
+    AppUpdateNotifier.setPendingOpenUpdatePrompt(this, true);
+
+    if (notifyWebViewNow && this.bridge != null && this.bridge.getWebView() != null) {
+      this.bridge.getWebView().post(() ->
+        this.bridge.getWebView().evaluateJavascript(
+          "(function(){try{if(typeof window.__onApkUpdateNotificationTap==='function'){window.__onApkUpdateNotificationTap();}}catch(e){}})();",
+          null
+        )
+      );
+    }
   }
 
   @Override

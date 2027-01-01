@@ -46,9 +46,27 @@ interface NativeLatestReleaseResult {
   apkSizeBytes?: number;
 }
 
+interface NativeNotificationStatus {
+  enabled?: boolean;
+  permissionGranted?: boolean;
+  channelEnabled?: boolean;
+  sdkInt?: number;
+}
+
 interface NativeAppUpdaterPlugin {
   downloadAndInstall(options: {url: string}): Promise<{started?: boolean}>;
   checkLatestRelease?(): Promise<NativeLatestReleaseResult>;
+  getNotificationStatus?(): Promise<NativeNotificationStatus>;
+  requestNotificationPermission?(): Promise<NativeNotificationStatus>;
+  openNotificationSettings?(): Promise<void>;
+  notifyUpdateAvailable?(options: {
+    tagName: string;
+    version: string;
+    note?: string;
+    force?: boolean;
+  }): Promise<{shown?: boolean}>;
+  markVersionSkipped?(options: {tagName: string}): Promise<void>;
+  consumePendingUpdateOpen?(): Promise<{shouldOpen?: boolean}>;
   addListener?(
     eventName: 'downloadProgress',
     listenerFunc: (event: DownloadProgressEvent) => void,
@@ -85,12 +103,16 @@ export interface AppUpdateState {
   showPrompt: boolean;
   isApk: boolean;
   hasNativeInstaller: boolean;
+  hasNotificationSupport: boolean;
+  notificationsEnabled: boolean;
   isDownloading: boolean;
   downloadProgress: number;
   downloadedBytes: number;
   installError: string | null;
   checkForUpdate: (options?: {manual?: boolean}) => Promise<void>;
   startSelfInstall: () => Promise<void>;
+  enableNotifications: () => Promise<void>;
+  openNotificationSettings: () => Promise<void>;
   openPrompt: () => void;
   dismissPrompt: () => void;
   skipVersion: () => void;
@@ -139,7 +161,11 @@ function parseReleaseNotes(body: unknown): string[] {
 
 export function useAppUpdate(): AppUpdateState {
   const isApk = isNativeAndroidApk();
-  const hasNativeInstaller = getNativeAppUpdater() !== null;
+  const updaterPlugin = getNativeAppUpdater();
+  const hasNativeInstaller = updaterPlugin !== null;
+  const hasNotificationSupport = Boolean(
+    updaterPlugin && typeof updaterPlugin.requestNotificationPermission === 'function',
+  );
   const installedVersion = getInstalledApkVersion();
 
   const [status, setStatus] = useState<UpdateStatus>('idle');
@@ -148,12 +174,26 @@ export function useAppUpdate(): AppUpdateState {
   const [lastCheckedAt, setLastCheckedAt] = useState<Date | null>(null);
   const [showPrompt, setShowPrompt] = useState(false);
 
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [permissionCheckedOnce, setPermissionCheckedOnce] = useState(false);
+
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadedBytes, setDownloadedBytes] = useState(0);
   const [installError, setInstallError] = useState<string | null>(null);
 
   const listenerRef = useRef<PluginListenerHandle | null>(null);
+
+  const refreshNotificationStatus = useCallback(async () => {
+    const updater = getNativeAppUpdater();
+    if (!updater || typeof updater.getNotificationStatus !== 'function') return;
+    try {
+      const res = await updater.getNotificationStatus();
+      setNotificationsEnabled(Boolean(res?.enabled));
+    } catch {
+      // Ignore on older APKs.
+    }
+  }, []);
 
   useEffect(() => {
     const updater = getNativeAppUpdater();
@@ -421,6 +461,19 @@ export function useAppUpdate(): AppUpdateState {
           const skipped = getSkippedTag();
           if (manual || skipped !== info.tagName) {
             setShowPrompt(true);
+            const updater = getNativeAppUpdater();
+            if (updater && typeof updater.notifyUpdateAvailable === 'function') {
+              void updater
+                .notifyUpdateAvailable({
+                  tagName: info.tagName,
+                  version: info.version,
+                  note: info.notes[0] ?? '',
+                  force: false,
+                })
+                .catch(() => {
+                  // Native notification is optional.
+                });
+            }
           }
         } else {
           setStatus('up_to_date');
@@ -475,13 +528,114 @@ export function useAppUpdate(): AppUpdateState {
     }
   }, [isApk, release, isDownloading]);
 
+  const enableNotifications = useCallback(async () => {
+    const updater = getNativeAppUpdater();
+    if (!updater) return;
+    try {
+      if (typeof updater.requestNotificationPermission === 'function') {
+        const res = await updater.requestNotificationPermission();
+        const enabled = Boolean(res?.enabled);
+        setNotificationsEnabled(enabled);
+        setPermissionCheckedOnce(true);
+        if (!enabled && res?.permissionGranted === false && typeof updater.openNotificationSettings === 'function') {
+          await updater.openNotificationSettings();
+        } else if (!enabled && res?.channelEnabled === false && typeof updater.openNotificationSettings === 'function') {
+          await updater.openNotificationSettings();
+        }
+        return;
+      }
+      if (typeof updater.openNotificationSettings === 'function') {
+        await updater.openNotificationSettings();
+      }
+    } catch {
+      // Ignore settings launch failures.
+    }
+  }, []);
+
+  const openNotificationSettings = useCallback(async () => {
+    const updater = getNativeAppUpdater();
+    if (!updater || typeof updater.openNotificationSettings !== 'function') return;
+    try {
+      await updater.openNotificationSettings();
+    } catch {
+      // Ignore.
+    }
+  }, []);
+
   useEffect(() => {
     if (!isApk) return;
+    void refreshNotificationStatus();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshNotificationStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const win = window as unknown as {
+      __onApkUpdateNotificationTap?: () => void;
+    };
+    const handleTap = () => {
+      const updater = getNativeAppUpdater();
+      if (updater && typeof updater.consumePendingUpdateOpen === 'function') {
+        void updater.consumePendingUpdateOpen().catch(() => {});
+      }
+      void checkForUpdate({manual: true});
+    };
+    win.__onApkUpdateNotificationTap = handleTap;
+
+    const updater = getNativeAppUpdater();
+    if (updater && typeof updater.consumePendingUpdateOpen === 'function') {
+      void updater
+        .consumePendingUpdateOpen()
+        .then((res) => {
+          if (res?.shouldOpen) {
+            void checkForUpdate({manual: true});
+          }
+        })
+        .catch(() => {});
+    }
+
     const timer = window.setTimeout(() => {
       void checkForUpdate({manual: false});
     }, 900);
+
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (win.__onApkUpdateNotificationTap === handleTap) {
+        delete win.__onApkUpdateNotificationTap;
+      }
+    };
+  }, [isApk, checkForUpdate, refreshNotificationStatus]);
+
+  // Ask once after initial launch only if we have not requested before and notifications are off.
+  useEffect(() => {
+    if (!isApk || !hasNotificationSupport || permissionCheckedOnce || notificationsEnabled) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPermissionCheckedOnce(true);
+      try {
+        const key = 'family_apk_notif_prompted_v1';
+        if (window.localStorage.getItem(key)) return;
+        window.localStorage.setItem(key, '1');
+      } catch {
+        return;
+      }
+      const updater = getNativeAppUpdater();
+      if (updater && typeof updater.requestNotificationPermission === 'function') {
+        void updater
+          .requestNotificationPermission()
+          .then((res) => {
+            setNotificationsEnabled(Boolean(res?.enabled));
+          })
+          .catch(() => {});
+      }
+    }, 2400);
     return () => window.clearTimeout(timer);
-  }, [isApk, checkForUpdate]);
+  }, [isApk, hasNotificationSupport, permissionCheckedOnce, notificationsEnabled]);
 
   const openPrompt = useCallback(() => {
     if (release) {
@@ -499,6 +653,10 @@ export function useAppUpdate(): AppUpdateState {
     if (isDownloading) return;
     if (release) {
       saveSkippedTag(release.tagName);
+      const updater = getNativeAppUpdater();
+      if (updater && typeof updater.markVersionSkipped === 'function') {
+        void updater.markVersionSkipped({tagName: release.tagName}).catch(() => {});
+      }
     }
     setShowPrompt(false);
   }, [release, isDownloading]);
@@ -512,12 +670,16 @@ export function useAppUpdate(): AppUpdateState {
     showPrompt,
     isApk,
     hasNativeInstaller,
+    hasNotificationSupport,
+    notificationsEnabled,
     isDownloading,
     downloadProgress,
     downloadedBytes,
     installError,
     checkForUpdate,
     startSelfInstall,
+    enableNotifications,
+    openNotificationSettings,
     openPrompt,
     dismissPrompt,
     skipVersion,

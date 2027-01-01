@@ -6,10 +6,13 @@ import android.os.Build;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -19,7 +22,15 @@ import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@CapacitorPlugin(name = "NativeAppUpdater")
+@CapacitorPlugin(
+  name = "NativeAppUpdater",
+  permissions = {
+    @Permission(
+      alias = "notifications",
+      strings = { "android.permission.POST_NOTIFICATIONS" }
+    )
+  }
+)
 public class NativeAppUpdaterPlugin extends Plugin {
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
   private static final int MAX_REDIRECTS = 6;
@@ -59,6 +70,111 @@ public class NativeAppUpdaterPlugin extends Plugin {
       getContext().startActivity(intent);
     }
     call.resolve();
+  }
+
+  private JSObject buildNotificationStatus() {
+    JSObject res = new JSObject();
+    boolean permissionGranted = AppUpdateNotifier.hasRuntimeNotificationPermission(getContext());
+    boolean enabled = AppUpdateNotifier.areNotificationsEnabled(getContext());
+    boolean channelEnabled = AppUpdateNotifier.isUpdateChannelEnabled(getContext());
+    res.put("enabled", enabled && channelEnabled);
+    res.put("permissionGranted", permissionGranted);
+    res.put("channelEnabled", channelEnabled);
+    res.put("sdkInt", Build.VERSION.SDK_INT);
+    return res;
+  }
+
+  @PluginMethod
+  public void getNotificationStatus(PluginCall call) {
+    AppUpdateNotifier.ensureChannels(getContext());
+    call.resolve(buildNotificationStatus());
+  }
+
+  @PluginMethod
+  public void requestNotificationPermission(PluginCall call) {
+    AppUpdateNotifier.ensureChannels(getContext());
+    AppUpdateNotifier.schedulePeriodicCheck(getContext());
+
+    if (Build.VERSION.SDK_INT < 33 || getPermissionState("notifications") == PermissionState.GRANTED) {
+      call.resolve(buildNotificationStatus());
+      return;
+    }
+
+    requestPermissionForAlias("notifications", call, "notificationsPermissionCallback");
+  }
+
+  @PermissionCallback
+  private void notificationsPermissionCallback(PluginCall call) {
+    AppUpdateNotifier.ensureChannels(getContext());
+    AppUpdateNotifier.schedulePeriodicCheck(getContext());
+    call.resolve(buildNotificationStatus());
+  }
+
+  @PluginMethod
+  public void openNotificationSettings(PluginCall call) {
+    try {
+      Intent intent = new Intent();
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        intent.setAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        intent.putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+      } else {
+        intent.setAction(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        intent.setData(Uri.parse("package:" + getContext().getPackageName()));
+      }
+      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+      getContext().startActivity(intent);
+      call.resolve();
+    } catch (Exception e) {
+      call.reject("Unable to open notification settings.", "SETTINGS_ERROR");
+    }
+  }
+
+  @PluginMethod
+  public void notifyUpdateAvailable(PluginCall call) {
+    String tagName = call.getString("tagName", "");
+    String version = call.getString("version", "");
+    String note = call.getString("note", "");
+    boolean force = Boolean.TRUE.equals(call.getBoolean("force", false));
+    boolean shown = AppUpdateNotifier.showUpdateAvailableNotification(
+      getContext(),
+      tagName,
+      version,
+      note,
+      force
+    );
+    JSObject res = new JSObject();
+    res.put("shown", shown);
+    call.resolve(res);
+  }
+
+  @PluginMethod
+  public void sendNotification(PluginCall call) {
+    String title = call.getString("title", "Family Dashboard");
+    String message = call.getString("message", "");
+    int id = call.getInt("id", (int) (System.currentTimeMillis() & 0x7fffffff));
+    boolean shown = AppUpdateNotifier.showGeneralNotification(
+      getContext(),
+      title,
+      message,
+      id
+    );
+    JSObject res = new JSObject();
+    res.put("shown", shown);
+    call.resolve(res);
+  }
+
+  @PluginMethod
+  public void markVersionSkipped(PluginCall call) {
+    String tagName = call.getString("tagName", "");
+    AppUpdateNotifier.setSkippedTag(getContext(), tagName);
+    call.resolve();
+  }
+
+  @PluginMethod
+  public void consumePendingUpdateOpen(PluginCall call) {
+    JSObject res = new JSObject();
+    res.put("shouldOpen", AppUpdateNotifier.consumePendingOpenUpdatePrompt(getContext()));
+    call.resolve(res);
   }
 
   @PluginMethod
@@ -245,6 +361,9 @@ public class NativeAppUpdaterPlugin extends Plugin {
               progress.put("downloadedBytes", downloadedBytes);
               progress.put("totalBytes", totalBytes);
               notifyListeners("downloadProgress", progress);
+              if (percent < 0 || percent % 5 == 0 || percent == 100) {
+                AppUpdateNotifier.showDownloadProgressNotification(getContext(), percent);
+              }
             }
           }
           out.flush();
@@ -255,6 +374,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
         doneProgress.put("downloadedBytes", downloadedBytes);
         doneProgress.put("totalBytes", totalBytes > 0 ? totalBytes : downloadedBytes);
         notifyListeners("downloadProgress", doneProgress);
+        AppUpdateNotifier.showDownloadReadyNotification(getContext());
 
         Uri apkUri = FileProvider.getUriForFile(
           getContext(),
@@ -272,6 +392,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
         res.put("started", true);
         call.resolve(res);
       } catch (Exception e) {
+        AppUpdateNotifier.cancelDownloadNotification(getContext());
         call.reject(
           e.getMessage() != null ? e.getMessage() : "Unable to download APK update.",
           "DOWNLOAD_ERROR"
