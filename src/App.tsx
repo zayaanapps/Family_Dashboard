@@ -364,9 +364,16 @@ export default function App() {
     .sort((a, b) => a.dayOffset - b.dayOffset);
 
   const boughtCount = state.shopping.filter((s) => s.checked).length;
+  const isHomeView = driveSection === 'none' && activeTab === 'home';
 
   return (
-    <div className="flex min-h-dvh bg-canvas text-ink">
+    <div
+      className={
+        isHomeView
+          ? 'flex h-dvh overflow-hidden bg-canvas text-ink lg:h-auto lg:min-h-dvh lg:overflow-visible'
+          : 'flex min-h-dvh bg-canvas text-ink'
+      }
+    >
       <SideNav
         activeTab={activeTab}
         familyName={state.familyName}
@@ -374,7 +381,7 @@ export default function App() {
         onSelect={handleSelectTab}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={isHomeView ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1 flex-col'}>
         {/* Only sticky element: compact top header (always keeps homepage look & returns home) */}
         <header className="sticky top-0 z-30 border-b border-line bg-[#ebf8f2]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(0,122,85,0.16)] pt-safe">
           <div className="mx-auto flex h-13 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
@@ -444,7 +451,13 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4 lg:pb-6">
+        <main
+          className={
+            isHomeView
+              ? 'flex min-h-0 w-full flex-1 flex-col px-2 pt-2 pb-[calc(4.6rem+env(safe-area-inset-bottom,0px))] sm:px-4 lg:mx-auto lg:max-w-5xl lg:px-5 lg:pt-4 lg:pb-6'
+              : 'mx-auto w-full max-w-5xl flex-1 px-2.5 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4 lg:pb-6'
+          }
+        >
           {driveSection === 'drive' ? (
             <DriveBrowser
               key={authSessionVersion}

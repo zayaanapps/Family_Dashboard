@@ -49,54 +49,52 @@ export function HomeDashboard({
     {
       id: 'more',
       label: 'More',
-      desc: 'Family, tasks, calendar & tools',
+      desc: 'Family, tasks, prayer & tools',
       icon: LayoutGrid,
       onClick: () => onSelectTab('more'),
     },
   ];
 
   return (
-    <div className="mx-auto flex w-full max-w-[430px] flex-col">
-      <div className="overflow-hidden rounded-[20px] border border-line border-t-[4px] border-t-accent bg-surface shadow-[0_8px_24px_-12px_rgba(0,122,85,0.22)]">
-        <div className="border-b border-line-subtle px-3.5 py-2.5 text-center">
+    <div className="flex min-h-0 w-full flex-1 flex-col lg:mx-auto lg:max-w-[430px] lg:flex-none">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-line border-t-[4px] border-t-accent bg-surface shadow-[0_8px_24px_-12px_rgba(0,122,85,0.22)] lg:rounded-[20px]">
+        <div className="shrink-0 border-b border-line-subtle px-3.5 py-2.5 text-center">
           <h2 className="truncate font-display text-[15px] font-bold tracking-tight text-ink sm:text-base">
             Welcome to {state.familyName}!
           </h2>
         </div>
 
-        <div className="space-y-3 p-3">
-          <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_3px_12px_-6px_rgba(0,122,85,0.18)]">
-            <div className="relative aspect-square w-full overflow-hidden bg-[#f6f1e4]">
-              <img
-                src={WELCOME_PHOTO}
-                alt={`${state.familyName} — Habibullah Zayaan`}
-                loading="eager"
-                decoding="sync"
-                fetchPriority="high"
-                className="block h-full w-full object-cover object-top"
-                referrerPolicy="no-referrer"
-              />
-              <div className="pointer-events-none absolute bottom-2 right-2.5 text-right select-none">
-                <h1 className="font-display text-[12px] font-semibold leading-tight tracking-wide text-white/65 [text-shadow:0_1px_2px_rgba(0,0,0,0.3)] sm:text-[13px]">
-                  Habibullah Zayaan
-                </h1>
-                <p className="text-[9.5px] font-medium leading-tight tracking-wider text-white/55 [text-shadow:0_1px_2px_rgba(0,0,0,0.3)] sm:text-[10px]">
-                  12 November 2025
-                </p>
-              </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 p-2.5 sm:gap-3 sm:p-3">
+          <div className="relative min-h-[180px] w-full flex-1 overflow-hidden rounded-2xl border border-line bg-[#f6f1e4] shadow-[0_3px_12px_-6px_rgba(0,122,85,0.18)] lg:aspect-square lg:flex-none">
+            <img
+              src={WELCOME_PHOTO}
+              alt={`${state.familyName} — Habibullah Zayaan`}
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
+              className="block h-full w-full object-cover object-top"
+              referrerPolicy="no-referrer"
+            />
+            <div className="pointer-events-none absolute bottom-2 right-2.5 text-right select-none">
+              <h1 className="font-display text-[12px] font-semibold leading-tight tracking-wide text-white/65 [text-shadow:0_1px_2px_rgba(0,0,0,0.3)] sm:text-[13px]">
+                Habibullah Zayaan
+              </h1>
+              <p className="text-[9.5px] font-medium leading-tight tracking-wider text-white/55 [text-shadow:0_1px_2px_rgba(0,0,0,0.3)] sm:text-[10px]">
+                12 November 2025
+              </p>
             </div>
           </div>
 
           <section
             aria-label="Quick menus"
-            className="divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_2px_10px_-5px_rgba(0,122,85,0.14)]"
+            className="shrink-0 divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_2px_10px_-5px_rgba(0,122,85,0.14)]"
           >
             {menuItems.map(({id, label, desc, icon: Icon, onClick}) => (
               <button
                 key={id}
                 type="button"
                 onClick={onClick}
-                className="group flex min-h-[56px] w-full items-center gap-3 px-3.5 py-2.5 text-left text-ink transition-colors duration-150 hover:bg-[#f4fbf7] active:bg-accent-soft/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                className="group flex min-h-[54px] w-full items-center gap-3 px-3.5 py-2 text-left text-ink transition-colors duration-150 hover:bg-[#f4fbf7] active:bg-accent-soft/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent sm:min-h-[56px] sm:py-2.5"
               >
                 <span
                   className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-accent-soft text-accent transition-transform duration-150 group-hover:scale-105"

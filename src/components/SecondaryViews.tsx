@@ -1,7 +1,4 @@
 import {
-  Baby,
-  CalendarDays,
-  CalendarHeart,
   Check,
   CheckSquare,
   ChevronRight,
@@ -582,22 +579,6 @@ export function MoreView({
       onClick: () => onSelectTab('tasks'),
     },
     {
-      id: 'calendar',
-      label: 'Calendar',
-      desc: 'Upcoming dates & schedule',
-      badge: state.events.length > 0 ? state.events.length : undefined,
-      icon: CalendarDays,
-      onClick: () => onSelectTab('calendar'),
-    },
-    {
-      id: 'milestones',
-      label: 'Milestones',
-      desc: 'Vaccines, growth & firsts',
-      badge: milestoneCount > 0 ? milestoneCount : undefined,
-      icon: Baby,
-      onClick: () => onOpenModule('milestones'),
-    },
-    {
       id: 'prayer',
       label: 'Prayer & Adhan',
       desc: isApk
@@ -605,14 +586,6 @@ export function MoreView({
         : 'Bangladesh times, sync & auto-update',
       icon: MoonStar,
       onClick: () => onOpenModule('prayer'),
-    },
-    {
-      id: 'events',
-      label: 'Events',
-      desc: 'Gatherings & appointments',
-      badge: state.events.length > 0 ? state.events.length : undefined,
-      icon: CalendarHeart,
-      onClick: () => onOpenModule('events'),
     },
     {
       id: 'shopping',

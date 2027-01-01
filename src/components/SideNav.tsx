@@ -1,4 +1,4 @@
-import {CalendarDays, CheckSquare, Home, Menu, Users} from 'lucide-react';
+import {CheckSquare, Home, Menu, Users} from 'lucide-react';
 import type {NavTab} from '../types';
 
 interface SideNavProps {
@@ -16,7 +16,6 @@ const NAV_ITEMS: Array<{
   {id: 'home', label: 'Home', icon: Home},
   {id: 'family', label: 'Family', icon: Users},
   {id: 'tasks', label: 'Tasks', icon: CheckSquare},
-  {id: 'calendar', label: 'Calendar', icon: CalendarDays},
   {id: 'more', label: 'More', icon: Menu},
 ];
 
