@@ -427,6 +427,7 @@ export default function App() {
             <DriveBrowser
               key={authSessionVersion}
               onOpenZayaanGallery={openZayaanGallery}
+              onOpenRearrangePhotos={openRearrangePhotos}
               userEmail={googleAuth.user?.email}
             />
           ) : driveSection === 'gallery' ? (
@@ -444,6 +445,7 @@ export default function App() {
                   onSelectTab={handleSelectTab}
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
+                  onOpenRearrangePhotos={openRearrangePhotos}
                 />
               )}
               {activeTab === 'family' && (
