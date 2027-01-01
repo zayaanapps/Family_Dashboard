@@ -83,12 +83,14 @@ interface GalleryTileProps {
 }
 
 function GalleryTile({photo, density, onClick}: GalleryTileProps) {
-  const [thumbMode, setThumbMode] = useState<'sharp' | 'raw' | 'failed'>('sharp');
-  const targetThumbSize = density === 'cozy' ? 720 : density === 'balanced' ? 480 : 320;
-  const sharpUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
+  const [thumbMode, setThumbMode] = useState<'low' | 'raw' | 'failed'>('low');
+  const [isLoaded, setIsLoaded] = useState(false);
+  // Load lightweight low-res thumbnails in the grid so pages open fast; tapping opens original quality.
+  const targetThumbSize = density === 'cozy' ? 280 : density === 'balanced' ? 200 : 140;
+  const lowUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
   const rawUrl = photo.file.thumbnailLink;
   const activeSrc =
-    thumbMode === 'sharp' ? sharpUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
+    thumbMode === 'low' ? lowUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
   const isCompact = density === 'compact';
   const isCozy = density === 'cozy';
   const ageOnDate =
@@ -115,15 +117,20 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
             src={activeSrc}
             alt="Habibullah Zayaan"
             loading="lazy"
+            decoding="async"
+            fetchPriority="low"
             referrerPolicy="no-referrer"
+            onLoad={() => setIsLoaded(true)}
             onError={() => {
-              if (thumbMode === 'sharp' && rawUrl && rawUrl !== sharpUrl) {
+              if (thumbMode === 'low' && rawUrl && rawUrl !== lowUrl) {
                 setThumbMode('raw');
               } else {
                 setThumbMode('failed');
               }
             }}
-            className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04]"
+            className={`h-full w-full object-cover object-center transition-all duration-200 group-hover:scale-[1.04] ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center p-2 text-ink-soft">

@@ -82,6 +82,9 @@ export function HomeDashboard({
           <img
             src={WELCOME_PHOTO}
             alt={`${state.familyName} — Habibullah Zayaan`}
+            loading="eager"
+            decoding="sync"
+            fetchPriority="high"
             className="block h-full w-full object-cover object-top"
             referrerPolicy="no-referrer"
           />

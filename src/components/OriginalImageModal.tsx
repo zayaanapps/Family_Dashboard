@@ -93,7 +93,8 @@ export function OriginalImageModal({
   const tapTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef(0);
 
-  const fallbackThumb = getSharpThumbnailUrl(file.thumbnailLink, 2048);
+  const quickPreviewThumb = getSharpThumbnailUrl(file.thumbnailLink, 280) || file.thumbnailLink;
+  const fallbackThumb = getSharpThumbnailUrl(file.thumbnailLink, 1600);
 
   const clampPan = (x: number, y: number, scale: number) => {
     if (scale <= 1) return {x: 0, y: 0};
@@ -368,7 +369,12 @@ export function OriginalImageModal({
         : null,
   ].filter(Boolean);
 
-  const activeImageSrc = !decodeFailed && originalUrl ? originalUrl : fallbackThumb;
+  const activeImageSrc =
+    !decodeFailed && originalUrl
+      ? originalUrl
+      : decodeFailed
+        ? fallbackThumb
+        : quickPreviewThumb || fallbackThumb;
 
   const primaryTitle = hideSourceMeta && subtitle ? subtitle : file.name;
   const secondaryLine = hideSourceMeta
