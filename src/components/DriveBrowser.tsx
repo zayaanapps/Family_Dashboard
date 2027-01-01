@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
@@ -20,7 +21,9 @@ import {
   Loader2,
   Presentation,
   RefreshCw,
+  RotateCcw,
   Search,
+  Users,
   X,
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -731,13 +734,17 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                       type="button"
                       onClick={() => handleJumpCrumb(idx)}
                       disabled={isLast}
-                      className={`inline-flex max-w-[140px] items-center gap-1 truncate rounded px-1 py-0.5 whitespace-nowrap ${
+                      className={`inline-flex max-w-[145px] items-center gap-1 truncate rounded-md border px-1.5 py-0.5 whitespace-nowrap transition-colors ${
                         isLast
-                          ? 'font-semibold text-ink cursor-default'
-                          : 'text-ink-muted hover:text-accent cursor-pointer'
+                          ? 'border-accent/25 bg-accent-soft/60 font-semibold text-ink cursor-default'
+                          : 'border-line bg-surface text-ink-muted hover:border-accent/35 hover:text-accent cursor-pointer'
                       }`}
                     >
-                      {idx === 0 && <Files className="h-3 w-3 shrink-0 text-accent" />}
+                      {idx === 0 ? (
+                        <Files className="h-3 w-3 shrink-0 text-accent" />
+                      ) : (
+                        <Folder className="h-3 w-3 shrink-0 text-[#b46a14]" />
+                      )}
                       <span className="truncate">{crumb.name}</span>
                     </button>
                   </div>
@@ -748,7 +755,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               type="button"
               onClick={() => handleJumpCrumb(breadcrumbs.length - 2)}
               aria-label="Go up one folder"
-              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-line bg-surface px-1.5 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer"
+              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-line bg-surface px-1.5 text-[11px] font-medium text-ink-muted hover:border-accent/35 hover:text-ink cursor-pointer"
             >
               <ChevronLeft className="h-3 w-3" />
               <span>Up</span>
@@ -818,9 +825,10 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
       {actionNotice && (
         <div
           role="alert"
-          className="rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] px-3 py-2 text-xs text-[#9b3d2b]"
+          className="flex items-center gap-2 rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] px-3 py-2 text-xs text-[#9b3d2b]"
         >
-          {actionNotice}
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{actionNotice}</span>
         </div>
       )}
 
@@ -839,21 +847,25 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           ))}
         </div>
       ) : loadError ? (
-        <section className="rounded-2xl border border-line bg-surface px-4 py-7 text-center">
-          <p className="mx-auto max-w-sm text-xs text-[#9b3d2b]">{loadError}</p>
+        <section className="rounded-2xl border border-line bg-surface px-4 py-7 text-center shadow-2xs">
+          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]">
+            <AlertCircle className="h-5 w-5" strokeWidth={1.9} />
+          </span>
+          <p className="mx-auto mt-2.5 max-w-sm text-xs text-[#9b3d2b]">{loadError}</p>
           <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
               onClick={() => token && void fetchFolder(token, currentFolder.id)}
-              className="min-h-[40px] rounded-xl bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-accent bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              Retry
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Retry</span>
             </button>
             <a
               href={`https://drive.google.com/drive/folders/${currentFolder.id}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-muted"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-3.5 text-xs font-medium text-ink hover:bg-surface-muted"
             >
               <span>Open in Drive</span>
               <ExternalLink className="h-3.5 w-3.5" />
@@ -861,29 +873,42 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             <button
               type="button"
               onClick={() => void handleLogin()}
-              className="min-h-[40px] rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-3.5 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
             >
-              Switch account
+              <Users className="h-3.5 w-3.5" />
+              <span>Switch account</span>
             </button>
           </div>
         </section>
       ) : filteredFiles.length === 0 ? (
-        <section className="rounded-2xl border border-line bg-surface px-4 py-10 text-center">
-          <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-muted text-ink-soft">
-            <FolderOpen className="h-6 w-6" strokeWidth={1.7} />
+        <section className="rounded-2xl border border-line bg-surface px-4 py-9 text-center shadow-2xs">
+          <span className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-canvas text-ink-soft">
+            <FolderOpen className="h-5 w-5" strokeWidth={1.8} />
           </span>
-          <p className="mt-3 text-xs text-ink-muted">
+          <p className="mt-2.5 text-xs text-ink-muted">
             {files.length === 0
               ? 'No files found in this folder for the signed-in account.'
               : 'No files match your search or filter.'}
           </p>
-          {files.length === 0 && (
+          {files.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-3.5 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-accent" />
+              <span>Show all files</span>
+            </button>
+          ) : (
             <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
               <a
                 href={`https://drive.google.com/drive/folders/${currentFolder.id}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-accent bg-accent px-3.5 text-xs font-medium text-white hover:bg-accent-hover"
               >
                 <span>Open folder in Drive</span>
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -891,9 +916,10 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               <button
                 type="button"
                 onClick={() => void handleLogin()}
-                className="min-h-[40px] rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-3.5 text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
               >
-                Switch account
+                <Users className="h-3.5 w-3.5" />
+                <span>Switch account</span>
               </button>
             </div>
           )}
@@ -907,7 +933,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   <Folder className="h-3.5 w-3.5 text-[#b46a14]" strokeWidth={2.1} />
                   <span>Folders</span>
                 </span>
-                <span className="text-[10px] font-medium text-ink-soft tabular-nums">
+                <span className="rounded-md border border-line bg-canvas px-1.5 py-px text-[10px] font-semibold text-ink-muted tabular-nums">
                   {folderItems.length}
                 </span>
               </div>
@@ -939,7 +965,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   <Files className="h-3.5 w-3.5 text-accent" strokeWidth={2.1} />
                   <span>Files</span>
                 </span>
-                <span className="text-[10px] font-medium text-ink-soft tabular-nums">
+                <span className="rounded-md border border-line bg-canvas px-1.5 py-px text-[10px] font-semibold text-ink-muted tabular-nums">
                   {fileItems.length}
                 </span>
               </div>
@@ -1163,33 +1189,45 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           >
             {/* Viewer top bar */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2.5 py-2 pt-safe">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleClosePreview}
-                  aria-label="Close viewer"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
-                >
-                  <ChevronLeft className="h-5 w-5" />
-                </button>
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-semibold text-ink">
-                    {preview.file.name}
-                  </h3>
-                  <p className="truncate text-[11px] text-ink-soft tabular-nums">
-                    {getFileVisual(preview.file.category).label}
-                    {formatFileSize(preview.file.size) &&
-                      ` · ${formatFileSize(preview.file.size)}`}
-                  </p>
-                </div>
-              </div>
+              {(() => {
+                const {Icon: PreviewIcon, tileClass: previewTileClass, label: previewLabel} =
+                  getFileVisual(preview.file.category);
+                return (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleClosePreview}
+                      aria-label="Close viewer"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <span
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${previewTileClass}`}
+                      aria-hidden="true"
+                    >
+                      <PreviewIcon className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="truncate text-sm font-semibold text-ink">
+                        {preview.file.name}
+                      </h3>
+                      <p className="truncate text-[11px] text-ink-soft tabular-nums">
+                        {previewLabel}
+                        {formatFileSize(preview.file.size) &&
+                          ` · ${formatFileSize(preview.file.size)}`}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => void handleDownload(preview.file)}
                   disabled={downloadingId === preview.file.id}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer disabled:opacity-60"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-accent bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer disabled:opacity-60"
                 >
                   {downloadingId === preview.file.id ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1221,12 +1259,15 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   <p className="mt-2 text-xs text-ink-muted">Loading file preview…</p>
                 </div>
               ) : preview.error ? (
-                <div className="max-w-sm px-4 text-center">
-                  <p className="text-xs text-[#9b3d2b]">{preview.error}</p>
+                <div className="max-w-sm rounded-2xl border border-line bg-surface px-5 py-5 text-center shadow-sm">
+                  <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]">
+                    <AlertCircle className="h-5 w-5" />
+                  </span>
+                  <p className="mt-2.5 text-xs text-[#9b3d2b]">{preview.error}</p>
                   <button
                     type="button"
                     onClick={() => void handleDownload(preview.file)}
-                    className="mt-3 inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+                    className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-accent bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
                   >
                     <Download className="h-4 w-4" />
                     <span>Download instead</span>
@@ -1248,8 +1289,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   <video src={preview.url} controls className="max-h-full max-w-full rounded-lg" />
                 </div>
               ) : preview.url && preview.mime.startsWith('audio/') ? (
-                <div className="w-full max-w-md px-5 py-8 text-center">
-                  <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-accent-soft text-accent">
+                <div className="w-full max-w-md rounded-2xl border border-line bg-surface px-5 py-6 text-center shadow-sm">
+                  <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-accent/25 bg-accent-soft text-accent">
                     <FileAudio className="h-7 w-7" />
                   </span>
                   <p className="mt-3 truncate text-sm font-semibold text-ink">
@@ -1258,8 +1299,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   <audio src={preview.url} controls className="mt-4 w-full" />
                 </div>
               ) : (
-                <div className="max-w-sm px-4 text-center">
-                  <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-surface text-ink-soft shadow-xs">
+                <div className="max-w-sm rounded-2xl border border-line bg-surface px-5 py-6 text-center shadow-sm">
+                  <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-canvas text-ink-soft shadow-2xs">
                     <File className="h-7 w-7" />
                   </span>
                   <p className="mt-3 text-xs text-ink-muted">
@@ -1269,7 +1310,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   <button
                     type="button"
                     onClick={() => void handleDownload(preview.file)}
-                    className="mt-3 inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+                    className="mt-3 inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-accent bg-accent px-4 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
                   >
                     <Download className="h-4 w-4" />
                     <span>Download file</span>
