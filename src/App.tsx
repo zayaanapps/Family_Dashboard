@@ -8,6 +8,7 @@ import {
   User,
 } from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
+import {AndroidApkBanner} from './components/AndroidApkBanner';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
@@ -968,6 +969,9 @@ export default function App() {
 
       {/* Self-update prompt shown only inside Android APK */}
       {isApk && <AppUpdatePrompt update={appUpdate} />}
+
+      {/* First-visit APK download prompt shown only on Android web browsers */}
+      {!isApk && <AndroidApkBanner />}
     </div>
   );
 }

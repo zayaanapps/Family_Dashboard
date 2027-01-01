@@ -28,6 +28,15 @@ export function isNativeAndroidApk(): boolean {
 }
 
 /**
+ * Returns true only for visitors browsing the web app on an Android device
+ * outside of the native Capacitor APK.
+ */
+export function isAndroidWebBrowser(): boolean {
+  if (typeof navigator === 'undefined' || isNativeAndroidApk()) return false;
+  return /Android/i.test(navigator.userAgent);
+}
+
+/**
  * Reads the installed APK version injected via Capacitor's appendUserAgent
  * ("FamilyDashboardAPK/1.0.14"), falling back to APK_VERSION_LABEL.
  */
