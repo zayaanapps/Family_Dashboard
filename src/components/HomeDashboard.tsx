@@ -6,10 +6,11 @@ import {
 } from 'lucide-react';
 import {useEffect} from 'react';
 import type {FamilyState, NavTab} from '../types';
+import welcomePortrait from '../assets/images/zayaan_home_portrait_1798844450311.jpg';
 import {warmHomePhotoCache} from '../utils/imageCache';
 import {isNativeAndroidApk} from '../utils/platform';
 
-const WELCOME_PHOTO = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
+const WELCOME_PHOTO = welcomePortrait;
 
 interface HomeDashboardProps {
   state: FamilyState;
@@ -65,28 +66,21 @@ export function HomeDashboard({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 p-2.5 sm:gap-3 sm:p-3">
-          <div className="relative min-h-[180px] w-full flex-1 overflow-hidden rounded-2xl border border-line bg-[#f6f1e4] shadow-[0_3px_12px_-6px_rgba(0,122,85,0.18)] lg:aspect-square lg:flex-none">
-            <img
-              src={WELCOME_PHOTO}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl opacity-85 select-none"
-              referrerPolicy="no-referrer"
-            />
+          <div className="relative min-h-[180px] w-full flex-1 overflow-hidden rounded-2xl border border-line bg-[#f6f1e4] shadow-[0_3px_12px_-6px_rgba(0,122,85,0.18)] lg:aspect-[3/4] lg:flex-none">
             <img
               src={WELCOME_PHOTO}
               alt={`${state.familyName} — Habibullah Zayaan`}
               loading="eager"
               decoding="sync"
               fetchPriority="high"
-              className="relative z-10 block h-full w-full object-contain object-center"
+              className="block h-full w-full object-cover object-center"
               referrerPolicy="no-referrer"
             />
-            <div className="pointer-events-none absolute bottom-2 right-2.5 z-20 text-right select-none">
-              <h1 className="font-display text-[12px] font-semibold leading-tight tracking-wide text-white/75 [text-shadow:0_1px_3px_rgba(0,0,0,0.4)] sm:text-[13px]">
+            <div className="pointer-events-none absolute bottom-2.5 right-3 z-20 text-right select-none">
+              <h1 className="font-display text-[12px] font-semibold leading-tight tracking-wide text-white/75 [text-shadow:0_1px_3px_rgba(0,0,0,0.35)] sm:text-[13px]">
                 Habibullah Zayaan
               </h1>
-              <p className="text-[9.5px] font-medium leading-tight tracking-wider text-white/65 [text-shadow:0_1px_3px_rgba(0,0,0,0.4)] sm:text-[10px]">
+              <p className="text-[9.5px] font-medium leading-tight tracking-wider text-white/65 [text-shadow:0_1px_3px_rgba(0,0,0,0.35)] sm:text-[10px]">
                 12 November 2025
               </p>
             </div>
