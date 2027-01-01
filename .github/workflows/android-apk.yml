@@ -67,11 +67,11 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF_NAME}"
             VERSION="${GITHUB_REF_NAME#v}"
-            NAME="Family Dashboard ${GITHUB_REF_NAME}"
+            NAME="Zayaan ${GITHUB_REF_NAME}"
           else
             VERSION="1.0.${GITHUB_RUN_NUMBER}"
             TAG="v${VERSION}"
-            NAME="Family Dashboard ${TAG}"
+            NAME="Zayaan ${TAG}"
           fi
           SHORT_MSG=$(printf '%s' "${COMMIT_MSG}" | tr -d '\r' | head -n 1)
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -88,7 +88,7 @@ jobs:
           cat <<EOF > capacitor.config.json
           {
             "appId": "com.zayaanapps.familydashboard",
-            "appName": "Family Dashboard",
+            "appName": "Zayaan",
             "webDir": "dist",
             "appendUserAgent": "FamilyDashboardAPK/${APP_VERSION}",
             "server": {
@@ -193,7 +193,16 @@ jobs:
               }
               fs.writeFileSync(pathsPath, fp);
             }
+            // Guarantee launcher app name is "Zayaan"
+            const stringsPath = "android/app/src/main/res/values/strings.xml";
+            if (fs.existsSync(stringsPath)) {
+              let sx = fs.readFileSync(stringsPath, "utf8");
+              sx = sx.replace(/(<string\s+name="app_name">)[^<]*(<\/string>)/, "$1Zayaan$2");
+              sx = sx.replace(/(<string\s+name="title_activity_main">)[^<]*(<\/string>)/, "$1Zayaan$2");
+              fs.writeFileSync(stringsPath, sx);
+            }
           '
+          grep -n "app_name\|title_activity_main" android/app/src/main/res/values/strings.xml || true
           grep -n "versionCode\|versionName\|play-services-auth" android/app/build.gradle
           grep -n "uses-permission\|REQUEST_INSTALL_PACKAGES\|WRITE_EXTERNAL_STORAGE\|READ_EXTERNAL_STORAGE\|action.SEND" android/app/src/main/AndroidManifest.xml
           cat android/app/src/main/res/xml/file_paths.xml

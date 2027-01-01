@@ -149,7 +149,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
 
   @PluginMethod
   public void sendNotification(PluginCall call) {
-    String title = call.getString("title", "Family Dashboard");
+    String title = call.getString("title", "Zayaan");
     String message = call.getString("message", "");
     int id = call.getInt("id", (int) (System.currentTimeMillis() & 0x7fffffff));
     boolean shown = AppUpdateNotifier.showGeneralNotification(
@@ -255,7 +255,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
         JSObject res = new JSObject();
         res.put("tagName", tagName);
         res.put("version", version);
-        res.put("name", "Family Dashboard " + tagName);
+        res.put("name", "Zayaan " + tagName);
         res.put("downloadUrl", downloadUrl);
         res.put("htmlUrl", resolvedUrl);
         res.put("apkSizeBytes", apkSizeBytes);
@@ -290,7 +290,7 @@ public class NativeAppUpdaterPlugin extends Plugin {
       intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
       getContext().startActivity(intent);
       call.reject(
-        "Allow \"Install unknown apps\" for Family Dashboard, then tap Update now again.",
+        "Allow \"Install unknown apps\" for Zayaan, then tap Update now again.",
         "PERMISSION_REQUIRED"
       );
       return;

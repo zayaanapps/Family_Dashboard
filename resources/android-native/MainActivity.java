@@ -179,7 +179,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     exitDialog = new AlertDialog.Builder(this)
-        .setTitle("Close Zayaan's Dashboard?")
+        .setTitle("Close Zayaan?")
         .setMessage("Minimize to keep your place ready, or exit completely.")
         .setPositiveButton("Stay", (dialog, which) -> dialog.dismiss())
         .setNeutralButton("Minimize", (dialog, which) -> {

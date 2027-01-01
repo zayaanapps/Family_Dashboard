@@ -54,15 +54,15 @@ public final class AppUpdateNotifier {
       "App Updates",
       NotificationManager.IMPORTANCE_HIGH
     );
-    updatesChannel.setDescription("Alerts when a new Family Dashboard APK version is ready.");
+    updatesChannel.setDescription("Alerts when a new Zayaan APK version is ready.");
     nm.createNotificationChannel(updatesChannel);
 
     NotificationChannel generalChannel = new NotificationChannel(
       CHANNEL_GENERAL,
-      "Family Notices",
+      "Zayaan Notices",
       NotificationManager.IMPORTANCE_DEFAULT
     );
-    generalChannel.setDescription("General notifications from Family Dashboard.");
+    generalChannel.setDescription("General notifications from Zayaan.");
     nm.createNotificationChannel(generalChannel);
   }
 
@@ -206,7 +206,7 @@ public final class AppUpdateNotifier {
 
     String body = (note != null && !note.trim().isEmpty())
       ? note.trim()
-      : "Family Dashboard v" + displayVersion + " is ready. Tap to download and install.";
+      : "Zayaan v" + displayVersion + " is ready. Tap to download and install.";
 
     PendingIntent tapIntent = buildOpenAppIntent(context, true, NOTIFICATION_ID_UPDATE_AVAILABLE);
 
@@ -241,7 +241,7 @@ public final class AppUpdateNotifier {
 
     NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_UPDATES)
       .setSmallIcon(android.R.drawable.stat_sys_download)
-      .setContentTitle("Downloading Family Dashboard update…")
+      .setContentTitle("Downloading Zayaan update…")
       .setContentText(indeterminate ? "Preparing download…" : safePercent + "% complete")
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .setOngoing(true)
@@ -265,7 +265,7 @@ public final class AppUpdateNotifier {
     NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_UPDATES)
       .setSmallIcon(android.R.drawable.stat_sys_download_done)
       .setContentTitle("Update downloaded")
-      .setContentText("Tap to finish installing the latest Family Dashboard APK.")
+      .setContentText("Tap to finish installing the latest Zayaan APK.")
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setAutoCancel(true)
       .setContentIntent(tapIntent);
@@ -297,7 +297,7 @@ public final class AppUpdateNotifier {
     PendingIntent tapIntent = buildOpenAppIntent(context, false, notificationId);
     NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_GENERAL)
       .setSmallIcon(android.R.drawable.ic_popup_reminder)
-      .setContentTitle(title != null && !title.trim().isEmpty() ? title.trim() : "Family Dashboard")
+      .setContentTitle(title != null && !title.trim().isEmpty() ? title.trim() : "Zayaan")
       .setContentText(message != null ? message.trim() : "")
       .setStyle(new NotificationCompat.BigTextStyle().bigText(message != null ? message.trim() : ""))
       .setPriority(NotificationCompat.PRIORITY_DEFAULT)
