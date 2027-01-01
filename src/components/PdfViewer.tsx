@@ -480,7 +480,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
   );
 
   return (
-    <div className="flex h-full w-full flex-col">
+    <div className="flex min-h-0 w-full flex-1 flex-col">
       {/* Compact Android-friendly PDF toolbar */}
       {numPages > 0 && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#c4d0ce] bg-surface px-2.5 py-1.5">
@@ -581,7 +581,7 @@ export function PdfViewer({blobUrl, fileName}: PdfViewerProps) {
         onMouseMove={handleMouseMove}
         onMouseUp={endMousePan}
         onMouseLeave={endMousePan}
-        className={`flex-1 overflow-auto bg-[#e8eceb] px-2 py-3 select-none ${
+        className={`min-h-0 flex-1 overflow-auto overscroll-contain bg-[#e8eceb] px-2 py-3 select-none ${
           zoom > 1 ? (isDraggingPan ? 'cursor-grabbing' : 'cursor-grab') : ''
         }`}
         style={{touchAction: 'pan-x pan-y'}}

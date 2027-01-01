@@ -1367,21 +1367,21 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         </section>
       )}
 
-      {/* Full-screen Android-friendly inline file & PDF viewer */}
+      {/* Android-friendly inline file & PDF viewer positioned cleanly below the app Header */}
       {preview && (
         <div
-          className="fixed inset-0 z-50 flex flex-col bg-surface sm:bg-black/70 sm:p-4 sm:items-center sm:justify-center"
+          className="fixed inset-x-0 bottom-0 top-[calc(3rem+1px+env(safe-area-inset-top,0px))] z-20 flex flex-col bg-surface sm:bg-black/55 sm:p-4 sm:items-center sm:justify-center lg:left-56"
           role="dialog"
           aria-modal="true"
           aria-label={preview.file.name}
           onClick={handleClosePreview}
         >
           <div
-            className="flex h-full w-full flex-col overflow-hidden bg-surface sm:h-[90dvh] sm:max-w-4xl sm:rounded-2xl sm:border sm:border-line sm:shadow-2xl"
+            className="flex h-full w-full min-h-0 flex-col overflow-hidden bg-surface sm:max-h-[780px] sm:max-w-4xl sm:rounded-2xl sm:border sm:border-line sm:shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Viewer top bar */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2.5 py-2 pt-safe">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-2.5 py-2">
               {(() => {
                 const {Icon: PreviewIcon, tileClass: previewTileClass, label: previewLabel} =
                   getFileVisual(preview.file.category);
@@ -1521,8 +1521,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             <div
               className={`relative flex min-h-0 flex-1 bg-[#e8eceb] ${
                 preview.url && preview.mime === 'application/pdf'
-                  ? 'overflow-hidden'
-                  : 'items-center justify-center overflow-auto'
+                  ? 'flex-col overflow-hidden'
+                  : 'items-center justify-center overflow-auto overscroll-contain'
               }`}
             >
               {preview.loading ? (
