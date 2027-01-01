@@ -89,8 +89,8 @@ function getFileVisual(category: DriveFileCategory) {
       return {
         Icon: Folder,
         badge: 'DIR',
-        tileClass: 'bg-[#fdf3e3] text-[#b46a14] border-[#ebd5b3]',
-        surfaceClass: 'bg-gradient-to-br from-[#fffaf0] to-[#f9ebd2]',
+        tileClass: 'bg-[#fdf1dc] text-[#9f5b0d] border-[#cfa96e]',
+        surfaceClass: 'bg-gradient-to-br from-[#fff9ec] to-[#f7e5c4]',
         label: 'Folder',
       };
     case 'pdf':
@@ -660,11 +660,11 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
   return (
     <div className="space-y-2.5">
       {/* Compact minimal iconed bordered Documents header & controls */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xs">
+      <section className="overflow-hidden rounded-2xl border border-[#c4d0ce] bg-surface shadow-2xs">
         <div className="flex items-center justify-between gap-2 bg-gradient-to-br from-[#e7f4f2] via-surface to-[#fcf7ee] px-3 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <span
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/25 border-b-2 border-b-accent/35 bg-gradient-to-b from-[#f1faf8] to-[#dfefec] text-accent shadow-2xs"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/35 border-b-2 border-b-accent/45 bg-gradient-to-b from-[#f1faf8] to-[#dfefec] text-accent shadow-2xs"
               aria-hidden="true"
             >
               <Files className="h-[18px] w-[18px]" strokeWidth={2} />
@@ -686,7 +686,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                 onClick={onOpenZayaanGallery}
                 aria-label="Open Zayaan Photo Gallery"
                 title="Zayaan Gallery"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#e3d1b7] border-b-2 border-b-[#d2b895] bg-gradient-to-b from-[#fffdf8] to-[#f9efe0] px-2 text-[11px] font-semibold text-[#6f4e22] transition-colors hover:border-[#cfa978] cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#cfa96e] border-b-2 border-b-[#b88f50] bg-gradient-to-b from-[#fffdf8] to-[#f9efe0] px-2 text-[11px] font-semibold text-[#6f4e22] transition-colors hover:border-[#b46a14] cursor-pointer"
               >
                 <Images className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Gallery</span>
@@ -697,7 +697,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               onClick={() => handleChangeView(viewMode === 'grid' ? 'list' : 'grid')}
               aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
               title={viewMode === 'grid' ? 'List view' : 'Grid view'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line border-b-2 border-b-[#cfd8d6] bg-surface text-ink-muted transition-colors hover:border-accent/35 hover:text-ink cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#c4d0ce] border-b-2 border-b-[#aabbb8] bg-surface text-ink-muted transition-colors hover:border-accent/50 hover:text-ink cursor-pointer"
             >
               {viewMode === 'grid' ? (
                 <List className="h-3.5 w-3.5" />
@@ -711,7 +711,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               disabled={isLoading}
               aria-label="Refresh documents"
               title="Refresh"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line border-b-2 border-b-[#cfd8d6] bg-surface text-ink-muted transition-colors hover:border-accent/35 hover:text-ink cursor-pointer disabled:opacity-50"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#c4d0ce] border-b-2 border-b-[#aabbb8] bg-surface text-ink-muted transition-colors hover:border-accent/50 hover:text-ink cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -720,7 +720,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
 
         {/* Subfolder breadcrumbs only when navigated deeper */}
         {breadcrumbs.length > 1 && (
-          <div className="flex items-center justify-between gap-2 border-t border-line-subtle bg-canvas/55 px-3 py-1.5">
+          <div className="flex items-center justify-between gap-2 border-t border-[#d7e0de] bg-canvas/55 px-3 py-1.5">
             <nav
               aria-label="Folder path"
               className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-[11px]"
@@ -736,8 +736,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                       disabled={isLast}
                       className={`inline-flex max-w-[145px] items-center gap-1 truncate rounded-md border px-1.5 py-0.5 whitespace-nowrap transition-colors ${
                         isLast
-                          ? 'border-accent/25 bg-accent-soft/60 font-semibold text-ink cursor-default'
-                          : 'border-line bg-surface text-ink-muted hover:border-accent/35 hover:text-accent cursor-pointer'
+                          ? 'border-accent/35 bg-accent-soft/70 font-semibold text-ink cursor-default'
+                          : 'border-[#c4d0ce] bg-surface text-ink-muted hover:border-accent/45 hover:text-accent cursor-pointer'
                       }`}
                     >
                       {idx === 0 ? (
@@ -755,7 +755,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               type="button"
               onClick={() => handleJumpCrumb(breadcrumbs.length - 2)}
               aria-label="Go up one folder"
-              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-line bg-surface px-1.5 text-[11px] font-medium text-ink-muted hover:border-accent/35 hover:text-ink cursor-pointer"
+              className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-[#c4d0ce] bg-surface px-1.5 text-[11px] font-medium text-ink-muted hover:border-accent/45 hover:text-ink cursor-pointer"
             >
               <ChevronLeft className="h-3 w-3" />
               <span>Up</span>
@@ -764,8 +764,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         )}
 
         {/* Integrated compact Search + Sort */}
-        <div className="flex items-center gap-1.5 border-t border-line-subtle px-2.5 py-2">
-          <div className="flex h-9 flex-1 items-center gap-1.5 rounded-xl border border-line bg-canvas/70 px-2.5">
+        <div className="flex items-center gap-1.5 border-t border-[#d7e0de] px-2.5 py-2">
+          <div className="flex h-9 flex-1 items-center gap-1.5 rounded-xl border border-[#c4d0ce] bg-canvas/70 px-2.5">
             <Search className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
             <input
               type="search"
@@ -790,7 +790,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             type="button"
             onClick={cycleSort}
             title="Change sort order"
-            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-line bg-canvas/70 px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-[#c4d0ce] bg-canvas/70 px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer"
           >
             <ArrowUpDown className="h-3.5 w-3.5 text-ink-muted" />
             <span className="whitespace-nowrap">{sortLabel}</span>
@@ -798,7 +798,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         </div>
 
         {/* Compact iconed bordered type strip */}
-        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-t border-line-subtle bg-canvas/40 px-2.5 py-1.5">
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto border-t border-[#d7e0de] bg-canvas/40 px-2.5 py-1.5">
           {filterTabs.map(({id, label, count, icon: Icon}) => {
             const isActive = filter === id;
             if (id !== 'all' && count === 0 && !isActive) return null;
@@ -810,7 +810,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                 className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors whitespace-nowrap tabular-nums cursor-pointer ${
                   isActive
                     ? 'border-accent bg-accent text-white'
-                    : 'border-line bg-surface text-ink-muted hover:border-accent/40 hover:text-ink'
+                    : 'border-[#c4d0ce] bg-surface text-ink-muted hover:border-accent/50 hover:text-ink'
                 }`}
               >
                 <Icon className="h-3 w-3 shrink-0" />
@@ -927,51 +927,53 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
       ) : viewMode === 'grid' ? (
         <div className="space-y-2.5">
           {showSplitFolders && (
-            <section className="rounded-2xl border border-line bg-surface/80 p-2 shadow-2xs">
-              <div className="mb-1.5 flex items-center justify-between px-1">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
-                  <Folder className="h-3.5 w-3.5 text-[#b46a14]" strokeWidth={2.1} />
+            <section className="overflow-hidden rounded-2xl border border-[#c9b28b] bg-surface shadow-2xs">
+              <div className="flex items-center justify-between border-b border-[#e5d5b9] bg-[#fcf7ee] px-3 py-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#874f0e]">
+                  <Folder className="h-3.5 w-3.5 text-[#b46a14]" strokeWidth={2.2} />
                   <span>Folders</span>
                 </span>
-                <span className="rounded-md border border-line bg-canvas px-1.5 py-px text-[10px] font-semibold text-ink-muted tabular-nums">
+                <span className="rounded-md border border-[#d6be96] bg-surface px-1.5 py-px text-[10px] font-semibold text-[#874f0e] tabular-nums">
                   {folderItems.length}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 p-2 sm:grid-cols-3">
                 {folderItems.map((folder) => (
                   <button
                     key={folder.id}
                     type="button"
                     onClick={() => handleOpenFolder(folder)}
-                    className="group flex min-h-[46px] items-center gap-2 rounded-xl border border-[#e9d8bc] border-b-2 border-b-[#d7c099] bg-gradient-to-b from-[#fffdf8] to-[#fdf3e1] px-2.5 py-1.5 text-left transition-all duration-100 hover:-translate-y-0.5 hover:border-[#cfa86e] active:translate-y-[1px] cursor-pointer"
+                    className="group flex min-h-[48px] items-center gap-2 rounded-xl border border-[#cfa96e] border-b-[3px] border-b-[#b88f50] bg-gradient-to-b from-[#fffdf9] to-[#fcedd2] px-2.5 py-1.5 text-left shadow-2xs transition-all duration-100 hover:-translate-y-0.5 hover:border-[#b46a14] active:translate-y-[1px] cursor-pointer"
                   >
-                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#e8cfa5] bg-[#fcefd7] text-[#b46a14]">
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#d6b178] bg-[#fbe7c2] text-[#9f5b0d]">
                       <Folder className="h-3.5 w-3.5" strokeWidth={2.1} />
                     </span>
                     <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
                       {folder.name}
                     </span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#b46a14]/70 transition-transform group-hover:translate-x-0.5" />
+                    <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[#dec498] bg-surface/80 text-[#9f5b0d]">
+                      <ChevronRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+                    </span>
                   </button>
                 ))}
               </div>
             </section>
           )}
 
-          <section className="rounded-2xl border border-line bg-surface/80 p-2 shadow-2xs">
+          <section className="overflow-hidden rounded-2xl border border-[#c4d0ce] bg-surface shadow-2xs">
             {showSplitFolders && (
-              <div className="mb-1.5 flex items-center justify-between px-1">
+              <div className="flex items-center justify-between border-b border-[#d7e0de] bg-canvas/55 px-3 py-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
                   <Files className="h-3.5 w-3.5 text-accent" strokeWidth={2.1} />
                   <span>Files</span>
                 </span>
-                <span className="rounded-md border border-line bg-canvas px-1.5 py-px text-[10px] font-semibold text-ink-muted tabular-nums">
+                <span className="rounded-md border border-[#c4d0ce] bg-surface px-1.5 py-px text-[10px] font-semibold text-ink-muted tabular-nums">
                   {fileItems.length}
                 </span>
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2 p-2 sm:grid-cols-3 lg:grid-cols-4">
               {gridItemsToRender.map((file) => {
                 const {Icon, badge, tileClass, surfaceClass, label} = getFileVisual(file.category);
                 const sizeStr = formatFileSize(file.size);
@@ -982,11 +984,16 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                     })
                   : '';
                 const isDownloading = downloadingId === file.id;
+                const isFolder = file.category === 'folder';
 
                 return (
                   <div
                     key={file.id}
-                    className="group relative flex flex-col overflow-hidden rounded-xl border border-line border-b-[3px] border-b-[#cfd8d6] bg-gradient-to-b from-surface to-[#f7f9f9] p-1.5 shadow-[0_2px_6px_-2px_rgba(18,24,24,0.06)] transition-all duration-100 hover:-translate-y-0.5 hover:border-accent/40"
+                    className={`group relative flex flex-col overflow-hidden rounded-xl border p-1.5 shadow-[0_2px_6px_-2px_rgba(18,24,24,0.06)] transition-all duration-100 hover:-translate-y-0.5 ${
+                      isFolder
+                        ? 'border-[#cfa96e] border-b-[3px] border-b-[#b88f50] bg-gradient-to-b from-[#fffdf9] to-[#fcedd2] hover:border-[#b46a14]'
+                        : 'border-[#c4d0ce] border-b-[3px] border-b-[#aabbb8] bg-gradient-to-b from-surface to-[#f5f8f7] hover:border-accent/60'
+                    }`}
                   >
                     <button
                       type="button"
@@ -994,7 +1001,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                       className="flex flex-1 flex-col text-left cursor-pointer"
                     >
                       <div
-                        className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg border border-line-subtle ${surfaceClass}`}
+                        className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg border ${
+                          isFolder ? 'border-[#dec396]' : 'border-[#d3dddb]'
+                        } ${surfaceClass}`}
                       >
                         <DriveThumbnail
                           src={file.category === 'image' ? file.thumbnailLink : undefined}
@@ -1007,7 +1016,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                         {file.category !== 'image' && (
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute right-0 top-0 h-4 w-4 rounded-bl-md border-b border-l border-line/60 bg-surface/85"
+                            className={`pointer-events-none absolute right-0 top-0 h-4 w-4 rounded-bl-md border-b border-l bg-surface/90 ${
+                              isFolder ? 'border-[#dec396]' : 'border-[#cfd9d7]'
+                            }`}
                           />
                         )}
 
@@ -1021,7 +1032,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
 
                       <div
                         className={`mt-1.5 flex items-center gap-1.5 pl-1 pb-0.5 ${
-                          file.category !== 'folder' ? 'pr-8' : 'pr-1'
+                          !isFolder ? 'pr-8' : 'pr-1'
                         }`}
                       >
                         <div className="min-w-0 flex-1">
@@ -1029,7 +1040,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                             {file.name}
                           </p>
                           <p className="mt-0.5 truncate text-[10px] text-ink-soft tabular-nums">
-                            {file.category === 'folder' ? 'Open folder' : sizeStr || label}
+                            {isFolder ? 'Open folder' : sizeStr || label}
                             {dateStr && (
                               <>
                                 <span className="mx-1" aria-hidden="true">·</span>
@@ -1038,20 +1049,22 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                             )}
                           </p>
                         </div>
-                        {file.category === 'folder' && (
-                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
+                        {isFolder && (
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-[#dec498] bg-surface/80 text-[#9f5b0d]">
+                            <ChevronRight className="h-3 w-3" />
+                          </span>
                         )}
                       </div>
                     </button>
 
-                    {file.category !== 'folder' && (
+                    {!isFolder && (
                       <button
                         type="button"
                         onClick={() => void handleDownload(file)}
                         disabled={isDownloading}
                         aria-label={`Download ${file.name}`}
                         title="Download"
-                        className="absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-accent shadow-2xs transition-colors hover:border-accent hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
+                        className="absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#c4d0ce] bg-surface text-accent shadow-2xs transition-colors hover:border-accent hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
                       >
                         {isDownloading ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1067,8 +1080,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           </section>
         </div>
       ) : (
-        <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xs">
-          <ul className="divide-y divide-line-subtle">
+        <section className="overflow-hidden rounded-2xl border border-[#c4d0ce] bg-surface shadow-2xs">
+          <ul className="divide-y divide-[#d7e0de]">
             {filteredFiles.map((file) => {
               const {Icon, badge, tileClass, label} = getFileVisual(file.category);
               const sizeStr = formatFileSize(file.size);
@@ -1136,7 +1149,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                       type="button"
                       onClick={() => handleOpenFolder(file)}
                       aria-label={`Open folder ${file.name}`}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink cursor-pointer"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#cfa96e] bg-[#fdf3e1] text-[#9f5b0d] hover:border-[#b46a14] cursor-pointer"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -1147,7 +1160,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                         onClick={() => void handleOpenPreview(file)}
                         aria-label={`Preview ${file.name}`}
                         title="View"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#c4d0ce] bg-canvas text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </button>
@@ -1157,7 +1170,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                         disabled={isDownloading}
                         aria-label={`Download ${file.name}`}
                         title="Download"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-accent/25 bg-accent-soft text-accent transition-colors hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-accent/35 bg-accent-soft text-accent transition-colors hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
                       >
                         {isDownloading ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
