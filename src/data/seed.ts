@@ -65,5 +65,6 @@ export function createEmptyFamilyState(): FamilyState {
     shopping: [],
     announcements: [],
     activity: [],
+    milestones: [],
   };
 }

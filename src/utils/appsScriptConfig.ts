@@ -1,5 +1,15 @@
 const SAVED_APPS_SCRIPT_URL_KEY = 'family_apps_script_drive_url_v1';
 
+let activeGoogleEmail = '';
+
+export function setActiveAppsScriptEmail(email: string | null | undefined): void {
+  activeGoogleEmail = String(email || '').trim().toLowerCase();
+}
+
+export function getActiveAppsScriptEmail(): string {
+  return activeGoogleEmail;
+}
+
 export const DEFAULT_APPS_SCRIPT_DRIVE_URL =
   'https://script.google.com/macros/s/AKfycbwV1Jt4xiO3vu96rsQ4JYVYzpVFfYlGODx78s4FTuVpS4WkPIrJ_rzk1IHSnG0fOyPt3w/exec';
 

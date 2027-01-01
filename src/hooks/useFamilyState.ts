@@ -1,8 +1,33 @@
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {createEmptyFamilyState} from '../data/seed';
-import type {EventItem, FamilyState, QuickModule} from '../types';
+import {
+  addAllowedFamilyUser,
+  fetchSyncedSheetData,
+  removeAllowedFamilyUser,
+  saveSyncedSheetData,
+  SheetSyncError,
+} from '../services/sheetSyncService';
+import type {
+  AllowedUser,
+  EventItem,
+  FamilyState,
+  MilestoneCategory,
+  MilestoneItem,
+  QuickModule,
+} from '../types';
+import {checkAndSendFamilyReminders} from '../utils/apkReminders';
+import {setActiveAppsScriptEmail} from '../utils/appsScriptConfig';
 
 const STORAGE_KEY = 'family_life_dashboard_v3';
+
+export type CloudSyncStatus =
+  | 'idle'
+  | 'signed_out'
+  | 'syncing'
+  | 'synced'
+  | 'not_allowed'
+  | 'needs_auth'
+  | 'error';
 
 function loadInitialState(): FamilyState {
   if (typeof window === 'undefined') {
@@ -24,7 +49,11 @@ function loadInitialState(): FamilyState {
     ) {
       return createEmptyFamilyState();
     }
-    const state = parsed as FamilyState;
+    const base = parsed as FamilyState;
+    const state: FamilyState = {
+      ...base,
+      milestones: Array.isArray(base.milestones) ? base.milestones : [],
+    };
     if (
       !state.familyName ||
       state.familyName === 'KuafiZamilaZayaan' ||
@@ -38,7 +67,11 @@ function loadInitialState(): FamilyState {
   }
 }
 
-export function computeEventTiming(dateIso?: string, fallbackOffset = 0, fallbackLabel = 'Today'): {
+export function computeEventTiming(
+  dateIso?: string,
+  fallbackOffset = 0,
+  fallbackLabel = 'Today',
+): {
   dayOffset: number;
   dayLabel: string;
 } {
@@ -77,16 +110,202 @@ function formatTimeInput(rawTime: string): string {
   return `${hour12}:${minute} ${suffix}`;
 }
 
-export function useFamilyState() {
+function hasAnyUserData(s: FamilyState): boolean {
+  return (
+    s.tasks.length > 0 ||
+    s.events.length > 0 ||
+    s.shopping.length > 0 ||
+    s.announcements.length > 0 ||
+    s.milestones.length > 0 ||
+    s.members.some((m) => Boolean(m.note))
+  );
+}
+
+export function useFamilyState(userEmail?: string | null) {
+  const normalizedEmail = (userEmail || '').trim().toLowerCase();
   const [state, setState] = useState<FamilyState>(loadInitialState);
 
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(
+    normalizedEmail ? 'idle' : 'signed_out',
+  );
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [sheetUrl, setSheetUrl] = useState<string | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
+  const [allowedUsers, setAllowedUsers] = useState<AllowedUser[]>([]);
+
+  const stateRef = useRef(state);
+  const hydratedEmailRef = useRef<string | null>(null);
+  const dirtyVersionRef = useRef(0);
+  const syncedVersionRef = useRef(0);
+  const saveTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
+    stateRef.current = state;
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // Ignore storage quota errors in restricted browsing contexts.
     }
   }, [state]);
+
+  // Keep Apps Script Drive calls tagged with the signed-in email for access-list enforcement.
+  useEffect(() => {
+    setActiveAppsScriptEmail(normalizedEmail);
+  }, [normalizedEmail]);
+
+  const handleSyncFailure = useCallback((err: unknown) => {
+    if (err instanceof SheetSyncError && err.code === 'NOT_ALLOWED') {
+      setSyncStatus('not_allowed');
+      setSyncError(err.message);
+      return;
+    }
+    const msg = err instanceof Error ? err.message : 'Unable to sync with Google Sheet.';
+    if (/permission|auth|spreadsheetapp|driveapp/i.test(msg)) {
+      setSyncStatus('needs_auth');
+      setSyncError(
+        'Open Apps Script once and run setupSheet to approve Google Sheet access.',
+      );
+      return;
+    }
+    setSyncStatus('error');
+    setSyncError(msg);
+  }, []);
+
+  const pushStateToCloud = useCallback(
+    async (email: string, nextState: FamilyState, version: number) => {
+      if (!email) return;
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const res = await saveSyncedSheetData(email, nextState);
+        syncedVersionRef.current = Math.max(syncedVersionRef.current, version);
+        setSheetUrl(res.sheetUrl || null);
+        setLastSyncedAt(res.lastUpdatedAt || new Date().toISOString());
+        setSyncStatus('synced');
+      } catch (err) {
+        handleSyncFailure(err);
+      }
+    },
+    [handleSyncFailure],
+  );
+
+  const scheduleCloudSave = useCallback(() => {
+    if (!normalizedEmail || hydratedEmailRef.current !== normalizedEmail) return;
+    dirtyVersionRef.current += 1;
+    const version = dirtyVersionRef.current;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      void pushStateToCloud(normalizedEmail, stateRef.current, version);
+    }, 550);
+  }, [normalizedEmail, pushStateToCloud]);
+
+  const pullFromCloud = useCallback(
+    async (email: string) => {
+      if (!email) {
+        hydratedEmailRef.current = null;
+        setSyncStatus('signed_out');
+        setSyncError(null);
+        setIsOwner(false);
+        setAllowedUsers([]);
+        return;
+      }
+
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        const remote = await fetchSyncedSheetData(email);
+        hydratedEmailRef.current = email;
+        setSheetUrl(remote.sheetUrl || null);
+        setIsOwner(Boolean(remote.isOwner));
+        setAllowedUsers(Array.isArray(remote.allowedUsers) ? remote.allowedUsers : []);
+
+        const remoteHasData =
+          remote.tasks.length > 0 ||
+          remote.events.length > 0 ||
+          remote.shopping.length > 0 ||
+          remote.announcements.length > 0 ||
+          remote.milestones.length > 0 ||
+          remote.members.some((m) => Boolean(m.note));
+
+        const local = stateRef.current;
+        if (remoteHasData) {
+          const merged: FamilyState = {
+            ...local,
+            familyName: remote.familyName || local.familyName,
+            members: remote.members.length > 0 ? remote.members : local.members,
+            tasks: remote.tasks,
+            events: remote.events,
+            shopping: remote.shopping,
+            announcements: remote.announcements,
+            activity: remote.activity,
+            milestones: remote.milestones,
+          };
+          setState(merged);
+          setLastSyncedAt(remote.lastUpdatedAt || new Date().toISOString());
+          setSyncStatus('synced');
+          void checkAndSendFamilyReminders(merged.milestones, merged.events);
+        } else if (hasAnyUserData(local)) {
+          // First time connecting this device's existing local data -> seed the new Google Sheet!
+          dirtyVersionRef.current += 1;
+          await pushStateToCloud(email, local, dirtyVersionRef.current);
+          void checkAndSendFamilyReminders(local.milestones, local.events);
+        } else {
+          setLastSyncedAt(remote.lastUpdatedAt || new Date().toISOString());
+          setSyncStatus('synced');
+        }
+      } catch (err) {
+        hydratedEmailRef.current = null;
+        handleSyncFailure(err);
+      }
+    },
+    [handleSyncFailure, pushStateToCloud],
+  );
+
+  useEffect(() => {
+    void pullFromCloud(normalizedEmail);
+
+    if (!normalizedEmail) return;
+    const onVisibility = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        dirtyVersionRef.current === syncedVersionRef.current
+      ) {
+        void pullFromCloud(normalizedEmail);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [normalizedEmail, pullFromCloud]);
+
+  // Run APK reminder check whenever milestones or events change locally.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void checkAndSendFamilyReminders(state.milestones, state.events);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [state.milestones, state.events]);
+
+  const mutateAndSync = useCallback(
+    (updater: (prev: FamilyState) => FamilyState) => {
+      setState((prev) => {
+        const next = updater(prev);
+        stateRef.current = next;
+        return next;
+      });
+      scheduleCloudSave();
+    },
+    [scheduleCloudSave],
+  );
 
   const appendActivity = (
     prev: FamilyState,
@@ -110,7 +329,7 @@ export function useFamilyState() {
   ];
 
   const toggleTask = (taskId: string) => {
-    setState((prev) => {
+    mutateAndSync((prev) => {
       const target = prev.tasks.find((t) => t.id === taskId);
       if (!target) return prev;
       const nextDone = !target.completed;
@@ -130,7 +349,7 @@ export function useFamilyState() {
   const addTask = (title: string, assigneeId?: string, dueLabel = 'Today') => {
     const trimmed = title.trim();
     if (!trimmed) return;
-    setState((prev) => {
+    mutateAndSync((prev) => {
       const owner = assigneeId ?? prev.activeMemberId;
       return {
         ...prev,
@@ -150,21 +369,21 @@ export function useFamilyState() {
   };
 
   const deleteTask = (taskId: string) => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       tasks: prev.tasks.filter((t) => t.id !== taskId),
     }));
   };
 
   const clearCompletedTasks = () => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       tasks: prev.tasks.filter((t) => !t.completed),
     }));
   };
 
   const toggleShopping = (itemId: string) => {
-    setState((prev) => {
+    mutateAndSync((prev) => {
       const target = prev.shopping.find((s) => s.id === itemId);
       if (!target) return prev;
       const nextChecked = !target.checked;
@@ -184,7 +403,7 @@ export function useFamilyState() {
   const addShoppingItem = (label: string, qty = '1') => {
     const trimmed = label.trim();
     if (!trimmed) return;
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       shopping: [
         {
@@ -201,14 +420,14 @@ export function useFamilyState() {
   };
 
   const deleteShoppingItem = (itemId: string) => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       shopping: prev.shopping.filter((s) => s.id !== itemId),
     }));
   };
 
   const clearCheckedShopping = () => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       shopping: prev.shopping.filter((s) => !s.checked),
     }));
@@ -234,7 +453,7 @@ export function useFamilyState() {
       category: input.category,
       dayOffset: timing.dayOffset,
     };
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       events: [...prev.events, newEvent].sort((a, b) => a.dayOffset - b.dayOffset),
       activity: appendActivity(prev, 'scheduled', title, 'events'),
@@ -242,7 +461,7 @@ export function useFamilyState() {
   };
 
   const deleteEvent = (eventId: string) => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       events: prev.events.filter((e) => e.id !== eventId),
     }));
@@ -252,7 +471,7 @@ export function useFamilyState() {
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
     if (!cleanTitle && !cleanBody) return;
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       announcements: [
         {
@@ -272,18 +491,64 @@ export function useFamilyState() {
   };
 
   const deleteAnnouncement = (announcementId: string) => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       announcements: prev.announcements.filter((a) => a.id !== announcementId),
     }));
   };
 
+  const addMilestone = (input: {
+    category: MilestoneCategory;
+    title: string;
+    dateIso: string;
+    value: string;
+    notes: string;
+    reminderEnabled: boolean;
+    completed?: boolean;
+  }) => {
+    const title = input.title.trim();
+    if (!title) return;
+    const item: MilestoneItem = {
+      id: `ms-${Date.now()}`,
+      category: input.category,
+      title,
+      dateIso: input.dateIso,
+      value: input.value.trim(),
+      notes: input.notes.trim(),
+      reminderEnabled: input.reminderEnabled,
+      completed: Boolean(input.completed),
+    };
+    mutateAndSync((prev) => ({
+      ...prev,
+      milestones: [item, ...prev.milestones].sort((a, b) =>
+        (b.dateIso || '').localeCompare(a.dateIso || ''),
+      ),
+      activity: appendActivity(prev, `logged ${input.category}`, title, 'milestones'),
+    }));
+  };
+
+  const toggleMilestone = (id: string) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      milestones: prev.milestones.map((m) =>
+        m.id === id ? {...m, completed: !m.completed} : m,
+      ),
+    }));
+  };
+
+  const deleteMilestone = (id: string) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      milestones: prev.milestones.filter((m) => m.id !== id),
+    }));
+  };
+
   const setActiveMember = (memberId: string) => {
-    setState((prev) => ({...prev, activeMemberId: memberId}));
+    mutateAndSync((prev) => ({...prev, activeMemberId: memberId}));
   };
 
   const updateMemberNote = (memberId: string, note: string) => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...prev,
       members: prev.members.map((m) =>
         m.id === memberId ? {...m, note: note.trim()} : m,
@@ -292,11 +557,40 @@ export function useFamilyState() {
   };
 
   const clearAllData = () => {
-    setState((prev) => ({
+    mutateAndSync((prev) => ({
       ...createEmptyFamilyState(),
       activeMemberId: prev.activeMemberId,
     }));
   };
+
+  const syncNow = useCallback(async () => {
+    if (!normalizedEmail) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      await pushStateToCloud(normalizedEmail, stateRef.current, dirtyVersionRef.current);
+      return;
+    }
+    await pullFromCloud(normalizedEmail);
+  }, [normalizedEmail, pullFromCloud, pushStateToCloud]);
+
+  const addFamilyAccess = useCallback(
+    async (targetEmail: string, name?: string) => {
+      if (!normalizedEmail) throw new Error('Sign in first.');
+      const nextList = await addAllowedFamilyUser(normalizedEmail, targetEmail, name);
+      setAllowedUsers(nextList);
+    },
+    [normalizedEmail],
+  );
+
+  const removeFamilyAccess = useCallback(
+    async (targetEmail: string) => {
+      if (!normalizedEmail) throw new Error('Sign in first.');
+      const nextList = await removeAllowedFamilyUser(normalizedEmail, targetEmail);
+      setAllowedUsers(nextList);
+    },
+    [normalizedEmail],
+  );
 
   return {
     state,
@@ -312,8 +606,20 @@ export function useFamilyState() {
     deleteEvent,
     addAnnouncement,
     deleteAnnouncement,
+    addMilestone,
+    toggleMilestone,
+    deleteMilestone,
     setActiveMember,
     updateMemberNote,
     clearAllData,
+    syncStatus,
+    syncError,
+    lastSyncedAt,
+    sheetUrl,
+    isOwner,
+    allowedUsers,
+    syncNow,
+    addFamilyAccess,
+    removeFamilyAccess,
   };
 }

@@ -17,6 +17,7 @@ import {DriveBrowser} from './components/DriveBrowser';
 import {ExitConfirmSheet} from './components/ExitConfirmSheet';
 import {GoogleSignInButton} from './components/GoogleSignInButton';
 import {HomeDashboard} from './components/HomeDashboard';
+import {MilestonesSheetView} from './components/MilestonesSheetView';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
@@ -52,6 +53,10 @@ function todayIso(now: Date): string {
 }
 
 export default function App() {
+  const isApk = isNativeAndroidApk();
+  const appUpdate = useAppUpdate();
+  const googleAuth = useGoogleAuth();
+
   const {
     state,
     toggleTask,
@@ -66,14 +71,22 @@ export default function App() {
     deleteEvent,
     addAnnouncement,
     deleteAnnouncement,
+    addMilestone,
+    toggleMilestone,
+    deleteMilestone,
     setActiveMember,
     updateMemberNote,
     clearAllData,
-  } = useFamilyState();
-
-  const isApk = isNativeAndroidApk();
-  const appUpdate = useAppUpdate();
-  const googleAuth = useGoogleAuth();
+    syncStatus,
+    syncError,
+    lastSyncedAt,
+    sheetUrl,
+    isOwner,
+    allowedUsers,
+    syncNow,
+    addFamilyAccess,
+    removeFamilyAccess,
+  } = useFamilyState(googleAuth.user?.email);
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [driveSection, setDriveSection] = useState<'none' | 'drive' | 'gallery'>('none');
@@ -402,9 +415,13 @@ export default function App() {
 
         <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-3 sm:px-5 lg:pt-4">
           {driveSection === 'drive' ? (
-            <DriveBrowser key={authSessionVersion} onOpenZayaanGallery={openZayaanGallery} />
+            <DriveBrowser
+              key={authSessionVersion}
+              onOpenZayaanGallery={openZayaanGallery}
+              userEmail={googleAuth.user?.email}
+            />
           ) : driveSection === 'gallery' ? (
-            <ZayaanGallery key={authSessionVersion} />
+            <ZayaanGallery key={authSessionVersion} userEmail={googleAuth.user?.email} />
           ) : (
             <>
               {activeTab === 'home' && (
@@ -444,6 +461,16 @@ export default function App() {
                   onOpenZayaanGallery={openZayaanGallery}
                   onClearAllData={clearAllData}
                   appUpdate={appUpdate}
+                  syncStatus={syncStatus}
+                  syncError={syncError}
+                  lastSyncedAt={lastSyncedAt}
+                  sheetUrl={sheetUrl}
+                  isOwner={isOwner}
+                  allowedUsers={allowedUsers}
+                  userEmail={googleAuth.user?.email}
+                  onSyncNow={syncNow}
+                  onAddAccess={addFamilyAccess}
+                  onRemoveAccess={removeFamilyAccess}
                 />
               )}
             </>
@@ -458,6 +485,21 @@ export default function App() {
       </div>
 
       <OfflineIndicator />
+
+      {/* Zayaan Milestones & Health sheet */}
+      <BottomSheet
+        open={openModule === 'milestones'}
+        title="Milestones & Health"
+        subtitle={`${state.milestones.length} record${state.milestones.length === 1 ? '' : 's'} tracked`}
+        onClose={() => setOpenModule(null)}
+      >
+        <MilestonesSheetView
+          milestones={state.milestones}
+          onAdd={addMilestone}
+          onToggle={toggleMilestone}
+          onDelete={deleteMilestone}
+        />
+      </BottomSheet>
 
       {/* Prayer sheet */}
       <BottomSheet

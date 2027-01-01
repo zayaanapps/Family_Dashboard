@@ -6,7 +6,33 @@ export type QuickModule =
   | 'calendar'
   | 'events'
   | 'shopping'
-  | 'announcements';
+  | 'announcements'
+  | 'milestones';
+
+export type MilestoneCategory =
+  | 'vaccine'
+  | 'growth'
+  | 'milestone'
+  | 'medical'
+  | 'first';
+
+export interface MilestoneItem {
+  id: string;
+  category: MilestoneCategory;
+  title: string;
+  dateIso: string;
+  value: string;
+  notes: string;
+  reminderEnabled: boolean;
+  completed: boolean;
+}
+
+export interface AllowedUser {
+  email: string;
+  name: string;
+  role: string;
+  addedAt: string;
+}
 
 export interface FamilyMember {
   id: string;
@@ -79,4 +105,5 @@ export interface FamilyState {
   shopping: ShoppingItem[];
   announcements: Announcement[];
   activity: ActivityItem[];
+  milestones: MilestoneItem[];
 }

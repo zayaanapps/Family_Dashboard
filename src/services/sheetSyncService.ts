@@ -1,0 +1,205 @@
+import type {DriveFileItem} from './driveService';
+import type {AllowedUser, FamilyState} from '../types';
+import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+
+export const MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+export interface SyncFetchResult {
+  ok: true;
+  sheetId: string;
+  sheetUrl: string;
+  isOwner: boolean;
+  familyName: string;
+  lastUpdatedAt: string;
+  tasks: FamilyState['tasks'];
+  events: FamilyState['events'];
+  shopping: FamilyState['shopping'];
+  announcements: FamilyState['announcements'];
+  members: FamilyState['members'];
+  activity: FamilyState['activity'];
+  milestones: FamilyState['milestones'];
+  allowedUsers: AllowedUser[];
+}
+
+export interface UploadResult {
+  ok: true;
+  uploadedBy: string;
+  folderId: string;
+  folderPath: string;
+  file: Omit<DriveFileItem, 'category'>;
+}
+
+export class SheetSyncError extends Error {
+  code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'SheetSyncError';
+    this.code = code;
+  }
+}
+
+function getBaseUrl(): string {
+  const url = getAppsScriptDriveUrl();
+  if (!url) {
+    throw new SheetSyncError('Apps Script URL is not configured yet.', 'NO_URL');
+  }
+  return url;
+}
+
+function parseJsonResponse<T extends {ok?: boolean; error?: string; code?: string}>(
+  data: T,
+  fallback: string,
+): T {
+  if (!data?.ok) {
+    throw new SheetSyncError(data?.error || fallback, data?.code);
+  }
+  return data;
+}
+
+async function postAppsScript<T extends {ok?: boolean; error?: string; code?: string}>(
+  payload: Record<string, unknown>,
+): Promise<T> {
+  const res = await fetch(getBaseUrl(), {
+    method: 'POST',
+    // Use text/plain so browsers & Android WebView skip CORS preflight OPTIONS checks.
+    headers: {'Content-Type': 'text/plain;charset=utf-8'},
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new SheetSyncError(`Apps Script request failed (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as T;
+  return parseJsonResponse(data, 'Apps Script returned an error.');
+}
+
+export async function fetchSyncedSheetData(email: string): Promise<SyncFetchResult> {
+  const url = new URL(getBaseUrl());
+  url.searchParams.set('action', 'sync_get');
+  url.searchParams.set('email', email);
+  url.searchParams.set('t', String(Date.now()));
+
+  const res = await fetch(url.toString(), {method: 'GET', cache: 'no-store'});
+  if (!res.ok) {
+    throw new SheetSyncError(`Unable to load Google Sheet (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as SyncFetchResult & {
+    ok: boolean;
+    error?: string;
+    code?: string;
+  };
+  return parseJsonResponse(data, 'Unable to read Google Sheet.');
+}
+
+export async function saveSyncedSheetData(
+  email: string,
+  state: FamilyState,
+): Promise<{sheetId: string; sheetUrl: string; lastUpdatedAt: string}> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    sheetId: string;
+    sheetUrl: string;
+    lastUpdatedAt: string;
+  }>({
+    action: 'sync_save',
+    email,
+    familyName: state.familyName,
+    tasks: state.tasks,
+    events: state.events,
+    shopping: state.shopping,
+    announcements: state.announcements,
+    members: state.members,
+    activity: state.activity,
+    milestones: state.milestones,
+  });
+
+  return {
+    sheetId: data.sheetId,
+    sheetUrl: data.sheetUrl,
+    lastUpdatedAt: data.lastUpdatedAt,
+  };
+}
+
+export async function addAllowedFamilyUser(
+  ownerEmail: string,
+  targetEmail: string,
+  name?: string,
+  role = 'member',
+): Promise<AllowedUser[]> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    allowedUsers: AllowedUser[];
+  }>({
+    action: 'access_add',
+    email: ownerEmail,
+    targetEmail,
+    name: name || '',
+    role,
+  });
+  return data.allowedUsers ?? [];
+}
+
+export async function removeAllowedFamilyUser(
+  ownerEmail: string,
+  targetEmail: string,
+): Promise<AllowedUser[]> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    allowedUsers: AllowedUser[];
+  }>({
+    action: 'access_remove',
+    email: ownerEmail,
+    targetEmail,
+  });
+  return data.allowedUsers ?? [];
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function formatPhotoFolderPreview(dateIso?: string): string {
+  const d = dateIso ? new Date(`${dateIso}T12:00:00`) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const year = safe.getFullYear();
+  const month = safe.toLocaleString('en-US', {month: 'long'});
+  return `${year} › ${month} › Pics`;
+}
+
+export async function uploadFileToDrive(options: {
+  email: string;
+  folderId: string;
+  file: File;
+  organizeByDate?: boolean;
+  photoDateIso?: string;
+}): Promise<UploadResult> {
+  if (options.file.size > MAX_UPLOAD_SIZE_BYTES) {
+    throw new SheetSyncError('Please pick a file smaller than 15 MB for direct upload.');
+  }
+
+  const base64 = await fileToBase64(options.file);
+  return postAppsScript<UploadResult>({
+    action: 'upload',
+    email: options.email,
+    folderId: options.folderId,
+    fileName: options.file.name,
+    mimeType: options.file.type || 'application/octet-stream',
+    base64,
+    organizeByDate: Boolean(options.organizeByDate),
+    photoDateIso: options.photoDateIso || '',
+  });
+}

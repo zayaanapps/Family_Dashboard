@@ -1,4 +1,5 @@
 import {
+  Baby,
   CalendarHeart,
   Check,
   ChevronRight,
@@ -19,13 +20,14 @@ import {
 } from 'lucide-react';
 import {useState, type FormEvent} from 'react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
-import {computeEventTiming} from '../hooks/useFamilyState';
+import {computeEventTiming, type CloudSyncStatus} from '../hooks/useFamilyState';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
-import type {EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
+import type {AllowedUser, EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {AppDownloadCard, AppUpdateCard} from './ApkFeaturesSection';
 import {AppsScriptCard} from './AppsScriptCard';
 import {Avatar} from './Avatar';
+import {CloudSyncCard} from './CloudSyncCard';
 import {FamilyTree} from './FamilyTree';
 
 interface FamilyViewProps {
@@ -490,6 +492,16 @@ interface MoreViewProps {
   onOpenZayaanGallery: () => void;
   onClearAllData: () => void;
   appUpdate: AppUpdateState;
+  syncStatus: CloudSyncStatus;
+  syncError: string | null;
+  lastSyncedAt: string | null;
+  sheetUrl: string | null;
+  isOwner: boolean;
+  allowedUsers: AllowedUser[];
+  userEmail?: string | null;
+  onSyncNow: () => Promise<void>;
+  onAddAccess: (email: string, name?: string) => Promise<void>;
+  onRemoveAccess: (email: string) => Promise<void>;
 }
 
 export function MoreView({
@@ -499,18 +511,30 @@ export function MoreView({
   onOpenZayaanGallery,
   onClearAllData,
   appUpdate,
+  syncStatus,
+  syncError,
+  lastSyncedAt,
+  sheetUrl,
+  isOwner,
+  allowedUsers,
+  userEmail,
+  onSyncNow,
+  onAddAccess,
+  onRemoveAccess,
 }: MoreViewProps) {
   const isOnline = useOnlineStatus();
   const isApk = isNativeAndroidApk();
   const [confirmClear, setConfirmClear] = useState(false);
 
   const shoppingLeft = state.shopping.filter((s) => !s.checked).length;
+  const milestoneCount = state.milestones?.length ?? 0;
   const hasSavedItems =
     state.tasks.length > 0 ||
     state.events.length > 0 ||
     state.shopping.length > 0 ||
     state.announcements.length > 0 ||
     state.activity.length > 0 ||
+    milestoneCount > 0 ||
     state.members.some((m) => Boolean(m.note));
 
   const links: Array<{
@@ -519,6 +543,15 @@ export function MoreView({
     desc: string;
     icon: typeof MoonStar;
   }> = [
+    {
+      id: 'milestones',
+      label: 'Milestones & Health',
+      desc:
+        milestoneCount > 0
+          ? `${milestoneCount} record${milestoneCount === 1 ? '' : 's'} tracked`
+          : 'Vaccines, growth, doctor visits & firsts',
+      icon: Baby,
+    },
     {id: 'prayer', label: 'Prayer Times', desc: 'Daily schedule & next prayer', icon: MoonStar},
     {
       id: 'events',
@@ -642,8 +675,21 @@ export function MoreView({
             {isOnline ? 'Online' : 'Offline'}
           </span>
         </div>
+        <CloudSyncCard
+          syncStatus={syncStatus}
+          syncError={syncError}
+          lastSyncedAt={lastSyncedAt}
+          sheetUrl={sheetUrl}
+          isOwner={isOwner}
+          allowedUsers={allowedUsers}
+          userEmail={userEmail}
+          onSyncNow={onSyncNow}
+          onAddAccess={onAddAccess}
+          onRemoveAccess={onRemoveAccess}
+        />
         <p className="text-xs text-ink-muted">
-          Your tasks, events, shopping items, and family notes are saved on this device.
+          Tasks, events, shopping items, family notes, and milestones save on this device and sync
+          to your <span className="font-medium text-ink">Family_Dashboard</span> Google Sheet.
         </p>
         {hasSavedItems && (
           <div className="flex items-center gap-2">

@@ -1,17 +1,22 @@
 import {
+  AlertCircle,
   ArrowUp,
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  FolderOpen,
   Grid2x2,
   Grid3x3,
   Image as ImageIcon,
   Images,
   Loader2,
   RefreshCw,
+  Upload,
+  X,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent} from 'react';
 import {
   APPS_SCRIPT_TOKEN,
   clearAppsScriptThumbCache,
@@ -34,7 +39,8 @@ import {
   googleSignIn,
   initGoogleAuth,
 } from '../services/googleAuth';
-import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+import {formatPhotoFolderPreview, uploadFileToDrive} from '../services/sheetSyncService';
+import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {
   clearPersistentGalleryCache,
   loadCachedGalleryMeta,
@@ -205,7 +211,19 @@ export function clearSessionGalleryCache(): void {
   void clearPersistentGalleryCache();
 }
 
-export function ZayaanGallery() {
+function dateToIso(date: Date): string {
+  const safe = Number.isNaN(date.getTime()) ? new Date() : date;
+  const y = safe.getFullYear();
+  const m = String(safe.getMonth() + 1).padStart(2, '0');
+  const d = String(safe.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+interface ZayaanGalleryProps {
+  userEmail?: string | null;
+}
+
+export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
   const [token, setToken] = useState<string | null>(null);
@@ -232,8 +250,119 @@ export function ZayaanGallery() {
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [now] = useState(() => new Date());
 
+  const [showUploadPanel, setShowUploadPanel] = useState(false);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadDateIso, setUploadDateIso] = useState(() => dateToIso(new Date()));
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{done: number; total: number} | null>(
+    null,
+  );
+  const [uploadNotice, setUploadNotice] = useState<{
+    type: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePickUploadFiles = (e: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files ?? []).filter((f) =>
+      f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name),
+    );
+    e.target.value = '';
+    if (picked.length === 0) return;
+    setUploadFiles(picked);
+    if (picked[0]?.lastModified) {
+      setUploadDateIso(dateToIso(new Date(picked[0].lastModified)));
+    }
+    setUploadNotice(null);
+    setShowUploadPanel(true);
+  };
+
+  const handleUploadPhotos = async () => {
+    if (!selectedFolder || uploadFiles.length === 0 || isUploading) return;
+    const activeEmail = (userEmail || getActiveAppsScriptEmail() || '').trim();
+    if (!activeEmail) {
+      setUploadNotice({
+        type: 'error',
+        text: 'Please sign in with Google to upload photos.',
+      });
+      return;
+    }
+
+    setIsUploading(true);
+    setUploadNotice(null);
+    setUploadProgress({done: 0, total: uploadFiles.length});
+
+    const uploadedItems: DriveFileItem[] = [];
+    let lastFolderPath = formatPhotoFolderPreview(uploadDateIso);
+    let firstError: string | null = null;
+    const safeDateIso = uploadDateIso ? `${uploadDateIso}T12:00:00` : '';
+
+    for (let i = 0; i < uploadFiles.length; i++) {
+      const file = uploadFiles[i];
+      try {
+        const res = await uploadFileToDrive({
+          email: activeEmail,
+          folderId: selectedFolder.id,
+          file,
+          organizeByDate: true,
+          photoDateIso: safeDateIso,
+        });
+        lastFolderPath = res.folderPath || lastFolderPath;
+        uploadedItems.push({
+          ...res.file,
+          folderPath: res.folderPath,
+          category: 'image',
+        });
+      } catch (err) {
+        if (!firstError) {
+          firstError = err instanceof Error ? err.message : `Could not upload ${file.name}.`;
+        }
+      }
+      setUploadProgress({done: i + 1, total: uploadFiles.length});
+    }
+
+    if (uploadedItems.length > 0) {
+      setRawPhotos((prev) => {
+        const existingIds = new Set(prev.map((p) => p.id));
+        const fresh = uploadedItems.filter((item) => !existingIds.has(item.id));
+        const merged = [...fresh, ...prev];
+        sessionGalleryCache = {
+          folderId: selectedFolder.id,
+          folderName: selectedFolder.name,
+          photos: merged,
+        };
+        void saveCachedGalleryMeta({
+          folderId: selectedFolder.id,
+          folderName: selectedFolder.name,
+          photos: merged,
+          savedAt: Date.now(),
+        });
+        return merged;
+      });
+    }
+
+    setIsUploading(false);
+    setUploadProgress(null);
+
+    if (firstError && uploadedItems.length === 0) {
+      setUploadNotice({type: 'error', text: firstError});
+    } else if (firstError) {
+      setUploadFiles([]);
+      setUploadNotice({
+        type: 'error',
+        text: `Uploaded ${uploadedItems.length} of ${uploadFiles.length} to ${lastFolderPath}. ${firstError}`,
+      });
+    } else {
+      setUploadFiles([]);
+      setUploadNotice({
+        type: 'ok',
+        text: `Saved ${uploadedItems.length} photo${uploadedItems.length === 1 ? '' : 's'} to ${lastFolderPath}.`,
+      });
+    }
+  };
 
   useEffect(() => {
     const onScroll = () => setShowScrollTop(window.scrollY > 420);
@@ -741,6 +870,36 @@ export function ZayaanGallery() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {selectedFolder && (
+              <>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handlePickUploadFiles}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadNotice(null);
+                    setShowUploadPanel((prev) => !prev);
+                  }}
+                  disabled={isUploading}
+                  title="Upload photos to Drive (Year › Month › Pics)"
+                  aria-label="Upload photos"
+                  className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                    showUploadPanel
+                      ? 'border-accent bg-accent text-white'
+                      : 'border-[#cfa96e] bg-[#fff9ee] text-[#6f4e22] hover:bg-[#f9efe0]'
+                  }`}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Upload</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={cycleDensity}
@@ -773,6 +932,103 @@ export function ZayaanGallery() {
           </div>
         </div>
       </section>
+
+      {showUploadPanel && selectedFolder && (
+        <section className="rounded-2xl border border-[#e3d2b4] bg-surface p-3 space-y-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#fdf3e3] text-[#8a5724]">
+                <FolderOpen className="h-3.5 w-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">Upload Photos</p>
+                <p className="truncate text-[11px] text-ink-muted">
+                  Saves to{' '}
+                  <span className="font-semibold text-[#6f4e22]">
+                    {formatPhotoFolderPreview(uploadDateIso)}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isUploading}
+              onClick={() => {
+                setShowUploadPanel(false);
+                setUploadNotice(null);
+              }}
+              aria-label="Close upload panel"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-soft hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto]">
+            <label className="flex items-center gap-2 rounded-xl border border-line bg-canvas px-2.5 h-9 text-xs text-ink-muted">
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-accent" />
+              <span className="shrink-0 text-[11px]">Photo date</span>
+              <input
+                type="date"
+                value={uploadDateIso}
+                disabled={isUploading}
+                onChange={(e) => setUploadDateIso(e.target.value)}
+                className="min-w-0 flex-1 bg-transparent text-xs font-medium text-ink focus:outline-none"
+              />
+            </label>
+
+            <button
+              type="button"
+              disabled={isUploading}
+              onClick={() => uploadInputRef.current?.click()}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink hover:bg-surface-muted cursor-pointer disabled:opacity-50"
+            >
+              <Images className="h-3.5 w-3.5 text-accent" />
+              <span>
+                {uploadFiles.length > 0
+                  ? `${uploadFiles.length} photo${uploadFiles.length === 1 ? '' : 's'} picked`
+                  : 'Choose photos'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isUploading || uploadFiles.length === 0}
+              onClick={() => void handleUploadPhotos()}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
+            >
+              {isUploading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {isUploading && uploadProgress
+                  ? `Uploading ${uploadProgress.done}/${uploadProgress.total}…`
+                  : 'Upload'}
+              </span>
+            </button>
+          </div>
+
+          {uploadNotice && (
+            <div
+              role={uploadNotice.type === 'error' ? 'alert' : 'status'}
+              className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[11px] ${
+                uploadNotice.type === 'error'
+                  ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+                  : 'border-accent/30 bg-accent-soft text-accent'
+              }`}
+            >
+              {uploadNotice.type === 'error' ? (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{uploadNotice.text}</span>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Compact, minimal Month + Page toolbar (newest first automatic) */}
       {(months.length > 1 || totalPages > 1) && (

@@ -1,4 +1,7 @@
-import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+import {
+  getActiveAppsScriptEmail,
+  getAppsScriptDriveUrl,
+} from '../utils/appsScriptConfig';
 import {
   getCachedThumbnailBlob,
   saveCachedThumbnailBlob,
@@ -151,6 +154,10 @@ async function callAppsScript<T extends {ok?: boolean; error?: string}>(
   const url = new URL(baseUrl);
   for (const [k, v] of Object.entries(params)) {
     url.searchParams.set(k, v);
+  }
+  const activeEmail = getActiveAppsScriptEmail();
+  if (activeEmail && !url.searchParams.has('email')) {
+    url.searchParams.set('email', activeEmail);
   }
 
   const res = await fetch(url.toString(), {method: 'GET', signal});

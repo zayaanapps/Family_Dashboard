@@ -24,10 +24,20 @@ import {
   RotateCcw,
   Search,
   Share2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
-import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
 import {
   APPS_SCRIPT_TOKEN,
   canPreviewInline,
@@ -51,7 +61,8 @@ import {
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../services/googleAuth';
-import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+import {uploadFileToDrive} from '../services/sheetSyncService';
+import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {useBackHandler} from '../utils/backNavigation';
 import {
   isFilePrintable,
@@ -254,9 +265,10 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
 
 interface DriveBrowserProps {
   onOpenZayaanGallery?: () => void;
+  userEmail?: string | null;
 }
 
-export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
+export function DriveBrowser({onOpenZayaanGallery, userEmail}: DriveBrowserProps = {}) {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
   const [user, setUser] = useState<GoogleAccountProfile | null>(null);
@@ -277,11 +289,13 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
   const [sharingId, setSharingId] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
   const [actionNotice, setActionNotice] = useState<ActionNoticeState | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [imagePreviewFile, setImagePreviewFile] = useState<DriveFileItem | null>(null);
 
   const previewUrlRef = useRef<string | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const currentFolder = breadcrumbs[breadcrumbs.length - 1];
 
   const handleChangeView = (mode: ViewMode) => {
@@ -854,6 +868,90 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {currentFolder?.id && (
+              <>
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={async (e: ChangeEvent<HTMLInputElement>) => {
+                    const picked = Array.from(e.target.files ?? []);
+                    e.target.value = '';
+                    if (picked.length === 0 || isUploading) return;
+                    const activeEmail = (
+                      userEmail ||
+                      user?.email ||
+                      getActiveAppsScriptEmail() ||
+                      ''
+                    ).trim();
+                    if (!activeEmail) {
+                      setActionNotice({
+                        type: 'error',
+                        text: 'Please sign in with Google to upload files.',
+                      });
+                      return;
+                    }
+                    setIsUploading(true);
+                    let uploaded = 0;
+                    let firstError: string | null = null;
+                    for (let i = 0; i < picked.length; i++) {
+                      setActionNotice({
+                        type: 'info',
+                        text: `Uploading ${i + 1} of ${picked.length}: ${picked[i].name}…`,
+                      });
+                      try {
+                        await uploadFileToDrive({
+                          email: activeEmail,
+                          folderId: currentFolder.id,
+                          file: picked[i],
+                        });
+                        uploaded++;
+                      } catch (err) {
+                        if (!firstError) {
+                          firstError =
+                            err instanceof Error
+                              ? err.message
+                              : `Could not upload ${picked[i].name}.`;
+                        }
+                      }
+                    }
+                    setIsUploading(false);
+                    if (uploaded > 0 && token) {
+                      await fetchFolder(token, currentFolder.id);
+                    }
+                    if (firstError && uploaded === 0) {
+                      setActionNotice({type: 'error', text: firstError});
+                    } else if (firstError) {
+                      setActionNotice({
+                        type: 'error',
+                        text: `Uploaded ${uploaded} of ${picked.length}. ${firstError}`,
+                      });
+                    } else {
+                      setActionNotice({
+                        type: 'info',
+                        text: `Uploaded ${uploaded} file${uploaded === 1 ? '' : 's'} to ${currentFolder.name}.`,
+                      });
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => uploadInputRef.current?.click()}
+                  disabled={isUploading}
+                  aria-label="Upload files to current folder"
+                  title={`Upload to ${currentFolder.name}`}
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-accent/45 border-b-2 border-b-accent/60 bg-accent-soft px-2 text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-white cursor-pointer disabled:opacity-55"
+                >
+                  {isUploading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">Upload</span>
+                </button>
+              </>
+            )}
             {onOpenZayaanGallery && (
               <button
                 type="button"
