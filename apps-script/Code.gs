@@ -891,6 +891,16 @@ function gasReadAscii(bytes, offset, length) {
   return out;
 }
 
+function gasReadScanText(bytes, offset, length) {
+  var max = Math.min(bytes.length, offset + length);
+  var out = '';
+  for (var i = offset; i < max; i++) {
+    var code = gasU8(bytes, i);
+    out += code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
+  }
+  return out;
+}
+
 function buildDateResult(y, moZero, d, hh, mm, ss, sourceLabel) {
   if (y < 1995 || y > 2099 || moZero < 0 || moZero > 11 || d < 1 || d > 31) {
     return null;
@@ -911,9 +921,33 @@ function buildDateResult(y, moZero, d, hh, mm, ss, sourceLabel) {
 }
 
 function parseExifDateText(raw, sourceLabel) {
-  var m = String(raw || '')
-    .trim()
-    .match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[\sT](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  var cleaned = String(raw || '').trim();
+  if (!cleaned) return null;
+
+  var tzIso = cleaned.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/i,
+  );
+  if (tzIso) {
+    var msPart = tzIso[7] ? '.' + tzIso[7].slice(0, 3) : '';
+    var tzRaw = tzIso[8].toUpperCase();
+    var tzNorm = tzRaw === 'Z' || tzRaw.indexOf(':') !== -1 ? tzRaw : tzRaw.slice(0, 3) + ':' + tzRaw.slice(3);
+    var normIso = tzIso[1] + '-' + tzIso[2] + '-' + tzIso[3] + 'T' + tzIso[4] + ':' + tzIso[5] + ':' + (tzIso[6] || '00') + msPart + tzNorm;
+    var parsedTz = new Date(normIso);
+    if (!isNaN(parsedTz.getTime())) {
+      var resTz = buildDateResult(
+        parsedTz.getFullYear(),
+        parsedTz.getMonth(),
+        parsedTz.getDate(),
+        parsedTz.getHours(),
+        parsedTz.getMinutes(),
+        parsedTz.getSeconds(),
+        sourceLabel,
+      );
+      if (resTz) return resTz;
+    }
+  }
+
+  var m = cleaned.match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[\sT](\d{2}):(\d{2})(?::(\d{2}))?)?/);
   if (!m) return null;
   return buildDateResult(
     parseInt(m[1], 10),
@@ -924,6 +958,22 @@ function parseExifDateText(raw, sourceLabel) {
     m[6] ? parseInt(m[6], 10) : 0,
     sourceLabel,
   );
+}
+
+function extractXmpOrC2paDateFromTextGas(text, sourceLabel) {
+  if (!text) return null;
+  var patterns = [
+    /(?:exif:DateTimeOriginal|xmp:CreateDate|xap:CreateDate|photoshop:DateCreated|tiff:DateTime|DateTimeOriginal|CreateDate|DateCreated|Creation Time|date:create)\s*(?:=|"|>|:|\s)\s*["']?(\d{4}[:-]\d{2}[:-]\d{2}(?:[\sT]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?)/i,
+    /when[^0-9]{1,12}(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/i,
+  ];
+  for (var i = 0; i < patterns.length; i++) {
+    var m = text.match(patterns[i]);
+    if (m && m[1]) {
+      var parsed = parseExifDateText(m[1], sourceLabel || 'Image metadata date');
+      if (parsed) return parsed;
+    }
+  }
+  return null;
 }
 
 function gasReadIfdTags(bytes, tiffStart, ifdOffset, littleEndian) {
@@ -997,11 +1047,12 @@ function gasParseTiffExif(bytes, tiffStart) {
 
 function extractExifDateFromGasBytes(bytes) {
   if (!bytes || bytes.length < 12) return null;
-  var limit = Math.min(bytes.length, 262144);
+  var limit = Math.min(bytes.length, 524288);
 
-  // JPEG APP1 Exif
+  // JPEG APP1 Exif / XMP
   if (gasU16(bytes, 0, false) === 0xffd8) {
     var offset = 2;
+    var fallbackXmpJpg = null;
     while (offset + 4 <= limit) {
       var marker = gasU16(bytes, offset, false);
       offset += 2;
@@ -1009,38 +1060,53 @@ function extractExifDateFromGasBytes(bytes) {
       if ((marker & 0xff00) !== 0xff00) break;
       var segLen = gasU16(bytes, offset, false);
       if (segLen < 2) break;
-      if (
-        marker === 0xffe1 &&
-        offset + 8 <= limit &&
-        gasReadAscii(bytes, offset + 2, 4) === 'Exif'
-      ) {
-        var parsedJpg = gasParseTiffExif(bytes, offset + 8);
-        if (parsedJpg) return parsedJpg;
+      if (marker === 0xffe1 && offset + 8 <= limit) {
+        if (gasReadAscii(bytes, offset + 2, 4) === 'Exif') {
+          var parsedJpg = gasParseTiffExif(bytes, offset + 8);
+          if (parsedJpg) return parsedJpg;
+        } else if (
+          !fallbackXmpJpg &&
+          gasReadAscii(bytes, offset + 2, 29).indexOf('http://ns.adobe.com/xap/1.0/') === 0
+        ) {
+          var xmpJpg = gasReadScanText(bytes, offset + 2, Math.max(0, segLen - 2));
+          fallbackXmpJpg = extractXmpOrC2paDateFromTextGas(xmpJpg, 'XMP date');
+        }
       }
       offset += segLen;
     }
-    return null;
+    return fallbackXmpJpg;
   }
 
-  // PNG eXIf chunk
+  // PNG eXIf / caBX (C2PA) / iTXt / tEXt chunks
   if (gasU32(bytes, 0, false) === 0x89504e47) {
     var pngOffset = 8;
+    var fallbackPngMeta = null;
     while (pngOffset + 12 <= limit) {
       var chunkLen = gasU32(bytes, pngOffset, false);
       var chunkType = gasReadAscii(bytes, pngOffset + 4, 4);
       if (chunkType === 'eXIf') {
         var parsedPng = gasParseTiffExif(bytes, pngOffset + 8);
         if (parsedPng) return parsedPng;
+      } else if (
+        !fallbackPngMeta &&
+        (chunkType === 'caBX' || chunkType === 'iTXt' || chunkType === 'tEXt')
+      ) {
+        var pngText = gasReadScanText(bytes, pngOffset + 8, Math.min(chunkLen, 65536));
+        fallbackPngMeta = extractXmpOrC2paDateFromTextGas(
+          pngText,
+          chunkType === 'caBX' ? 'C2PA image date' : 'PNG metadata date',
+        );
       }
-      if (chunkType === 'IDAT' || chunkType === 'IEND') break;
+      if (chunkType === 'IEND') break;
       pngOffset += 12 + chunkLen;
     }
-    return null;
+    return fallbackPngMeta;
   }
 
-  // WebP EXIF chunk
+  // WebP EXIF / XMP chunk
   if (gasReadAscii(bytes, 0, 4) === 'RIFF' && gasReadAscii(bytes, 8, 4) === 'WEBP') {
     var webpOffset = 12;
+    var fallbackWebpXmp = null;
     while (webpOffset + 8 <= limit) {
       var chunkId = gasReadAscii(bytes, webpOffset, 4);
       var webpLen = gasU32(bytes, webpOffset + 4, true);
@@ -1049,9 +1115,13 @@ function extractExifDateFromGasBytes(bytes) {
           gasReadAscii(bytes, webpOffset + 8, 4) === 'Exif' ? webpOffset + 14 : webpOffset + 8;
         var parsedWebp = gasParseTiffExif(bytes, tiffStart);
         if (parsedWebp) return parsedWebp;
+      } else if (!fallbackWebpXmp && chunkId === 'XMP ') {
+        var webpText = gasReadScanText(bytes, webpOffset + 8, Math.min(webpLen, 65536));
+        fallbackWebpXmp = extractXmpOrC2paDateFromTextGas(webpText, 'XMP date');
       }
       webpOffset += 8 + webpLen + (webpLen % 2);
     }
+    return fallbackWebpXmp;
   }
   return null;
 }

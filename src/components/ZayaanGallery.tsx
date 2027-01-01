@@ -70,6 +70,7 @@ import {OriginalImageModal} from './OriginalImageModal';
 const ZAYAAN_PORTRAIT = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
 const ZAYAAN_BIRTH_DATE = new Date(2025, 10, 12); // 12 November 2025
 const PHOTOS_PER_PAGE = 50;
+const BACKGROUND_SYNC_STALE_MS = 60 * 1000;
 
 type GridDensity = 'cozy' | 'balanced' | 'compact';
 
@@ -210,6 +211,7 @@ let sessionGalleryCache: {
   folderId: string;
   folderName: string;
   photos: DriveFileItem[];
+  savedAt: number;
 } | null = null;
 
 export function clearSessionGalleryCache(): void {
@@ -236,6 +238,7 @@ interface QueuedUploadPhoto {
   dateIso: string;
   timeIso: string;
   sourceLabel: string;
+  hasEmbeddedDate: boolean;
   userEditedDate?: boolean;
 }
 
@@ -282,6 +285,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const isOwner = effectiveEmail === OWNER_EMAIL.toLowerCase();
 
   const abortRef = useRef<AbortController | null>(null);
+  const isCrawlingRef = useRef(false);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -313,16 +317,18 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
             : item,
         );
         if (selectedFolder) {
+          const nowTs = Date.now();
           sessionGalleryCache = {
             folderId: selectedFolder.id,
             folderName: selectedFolder.name,
             photos: updated,
+            savedAt: nowTs,
           };
           void saveCachedGalleryMeta({
             folderId: selectedFolder.id,
             folderName: selectedFolder.name,
             photos: updated,
-            savedAt: Date.now(),
+            savedAt: nowTs,
           });
         }
         return updated;
@@ -362,12 +368,15 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       const items = await Promise.all(
         picked.map(async (file, idx) => {
           const captured = await extractPhotoCaptureDate(file);
+          const hasEmbeddedDate =
+            captured.source === 'exif' || captured.source === 'filename';
           return {
             id: `${Date.now()}-${idx}-${file.name}`,
             file,
             dateIso: captured.dateIso,
             timeIso: captured.timeIso,
-            sourceLabel: captured.sourceLabel,
+            sourceLabel: hasEmbeddedDate ? captured.sourceLabel : 'No image date',
+            hasEmbeddedDate,
           };
         }),
       );
@@ -388,6 +397,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           dateIso: nextDateIso,
           timeIso: `${nextDateIso}T${timePart}`,
           sourceLabel: 'Custom date',
+          hasEmbeddedDate: true,
           userEditedDate: true,
         };
       }),
@@ -455,16 +465,18 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         const existingIds = new Set(prev.map((p) => p.id));
         const fresh = uploadedItems.filter((item) => !existingIds.has(item.id));
         const merged = [...fresh, ...prev];
+        const nowTs = Date.now();
         sessionGalleryCache = {
           folderId: selectedFolder.id,
           folderName: selectedFolder.name,
           photos: merged,
+          savedAt: nowTs,
         };
         void saveCachedGalleryMeta({
           folderId: selectedFolder.id,
           folderName: selectedFolder.name,
           photos: merged,
-          savedAt: Date.now(),
+          savedAt: nowTs,
         });
         return merged;
       });
@@ -544,26 +556,36 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       activeToken: string,
       folder: {id: string; name: string},
       forceRefresh = false,
+      background = false,
     ) => {
       if (
         !forceRefresh &&
+        !background &&
         sessionGalleryCache &&
         sessionGalleryCache.folderId === folder.id &&
         sessionGalleryCache.photos.length > 0
       ) {
         setRawPhotos(sessionGalleryCache.photos);
+        if (Date.now() - sessionGalleryCache.savedAt > BACKGROUND_SYNC_STALE_MS) {
+          void runCrawl(activeToken, folder, false, true);
+        }
         return;
       }
 
-      if (!forceRefresh) {
+      if (!forceRefresh && !background) {
         const persisted = await loadCachedGalleryMeta(folder.id);
         if (persisted && persisted.photos.length > 0) {
+          const savedAt = persisted.savedAt || 0;
           sessionGalleryCache = {
             folderId: persisted.folderId,
             folderName: persisted.folderName || folder.name,
             photos: persisted.photos,
+            savedAt,
           };
           setRawPhotos(persisted.photos);
+          if (Date.now() - savedAt > BACKGROUND_SYNC_STALE_MS) {
+            void runCrawl(activeToken, folder, false, true);
+          }
           return;
         }
       }
@@ -571,14 +593,17 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      isCrawlingRef.current = true;
 
-      setIsScanning(true);
-      setLoadError(null);
-      setProgress({
-        foldersScanned: 0,
-        photosFound: 0,
-        currentFolder: '',
-      });
+      if (!background) {
+        setIsScanning(true);
+        setLoadError(null);
+        setProgress({
+          foldersScanned: 0,
+          photosFound: 0,
+          currentFolder: '',
+        });
+      }
 
       try {
         const result = await crawlFolderPhotosRecursively(
@@ -587,25 +612,31 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           folder.name,
           {
             signal: controller.signal,
-            onProgress: (info) => setProgress(info),
+            onProgress: background ? undefined : (info) => setProgress(info),
           },
         );
         if (controller.signal.aborted) return;
 
+        const nowTs = Date.now();
         sessionGalleryCache = {
           folderId: folder.id,
           folderName: folder.name,
           photos: result.photos,
+          savedAt: nowTs,
         };
         setRawPhotos(result.photos);
         void saveCachedGalleryMeta({
           folderId: folder.id,
           folderName: folder.name,
           photos: result.photos,
-          savedAt: Date.now(),
+          savedAt: nowTs,
         });
       } catch (err) {
         if (controller.signal.aborted) return;
+        if (background) {
+          // Keep cached gallery visible silently when a background refresh fails offline.
+          return;
+        }
         if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
           clearAccessToken();
           setToken(null);
@@ -619,7 +650,10 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           );
         }
       } finally {
-        if (!controller.signal.aborted) {
+        if (abortRef.current === controller) {
+          isCrawlingRef.current = false;
+        }
+        if (!controller.signal.aborted && !background) {
           setIsScanning(false);
           setProgress(null);
         }
@@ -627,6 +661,26 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     },
     [],
   );
+
+  useEffect(() => {
+    if (!token || needsAuth || !selectedFolder) return;
+    const syncIfStale = () => {
+      if (document.visibilityState === 'hidden' || isCrawlingRef.current) return;
+      if (
+        !sessionGalleryCache ||
+        sessionGalleryCache.folderId !== selectedFolder.id ||
+        Date.now() - sessionGalleryCache.savedAt > BACKGROUND_SYNC_STALE_MS
+      ) {
+        void runCrawl(token, selectedFolder, false, true);
+      }
+    };
+    window.addEventListener('focus', syncIfStale);
+    document.addEventListener('visibilitychange', syncIfStale);
+    return () => {
+      window.removeEventListener('focus', syncIfStale);
+      document.removeEventListener('visibilitychange', syncIfStale);
+    };
+  }, [token, needsAuth, selectedFolder, runCrawl]);
 
   useEffect(() => {
     if (!token || needsAuth) return;
@@ -1166,7 +1220,15 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[11px] font-semibold text-ink">{item.file.name}</p>
                     <p className="truncate text-[10.5px] text-ink-muted">
-                      <span className="font-medium text-accent">{item.sourceLabel}</span>
+                      <span
+                        className={`font-medium ${
+                          item.hasEmbeddedDate ? 'text-accent' : 'text-[#b26b14]'
+                        }`}
+                      >
+                        {item.hasEmbeddedDate
+                          ? item.sourceLabel
+                          : 'No image date — check date'}
+                      </span>
                       {' · '}
                       <span className="font-medium text-[#6f4e22]">
                         {formatPhotoFolderPreview(item.dateIso)}
@@ -1179,7 +1241,11 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                     disabled={isUploading}
                     aria-label={`Photo date for ${item.file.name}`}
                     onChange={(e) => handleUpdateQueuedDate(item.id, e.target.value)}
-                    className="h-7 rounded-lg border border-line bg-surface px-1.5 text-[11px] font-medium text-ink focus:border-accent focus:outline-none"
+                    className={`h-7 rounded-lg border px-1.5 text-[11px] font-medium text-ink focus:border-accent focus:outline-none ${
+                      item.hasEmbeddedDate
+                        ? 'border-line bg-surface'
+                        : 'border-[#d99b43] bg-[#fffaf0]'
+                    }`}
                   />
                 </li>
               ))}

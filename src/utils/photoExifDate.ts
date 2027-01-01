@@ -23,29 +23,61 @@ function formatDateTimeIso(d: Date): string {
   return `${formatDateIso(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
-function parseExifString(raw: string): Date | null {
-  const m = raw
-    .trim()
-    .match(/^(\d{4}):(\d{2}):(\d{2})(?:[\sT](\d{2}):(\d{2})(?::(\d{2}))?)?/);
-  if (!m) return null;
-  const year = Number(m[1]);
-  const month = Number(m[2]) - 1;
-  const day = Number(m[3]);
-  const hour = m[4] ? Number(m[4]) : 12;
-  const minute = m[5] ? Number(m[5]) : 0;
-  const second = m[6] ? Number(m[6]) : 0;
-
+function buildValidLocalDate(
+  year: number,
+  monthZero: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+): Date | null {
   if (year < 1995 || year > 2045) return null;
-  const d = new Date(year, month, day, hour, minute, second);
+  const d = new Date(year, monthZero, day, hour, minute, second);
   if (
     Number.isNaN(d.getTime()) ||
     d.getFullYear() !== year ||
-    d.getMonth() !== month ||
+    d.getMonth() !== monthZero ||
     d.getDate() !== day
   ) {
     return null;
   }
   return d;
+}
+
+function parseExifString(raw: string): Date | null {
+  const cleaned = raw.trim();
+  if (!cleaned) return null;
+
+  // Handle timezone-aware ISO timestamps (e.g. C2PA / XMP "2026-12-31T14:57:57.979195716Z" or "+06:00")
+  const tzIso = cleaned.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})$/i,
+  );
+  if (tzIso) {
+    const msPart = tzIso[7] ? `.${tzIso[7].slice(0, 3)}` : '';
+    const tzNorm =
+      tzIso[8].toUpperCase() === 'Z' || tzIso[8].includes(':')
+        ? tzIso[8].toUpperCase()
+        : `${tzIso[8].slice(0, 3)}:${tzIso[8].slice(3)}`;
+    const normalizedIso = `${tzIso[1]}-${tzIso[2]}-${tzIso[3]}T${tzIso[4]}:${tzIso[5]}:${tzIso[6] || '00'}${msPart}${tzNorm}`;
+    const parsedTz = new Date(normalizedIso);
+    if (!Number.isNaN(parsedTz.getTime())) {
+      const y = parsedTz.getFullYear();
+      if (y >= 1995 && y <= 2045) return parsedTz;
+    }
+  }
+
+  const m = cleaned.match(
+    /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[\sT](\d{2}):(\d{2})(?::(\d{2}))?)?/,
+  );
+  if (!m) return null;
+  return buildValidLocalDate(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    m[4] ? Number(m[4]) : 12,
+    m[5] ? Number(m[5]) : 0,
+    m[6] ? Number(m[6]) : 0,
+  );
 }
 
 function readAscii(view: DataView, offset: number, length: number): string {
@@ -57,6 +89,33 @@ function readAscii(view: DataView, offset: number, length: number): string {
     out += String.fromCharCode(code);
   }
   return out;
+}
+
+function readScanText(view: DataView, offset: number, length: number): string {
+  const max = Math.min(view.byteLength, offset + length);
+  let out = '';
+  for (let i = offset; i < max; i++) {
+    const code = view.getUint8(i);
+    out += code >= 32 && code <= 126 ? String.fromCharCode(code) : ' ';
+  }
+  return out;
+}
+
+function extractXmpOrC2paDateFromText(text: string): Date | null {
+  if (!text) return null;
+  const patterns = [
+    /(?:exif:DateTimeOriginal|xmp:CreateDate|xap:CreateDate|photoshop:DateCreated|tiff:DateTime|DateTimeOriginal|CreateDate|DateCreated|Creation Time|date:create)\s*(?:=|"|>|:|\s)\s*["']?(\d{4}[:-]\d{2}[:-]\d{2}(?:[\sT]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?)/i,
+    /when[^0-9]{1,12}(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)/i,
+  ];
+
+  for (const regex of patterns) {
+    const match = text.match(regex);
+    if (match?.[1]) {
+      const parsed = parseExifString(match[1]);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
 }
 
 function readIfdTags(
@@ -155,9 +214,10 @@ function extractExifDateFromBuffer(buffer: ArrayBuffer): Date | null {
   const view = new DataView(buffer);
   if (view.byteLength < 12) return null;
 
-  // 1. JPEG: starts with 0xFFD8
+  // 1. JPEG: starts with 0xFFD8 (EXIF or XMP APP1)
   if (view.getUint16(0, false) === 0xffd8) {
     let offset = 2;
+    let fallbackXmpDate: Date | null = null;
     while (offset + 4 <= view.byteLength) {
       const marker = view.getUint16(offset, false);
       offset += 2;
@@ -167,40 +227,51 @@ function extractExifDateFromBuffer(buffer: ArrayBuffer): Date | null {
       const segmentLength = view.getUint16(offset, false);
       if (segmentLength < 2) break;
 
-      if (
-        marker === 0xffe1 &&
-        offset + 8 <= view.byteLength &&
-        readAscii(view, offset + 2, 4) === 'Exif'
-      ) {
-        const tiffStart = offset + 8;
-        const parsed = parseTiffExif(view, tiffStart);
-        if (parsed) return parsed;
+      if (marker === 0xffe1 && offset + 8 <= view.byteLength) {
+        if (readAscii(view, offset + 2, 4) === 'Exif') {
+          const parsed = parseTiffExif(view, offset + 8);
+          if (parsed) return parsed;
+        } else if (
+          !fallbackXmpDate &&
+          readAscii(view, offset + 2, 29).startsWith('http://ns.adobe.com/xap/1.0/')
+        ) {
+          const xmpText = readScanText(view, offset + 2, Math.max(0, segmentLength - 2));
+          fallbackXmpDate = extractXmpOrC2paDateFromText(xmpText);
+        }
       }
 
       offset += segmentLength;
     }
-    return null;
+    return fallbackXmpDate;
   }
 
-  // 2. PNG eXIf chunk: signature 89 50 4E 47
+  // 2. PNG: signature 89 50 4E 47 (eXIf, caBX C2PA, iTXt, tEXt chunks)
   if (view.getUint32(0, false) === 0x89504e47) {
     let offset = 8;
+    let fallbackMetaDate: Date | null = null;
     while (offset + 12 <= view.byteLength) {
       const chunkLen = view.getUint32(offset, false);
       const chunkType = readAscii(view, offset + 4, 4);
       if (chunkType === 'eXIf') {
         const parsed = parseTiffExif(view, offset + 8);
         if (parsed) return parsed;
+      } else if (
+        !fallbackMetaDate &&
+        (chunkType === 'caBX' || chunkType === 'iTXt' || chunkType === 'tEXt')
+      ) {
+        const chunkText = readScanText(view, offset + 8, Math.min(chunkLen, 64 * 1024));
+        fallbackMetaDate = extractXmpOrC2paDateFromText(chunkText);
       }
-      if (chunkType === 'IDAT' || chunkType === 'IEND') break;
+      if (chunkType === 'IEND') break;
       offset += 12 + chunkLen;
     }
-    return null;
+    return fallbackMetaDate;
   }
 
-  // 3. WebP RIFF EXIF chunk: "RIFF....WEBP"
+  // 3. WebP RIFF EXIF / XMP chunk: "RIFF....WEBP"
   if (readAscii(view, 0, 4) === 'RIFF' && readAscii(view, 8, 4) === 'WEBP') {
     let offset = 12;
+    let fallbackXmpDate: Date | null = null;
     while (offset + 8 <= view.byteLength) {
       const chunkId = readAscii(view, offset, 4);
       const chunkLen = view.getUint32(offset + 4, true);
@@ -209,16 +280,20 @@ function extractExifDateFromBuffer(buffer: ArrayBuffer): Date | null {
           readAscii(view, offset + 8, 4) === 'Exif' ? offset + 14 : offset + 8;
         const parsed = parseTiffExif(view, tiffStart);
         if (parsed) return parsed;
+      } else if (!fallbackXmpDate && chunkId === 'XMP ') {
+        const xmpText = readScanText(view, offset + 8, Math.min(chunkLen, 64 * 1024));
+        fallbackXmpDate = extractXmpOrC2paDateFromText(xmpText);
       }
       offset += 8 + chunkLen + (chunkLen % 2);
     }
+    return fallbackXmpDate;
   }
 
   return null;
 }
 
 export async function extractPhotoCaptureDate(file: File): Promise<ExtractedPhotoCapture> {
-  // 1. Camera EXIF DateTimeOriginal / CreateDate / DateTime from image bytes (not upload time)
+  // 1. Camera EXIF / XMP / C2PA DateTimeOriginal / CreateDate from image bytes (not upload time)
   try {
     const slice = file.slice(0, EXIF_SLICE_BYTES);
     const buf = await slice.arrayBuffer();
