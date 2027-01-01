@@ -39,6 +39,11 @@ interface PluginListenerHandle {
 
 interface NativeAppUpdaterPlugin {
   downloadAndInstall(options: {url: string}): Promise<{started?: boolean}>;
+  checkLatestRelease?(): Promise<{
+    tagName?: string;
+    htmlUrl?: string;
+    downloadUrl?: string;
+  }>;
   addListener?(
     eventName: 'downloadProgress',
     listenerFunc: (event: DownloadProgressEvent) => void,
@@ -199,76 +204,170 @@ export function useAppUpdate(): AppUpdateState {
       setInstallError(null);
 
       try {
-        const res = await fetch(APK_LATEST_RELEASE_API_URL, {
-          cache: 'no-store',
-          headers: {Accept: 'application/vnd.github+json'},
-        });
+        let info: AppReleaseInfo | null = null;
+        let latestVersion = '';
 
-        if (res.status === 404) {
-          setRelease(null);
-          setStatus('up_to_date');
-          setLastCheckedAt(new Date());
-          return;
+        // 1. Primary: same-origin static manifest deployed by GitHub Actions (zero API rate limit, zero CORS).
+        try {
+          const manifestUrl = `${import.meta.env.BASE_URL}latest-apk.json?t=${Date.now()}`;
+          const manifestRes = await fetch(manifestUrl, {cache: 'no-store'});
+          if (manifestRes.ok) {
+            const m = (await manifestRes.json()) as {
+              tagName?: unknown;
+              name?: unknown;
+              body?: unknown;
+              publishedAt?: unknown;
+              htmlUrl?: unknown;
+              downloadUrl?: unknown;
+              apkSizeBytes?: unknown;
+            };
+            const rawTag = typeof m.tagName === 'string' ? m.tagName.trim() : '';
+            if (rawTag) {
+              const versionMatch = rawTag.match(/(\d+(?:\.\d+)*)/);
+              latestVersion = versionMatch?.[1] ?? '';
+              const htmlUrl = isSafeGithubUrl(m.htmlUrl)
+                ? m.htmlUrl
+                : APK_LATEST_RELEASE_URL;
+              const downloadUrl = isSafeGithubUrl(m.downloadUrl) ? m.downloadUrl : htmlUrl;
+              info = {
+                tagName: rawTag,
+                version: latestVersion || rawTag,
+                name:
+                  typeof m.name === 'string' && m.name.trim()
+                    ? m.name.trim()
+                    : `Family Dashboard ${rawTag}`,
+                notes: parseReleaseNotes(m.body),
+                publishedAt: typeof m.publishedAt === 'string' ? m.publishedAt : null,
+                downloadUrl,
+                apkSizeBytes: typeof m.apkSizeBytes === 'number' ? m.apkSizeBytes : 0,
+                htmlUrl,
+              };
+            }
+          }
+        } catch {
+          // Fall through to native redirect check.
         }
 
-        if (!res.ok) {
-          throw new Error(`Could not check updates (${res.status}).`);
+        // 2. Fallback / fresh-tag check: native HTTP 302 redirect (never hits GitHub API rate limit).
+        const manifestIsNewer =
+          Boolean(info) &&
+          Boolean(latestVersion) &&
+          compareVersions(latestVersion, installedVersion) > 0;
+        if (!manifestIsNewer) {
+          const updater = getNativeAppUpdater();
+          if (updater && typeof updater.checkLatestRelease === 'function') {
+            try {
+              const nativeRelease = await updater.checkLatestRelease();
+              const rawTag =
+                typeof nativeRelease.tagName === 'string' ? nativeRelease.tagName.trim() : '';
+              if (rawTag) {
+                const versionMatch = rawTag.match(/(\d+(?:\.\d+)*)/);
+                const nativeVersion = versionMatch?.[1] ?? '';
+                if (!info || (nativeVersion && compareVersions(nativeVersion, latestVersion) > 0)) {
+                  latestVersion = nativeVersion;
+                  const htmlUrl = isSafeGithubUrl(nativeRelease.htmlUrl)
+                    ? nativeRelease.htmlUrl
+                    : APK_LATEST_RELEASE_URL;
+                  const downloadUrl = isSafeGithubUrl(nativeRelease.downloadUrl)
+                    ? nativeRelease.downloadUrl
+                    : htmlUrl;
+                  info = {
+                    tagName: rawTag,
+                    version: nativeVersion || rawTag,
+                    name: `Family Dashboard ${rawTag}`,
+                    notes: [],
+                    publishedAt: null,
+                    downloadUrl,
+                    apkSizeBytes: 0,
+                    htmlUrl,
+                  };
+                }
+              }
+            } catch {
+              // Keep manifest info if available, otherwise fall through to GitHub REST API.
+            }
+          }
         }
 
-        const data = (await res.json()) as {
-          tag_name?: unknown;
-          name?: unknown;
-          body?: unknown;
-          published_at?: unknown;
-          html_url?: unknown;
-          assets?: Array<{
+        // 3. Last resort: GitHub REST API.
+        if (!info) {
+          const res = await fetch(APK_LATEST_RELEASE_API_URL, {
+            cache: 'no-store',
+            headers: {Accept: 'application/vnd.github+json'},
+          });
+
+          if (res.status === 404) {
+            setRelease(null);
+            setStatus('up_to_date');
+            setLastCheckedAt(new Date());
+            return;
+          }
+
+          if (res.status === 403 || res.status === 429) {
+            throw new Error(
+              'Update service is temporarily busy (rate limit). Please try again shortly.',
+            );
+          }
+
+          if (!res.ok) {
+            throw new Error(`Could not check updates (${res.status}).`);
+          }
+
+          const data = (await res.json()) as {
+            tag_name?: unknown;
             name?: unknown;
-            browser_download_url?: unknown;
-            size?: unknown;
-          }>;
-        };
+            body?: unknown;
+            published_at?: unknown;
+            html_url?: unknown;
+            assets?: Array<{
+              name?: unknown;
+              browser_download_url?: unknown;
+              size?: unknown;
+            }>;
+          };
 
-        const rawTag = typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
-        if (!rawTag) {
-          setRelease(null);
-          setStatus('up_to_date');
-          setLastCheckedAt(new Date());
-          return;
+          const rawTag = typeof data.tag_name === 'string' ? data.tag_name.trim() : '';
+          if (!rawTag) {
+            setRelease(null);
+            setStatus('up_to_date');
+            setLastCheckedAt(new Date());
+            return;
+          }
+
+          const versionMatch = rawTag.match(/(\d+(?:\.\d+)*)/);
+          latestVersion = versionMatch?.[1] ?? '';
+
+          const assets = Array.isArray(data.assets) ? data.assets : [];
+          const apkAsset =
+            assets.find(
+              (a) =>
+                typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'),
+            ) ?? assets[0];
+
+          const htmlUrl = isSafeGithubUrl(data.html_url)
+            ? data.html_url
+            : APK_LATEST_RELEASE_URL;
+          const downloadUrl =
+            apkAsset && isSafeGithubUrl(apkAsset.browser_download_url)
+              ? apkAsset.browser_download_url
+              : htmlUrl;
+
+          info = {
+            tagName: rawTag,
+            version: latestVersion || rawTag,
+            name:
+              typeof data.name === 'string' && data.name.trim()
+                ? data.name.trim()
+                : `Family Dashboard ${rawTag}`,
+            notes: parseReleaseNotes(data.body),
+            publishedAt:
+              typeof data.published_at === 'string' ? data.published_at : null,
+            downloadUrl,
+            apkSizeBytes:
+              apkAsset && typeof apkAsset.size === 'number' ? apkAsset.size : 0,
+            htmlUrl,
+          };
         }
-
-        const versionMatch = rawTag.match(/(\d+(?:\.\d+)*)/);
-        const latestVersion = versionMatch?.[1] ?? '';
-
-        const assets = Array.isArray(data.assets) ? data.assets : [];
-        const apkAsset =
-          assets.find(
-            (a) =>
-              typeof a.name === 'string' && a.name.toLowerCase().endsWith('.apk'),
-          ) ?? assets[0];
-
-        const htmlUrl = isSafeGithubUrl(data.html_url)
-          ? data.html_url
-          : APK_LATEST_RELEASE_URL;
-        const downloadUrl =
-          apkAsset && isSafeGithubUrl(apkAsset.browser_download_url)
-            ? apkAsset.browser_download_url
-            : htmlUrl;
-
-        const info: AppReleaseInfo = {
-          tagName: rawTag,
-          version: latestVersion || rawTag,
-          name:
-            typeof data.name === 'string' && data.name.trim()
-              ? data.name.trim()
-              : `Family Dashboard ${rawTag}`,
-          notes: parseReleaseNotes(data.body),
-          publishedAt:
-            typeof data.published_at === 'string' ? data.published_at : null,
-          downloadUrl,
-          apkSizeBytes:
-            apkAsset && typeof apkAsset.size === 'number' ? apkAsset.size : 0,
-          htmlUrl,
-        };
 
         setRelease(info);
         setLastCheckedAt(new Date());

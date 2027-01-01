@@ -62,6 +62,53 @@ public class NativeAppUpdaterPlugin extends Plugin {
   }
 
   @PluginMethod
+  public void checkLatestRelease(PluginCall call) {
+    executor.execute(() -> {
+      HttpURLConnection conn = null;
+      try {
+        URL url = new URL("https://github.com/zayaanapps/Family_Dashboard/releases/latest");
+        conn = (HttpURLConnection) url.openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("User-Agent", "FamilyDashboardAPK-Updater");
+
+        int code = conn.getResponseCode();
+        String location = conn.getHeaderField("Location");
+        if (location != null && location.contains("/releases/tag/")) {
+          String tag = location.substring(location.indexOf("/releases/tag/") + "/releases/tag/".length()).trim();
+          int qIdx = tag.indexOf('?');
+          if (qIdx >= 0) tag = tag.substring(0, qIdx);
+          int hIdx = tag.indexOf('#');
+          if (hIdx >= 0) tag = tag.substring(0, hIdx);
+          if (!tag.isEmpty()) {
+            JSObject res = new JSObject();
+            res.put("tagName", tag);
+            res.put("htmlUrl", "https://github.com/zayaanapps/Family_Dashboard/releases/tag/" + tag);
+            res.put(
+              "downloadUrl",
+              "https://github.com/zayaanapps/Family_Dashboard/releases/download/" + tag + "/Family-Dashboard.apk"
+            );
+            call.resolve(res);
+            return;
+          }
+        }
+        call.reject("No release tag found (HTTP " + code + ").", "NO_RELEASE");
+      } catch (Exception e) {
+        call.reject(
+          e.getMessage() != null ? e.getMessage() : "Unable to check latest release.",
+          "CHECK_ERROR"
+        );
+      } finally {
+        if (conn != null) {
+          conn.disconnect();
+        }
+      }
+    });
+  }
+
+  @PluginMethod
   public void downloadAndInstall(PluginCall call) {
     String urlString = call.getString("url");
     if (urlString == null || !isAllowedHttpsUrl(urlString)) {

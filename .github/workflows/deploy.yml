@@ -45,6 +45,47 @@ jobs:
           VITE_BASE_PATH="$BASE_PATH" npm run build
           cp dist/index.html dist/404.html
 
+      - name: Generate latest-apk.json manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const repo = process.env.REPO;
+            const token = process.env.GH_TOKEN;
+            async function run() {
+              const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+                headers: {
+                  Accept: "application/vnd.github+json",
+                  Authorization: `Bearer ${token}`,
+                  "User-Agent": "family-dashboard-deploy",
+                },
+              });
+              if (!res.ok) {
+                console.log(`Skipping latest-apk.json (HTTP ${res.status})`);
+                return;
+              }
+              const data = await res.json();
+              const tag = typeof data.tag_name === "string" ? data.tag_name.trim() : "";
+              if (!tag) return;
+              const assets = Array.isArray(data.assets) ? data.assets : [];
+              const apk = assets.find((a) => typeof a.name === "string" && a.name.toLowerCase().endsWith(".apk")) || assets[0];
+              const manifest = {
+                tagName: tag,
+                name: typeof data.name === "string" ? data.name.trim() : `Family Dashboard ${tag}`,
+                body: typeof data.body === "string" ? data.body : "",
+                publishedAt: typeof data.published_at === "string" ? data.published_at : null,
+                htmlUrl: typeof data.html_url === "string" ? data.html_url : `https://github.com/${repo}/releases/latest`,
+                downloadUrl: apk && typeof apk.browser_download_url === "string" ? apk.browser_download_url : `https://github.com/${repo}/releases/download/${tag}/Family-Dashboard.apk`,
+                apkSizeBytes: apk && typeof apk.size === "number" ? apk.size : 0,
+              };
+              fs.writeFileSync("dist/latest-apk.json", JSON.stringify(manifest, null, 2));
+              console.log(`Wrote dist/latest-apk.json for ${tag}`);
+            }
+            run().catch((err) => console.log("latest-apk.json skipped:", err.message));
+          '
+
       - name: Publish to gh-pages branch
         if: github.event_name != 'pull_request'
         uses: peaceiris/actions-gh-pages@v4
