@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   FolderOpen,
+  FolderSync,
   Grid2x2,
   Grid3x3,
   Image as ImageIcon,
@@ -39,7 +40,13 @@ import {
   googleSignIn,
   initGoogleAuth,
 } from '../services/googleAuth';
-import {formatPhotoFolderPreview, uploadFileToDrive} from '../services/sheetSyncService';
+import {
+  formatPhotoFolderPreview,
+  organizeExistingPhotos,
+  OWNER_EMAIL,
+  uploadFileToDrive,
+  type OrganizePhotosResult,
+} from '../services/sheetSyncService';
 import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {
   clearPersistentGalleryCache,
@@ -230,6 +237,7 @@ interface QueuedUploadPhoto {
   dateIso: string;
   timeIso: string;
   sourceLabel: string;
+  userEditedDate?: boolean;
 }
 
 export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
@@ -271,9 +279,89 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     text: string;
   } | null>(null);
 
+  const [organizePreview, setOrganizePreview] = useState<OrganizePhotosResult | null>(null);
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const [organizeProgressText, setOrganizeProgressText] = useState<string | null>(null);
+  const [organizeError, setOrganizeError] = useState<string | null>(null);
+
+  const effectiveEmail = (userEmail || getActiveAppsScriptEmail() || '').trim().toLowerCase();
+  const isOwner = effectiveEmail === OWNER_EMAIL.toLowerCase();
+
   const abortRef = useRef<AbortController | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePreviewOrganize = async () => {
+    if (!selectedFolder || !isOwner || isOrganizing) return;
+    setIsOrganizing(true);
+    setOrganizeError(null);
+    setOrganizeProgressText('Scanning existing photos…');
+    try {
+      const res = await organizeExistingPhotos({
+        email: effectiveEmail,
+        folderId: selectedFolder.id,
+        dryRun: true,
+      });
+      setOrganizePreview(res);
+      setOrganizeProgressText(null);
+    } catch (err) {
+      setOrganizeProgressText(null);
+      setOrganizeError(
+        err instanceof Error ? err.message : 'Unable to scan existing photos right now.',
+      );
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
+
+  const handleRunOrganize = async () => {
+    if (!selectedFolder || !isOwner || isOrganizing) return;
+    setIsOrganizing(true);
+    setOrganizeError(null);
+    let totalMoved = 0;
+
+    try {
+      for (let round = 0; round < 50; round++) {
+        setOrganizeProgressText(
+          totalMoved > 0
+            ? `Moved ${totalMoved} photo${totalMoved === 1 ? '' : 's'}… continuing`
+            : 'Moving first batch…',
+        );
+        const res = await organizeExistingPhotos({
+          email: effectiveEmail,
+          folderId: selectedFolder.id,
+          dryRun: false,
+          batchLimit: 25,
+        });
+        totalMoved += res.movedCount || 0;
+        if (res.done || !res.movedCount) {
+          setOrganizePreview({
+            ...res,
+            movedCount: totalMoved,
+            wouldMove: 0,
+            remaining: 0,
+            done: true,
+          });
+          setOrganizeProgressText(
+            totalMoved > 0
+              ? `Done! Rearranged ${totalMoved} existing photo${totalMoved === 1 ? '' : 's'} into Picture › YYYY › MMM-YY › DD-MMM-YY.`
+              : 'All existing photos are already organized.',
+          );
+          if (totalMoved > 0 && token) {
+            void runCrawl(token, selectedFolder, true);
+          }
+          break;
+        }
+      }
+    } catch (err) {
+      setOrganizeProgressText(null);
+      setOrganizeError(
+        err instanceof Error ? err.message : 'Unable to finish organizing existing photos.',
+      );
+    } finally {
+      setIsOrganizing(false);
+    }
+  };
 
   const handlePickUploadFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []).filter((f) =>
@@ -316,6 +404,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           dateIso: nextDateIso,
           timeIso: `${nextDateIso}T${timePart}`,
           sourceLabel: 'Custom date',
+          userEditedDate: true,
         };
       }),
     );
@@ -352,14 +441,16 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           organizeByDate: true,
           photoDateIso: safeDateIso,
           capturedTimeIso: entry.timeIso,
+          userOverrideDate: Boolean(entry.userEditedDate),
         });
         if (res.folderPath) {
           targetFolders.add(res.folderPath);
         }
+        const resolvedTime = res.capturedTimeIso || entry.timeIso;
         uploadedItems.push({
           ...res.file,
           folderPath: res.folderPath,
-          imageMediaMetadata: entry.timeIso ? {time: entry.timeIso} : undefined,
+          imageMediaMetadata: resolvedTime ? {time: resolvedTime} : res.file.imageMediaMetadata,
           category: 'image',
         });
       } catch (err) {
@@ -994,7 +1085,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-ink">Upload to Habibullah Zayaan</p>
                 <p className="truncate text-[11px] text-ink-muted">
-                  Uses each photo’s taken date →{' '}
+                  Uploads to Temp, reads photo date, then moves to{' '}
                   <span className="font-semibold text-[#6f4e22]">
                     Picture › YYYY › MMM-YY › DD-MMM-YY
                   </span>
@@ -1100,6 +1191,85 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
               )}
               <span>{uploadNotice.text}</span>
+            </div>
+          )}
+
+          {isOwner && (
+            <div className="border-t border-line-subtle pt-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-ink">
+                    Rearrange Existing Photos (Owner)
+                  </p>
+                  <p className="text-[10.5px] text-ink-soft">
+                    Moves older photos into Picture › YYYY › MMM-YY › DD-MMM-YY
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isOrganizing || isUploading}
+                  onClick={() => void handlePreviewOrganize()}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-semibold text-ink hover:bg-surface-muted cursor-pointer disabled:opacity-55"
+                >
+                  {isOrganizing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  ) : (
+                    <FolderSync className="h-3.5 w-3.5 text-accent" />
+                  )}
+                  <span>Preview sort</span>
+                </button>
+              </div>
+
+              {organizeProgressText && (
+                <p className="rounded-xl border border-accent/25 bg-accent-soft px-2.5 py-2 text-[11px] font-medium text-accent">
+                  {organizeProgressText}
+                </p>
+              )}
+
+              {organizeError && (
+                <p className="rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] px-2.5 py-2 text-[11px] text-[#9b3d2b]">
+                  {organizeError}
+                </p>
+              )}
+
+              {organizePreview && (
+                <div className="rounded-xl border border-line bg-canvas/65 p-2.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="text-ink-muted tabular-nums">
+                      Found <strong className="text-ink">{organizePreview.totalImages}</strong> ·{' '}
+                      Already sorted{' '}
+                      <strong className="text-ink">{organizePreview.alreadyOrganized}</strong> ·{' '}
+                      To move{' '}
+                      <strong className="text-[#8a5724]">{organizePreview.wouldMove}</strong>
+                    </span>
+                    {organizePreview.wouldMove > 0 && (
+                      <button
+                        type="button"
+                        disabled={isOrganizing}
+                        onClick={() => void handleRunOrganize()}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
+                      >
+                        Move {organizePreview.wouldMove} now
+                      </button>
+                    )}
+                  </div>
+
+                  {organizePreview.samples.length > 0 && organizePreview.wouldMove > 0 && (
+                    <ul className="max-h-36 divide-y divide-line-subtle overflow-y-auto rounded-lg border border-line bg-surface">
+                      {organizePreview.samples.map((s, idx) => (
+                        <li key={`${s.name}-${idx}`} className="px-2 py-1.5 text-[10.5px]">
+                          <p className="truncate font-semibold text-ink">{s.name}</p>
+                          <p className="truncate text-ink-soft">
+                            {s.fromPath} →{' '}
+                            <span className="font-medium text-[#6f4e22]">{s.toPath}</span> (
+                            {s.sourceLabel})
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </section>

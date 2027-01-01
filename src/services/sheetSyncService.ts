@@ -24,6 +24,9 @@ export interface SyncFetchResult {
 export interface UploadResult {
   ok: true;
   uploadedBy: string;
+  tempFolderUsed?: boolean;
+  dateSource?: string;
+  capturedTimeIso?: string;
   folderId: string;
   folderPath: string;
   file: Omit<DriveFileItem, 'category'>;
@@ -192,6 +195,42 @@ export function formatPhotoFolderPreview(dateIso?: string): string {
   return `Picture › ${yyyy} › ${mmm}-${yy} › ${dd}-${mmm}-${yy}`;
 }
 
+export const OWNER_EMAIL = 'zayaanapps@gmail.com';
+
+export interface OrganizePhotosSample {
+  name: string;
+  fromPath: string;
+  toPath: string;
+  sourceLabel: string;
+}
+
+export interface OrganizePhotosResult {
+  ok: true;
+  dryRun: boolean;
+  totalImages: number;
+  alreadyOrganized: number;
+  wouldMove: number;
+  movedCount: number;
+  remaining: number;
+  done: boolean;
+  samples: OrganizePhotosSample[];
+}
+
+export async function organizeExistingPhotos(options: {
+  email: string;
+  folderId: string;
+  dryRun: boolean;
+  batchLimit?: number;
+}): Promise<OrganizePhotosResult> {
+  return postAppsScript<OrganizePhotosResult>({
+    action: 'organize_existing_photos',
+    email: options.email,
+    folderId: options.folderId,
+    dryRun: options.dryRun,
+    batchLimit: options.batchLimit ?? 25,
+  });
+}
+
 export async function uploadFileToDrive(options: {
   email: string;
   folderId: string;
@@ -200,6 +239,7 @@ export async function uploadFileToDrive(options: {
   organizeByDate?: boolean;
   photoDateIso?: string;
   capturedTimeIso?: string;
+  userOverrideDate?: boolean;
 }): Promise<UploadResult> {
   if (options.file.size > MAX_UPLOAD_SIZE_BYTES) {
     throw new SheetSyncError('Please pick a file smaller than 15 MB for direct upload.');
@@ -217,5 +257,6 @@ export async function uploadFileToDrive(options: {
     organizeByDate: Boolean(options.organizeByDate),
     photoDateIso: options.photoDateIso || '',
     capturedTimeIso: options.capturedTimeIso || '',
+    userOverrideDate: Boolean(options.userOverrideDate),
   });
 }

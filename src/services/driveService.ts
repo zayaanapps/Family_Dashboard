@@ -577,6 +577,8 @@ export async function crawlFolderPhotosRecursively(
 
       for (const item of items) {
         if (item.category === 'folder') {
+          const lowerFolder = item.name.trim().toLowerCase();
+          if (lowerFolder === 'temp' || lowerFolder === '_temp') continue;
           if (!seenFolders.has(item.id)) {
             seenFolders.add(item.id);
             const nextPath = current.path ? `${current.path} › ${item.name}` : item.name;
@@ -608,6 +610,8 @@ export async function crawlFolderPhotosRecursively(
     foldersScanned = 1;
     for (const item of items) {
       if (item.category === 'folder') {
+        const lowerFolder = item.name.trim().toLowerCase();
+        if (lowerFolder === 'temp' || lowerFolder === '_temp') continue;
         if (!seenFolders.has(item.id)) {
           seenFolders.add(item.id);
           queue.push({id: item.id, path: item.name});

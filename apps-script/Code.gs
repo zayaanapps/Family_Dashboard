@@ -167,6 +167,13 @@ function doPost(e) {
       return jsonOut(handleRemoveAllowedUser(body.targetEmail));
     }
 
+    if (action === 'organize_existing_photos') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({ok: false, code: 'FORBIDDEN', error: 'Only the owner can organize existing photos.'});
+      }
+      return jsonOut(handleOrganizeExistingPhotos(body));
+    }
+
     return jsonOut({ok: false, error: 'Unknown POST action.'});
   } catch (err) {
     return jsonOut({
@@ -806,32 +813,441 @@ function findZayaanRootFolder(preferredFolderId) {
   return bestFolder || root;
 }
 
-function resolveZayaanPictureFolder(preferredFolderId) {
+function resolveZayaanFolders(preferredFolderId) {
   var zayaanFolder = findZayaanRootFolder(preferredFolderId);
   var baseName = String(zayaanFolder.getName() || '').trim().toLowerCase();
+  var pictureFolder;
+  var parentForTemp = zayaanFolder;
+
   if (baseName === 'picture' || baseName === 'pictures') {
-    return zayaanFolder;
+    pictureFolder = zayaanFolder;
+    var pIter = zayaanFolder.getParents();
+    if (pIter.hasNext()) {
+      parentForTemp = pIter.next();
+    }
+  } else {
+    pictureFolder = getOrCreateChildFolder(zayaanFolder, 'Picture', ['picture', 'pictures']);
   }
-  return getOrCreateChildFolder(zayaanFolder, 'Picture', ['picture', 'pictures']);
+
+  var tempFolder = getOrCreateChildFolder(parentForTemp, 'Temp', ['temp', '_temp']);
+  return {
+    zayaanFolder: parentForTemp,
+    pictureFolder: pictureFolder,
+    tempFolder: tempFolder,
+  };
 }
 
-function parseDateParts(rawDate) {
-  var raw = String(rawDate || '').trim();
-  var m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) {
-    var y = parseInt(m[1], 10);
-    var mo = parseInt(m[2], 10) - 1;
-    var d = parseInt(m[3], 10);
-    if (y >= 1995 && y <= 2099 && mo >= 0 && mo <= 11 && d >= 1 && d <= 31) {
-      return {year: y, monthIdx: mo, day: d};
+function gasU8(bytes, idx) {
+  return bytes[idx] & 0xff;
+}
+
+function gasU16(bytes, idx, littleEndian) {
+  return littleEndian
+    ? gasU8(bytes, idx) | (gasU8(bytes, idx + 1) << 8)
+    : (gasU8(bytes, idx) << 8) | gasU8(bytes, idx + 1);
+}
+
+function gasU32(bytes, idx, littleEndian) {
+  if (littleEndian) {
+    return (
+      (gasU8(bytes, idx) |
+        (gasU8(bytes, idx + 1) << 8) |
+        (gasU8(bytes, idx + 2) << 16) |
+        (gasU8(bytes, idx + 3) << 24)) >>>
+      0
+    );
+  }
+  return (
+    ((gasU8(bytes, idx) << 24) |
+      (gasU8(bytes, idx + 1) << 16) |
+      (gasU8(bytes, idx + 2) << 8) |
+      gasU8(bytes, idx + 3)) >>>
+    0
+  );
+}
+
+function gasReadAscii(bytes, offset, length) {
+  var max = Math.min(bytes.length, offset + length);
+  var out = '';
+  for (var i = offset; i < max; i++) {
+    var code = gasU8(bytes, i);
+    if (code === 0) break;
+    out += String.fromCharCode(code);
+  }
+  return out;
+}
+
+function buildDateResult(y, moZero, d, hh, mm, ss, sourceLabel) {
+  if (y < 1995 || y > 2099 || moZero < 0 || moZero > 11 || d < 1 || d > 31) {
+    return null;
+  }
+  var hour = typeof hh === 'number' && hh >= 0 && hh <= 23 ? hh : 12;
+  var min = typeof mm === 'number' && mm >= 0 && mm <= 59 ? mm : 0;
+  var sec = typeof ss === 'number' && ss >= 0 && ss <= 59 ? ss : 0;
+  var dateIso = String(y) + '-' + pad2(moZero + 1) + '-' + pad2(d);
+  var timeIso = dateIso + 'T' + pad2(hour) + ':' + pad2(min) + ':' + pad2(sec);
+  return {
+    year: y,
+    monthIdx: moZero,
+    day: d,
+    dateIso: dateIso,
+    timeIso: timeIso,
+    sourceLabel: sourceLabel,
+  };
+}
+
+function parseExifDateText(raw, sourceLabel) {
+  var m = String(raw || '')
+    .trim()
+    .match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})(?:[\sT](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (!m) return null;
+  return buildDateResult(
+    parseInt(m[1], 10),
+    parseInt(m[2], 10) - 1,
+    parseInt(m[3], 10),
+    m[4] ? parseInt(m[4], 10) : 12,
+    m[5] ? parseInt(m[5], 10) : 0,
+    m[6] ? parseInt(m[6], 10) : 0,
+    sourceLabel,
+  );
+}
+
+function gasReadIfdTags(bytes, tiffStart, ifdOffset, littleEndian) {
+  var absOffset = tiffStart + ifdOffset;
+  if (absOffset < 0 || absOffset + 2 > bytes.length) return {};
+
+  var entryCount = gasU16(bytes, absOffset, littleEndian);
+  var result = {};
+
+  for (var i = 0; i < entryCount; i++) {
+    var entryOffset = absOffset + 2 + i * 12;
+    if (entryOffset + 12 > bytes.length) break;
+
+    var tag = gasU16(bytes, entryOffset, littleEndian);
+    var type = gasU16(bytes, entryOffset + 2, littleEndian);
+    var count = gasU32(bytes, entryOffset + 4, littleEndian);
+
+    if (tag === 0x8769 && (type === 4 || type === 9)) {
+      result.exifIfdPointer = gasU32(bytes, entryOffset + 8, littleEndian);
+      continue;
+    }
+
+    if (
+      (tag === 0x9003 || tag === 0x9004 || tag === 0x0132) &&
+      type === 2 &&
+      count > 0 &&
+      count <= 64
+    ) {
+      var valueOffset =
+        count <= 4 ? entryOffset + 8 : tiffStart + gasU32(bytes, entryOffset + 8, littleEndian);
+      if (valueOffset >= 0 && valueOffset < bytes.length) {
+        var text = gasReadAscii(bytes, valueOffset, count);
+        if (tag === 0x9003) result.dateTimeOriginal = text;
+        else if (tag === 0x9004) result.dateTimeDigitized = text;
+        else if (tag === 0x0132) result.dateTime = text;
+      }
     }
   }
+  return result;
+}
+
+function gasParseTiffExif(bytes, tiffStart) {
+  if (tiffStart + 8 > bytes.length) return null;
+  var endianMark = gasU16(bytes, tiffStart, false);
+  var littleEndian;
+  if (endianMark === 0x4949) littleEndian = true;
+  else if (endianMark === 0x4d4d) littleEndian = false;
+  else return null;
+
+  if (gasU16(bytes, tiffStart + 2, littleEndian) !== 0x002a) return null;
+  var firstIfdOffset = gasU32(bytes, tiffStart + 4, littleEndian);
+  var ifd0 = gasReadIfdTags(bytes, tiffStart, firstIfdOffset, littleEndian);
+  var exifSub = {};
+  if (typeof ifd0.exifIfdPointer === 'number' && ifd0.exifIfdPointer > 0) {
+    exifSub = gasReadIfdTags(bytes, tiffStart, ifd0.exifIfdPointer, littleEndian);
+  }
+
+  var candidates = [
+    exifSub.dateTimeOriginal,
+    exifSub.dateTimeDigitized,
+    ifd0.dateTimeOriginal,
+    ifd0.dateTime,
+  ];
+  for (var i = 0; i < candidates.length; i++) {
+    if (!candidates[i]) continue;
+    var parsed = parseExifDateText(candidates[i], 'EXIF date');
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function extractExifDateFromGasBytes(bytes) {
+  if (!bytes || bytes.length < 12) return null;
+  var limit = Math.min(bytes.length, 262144);
+
+  // JPEG APP1 Exif
+  if (gasU16(bytes, 0, false) === 0xffd8) {
+    var offset = 2;
+    while (offset + 4 <= limit) {
+      var marker = gasU16(bytes, offset, false);
+      offset += 2;
+      if (marker === 0xffda || marker === 0xffd9) break;
+      if ((marker & 0xff00) !== 0xff00) break;
+      var segLen = gasU16(bytes, offset, false);
+      if (segLen < 2) break;
+      if (
+        marker === 0xffe1 &&
+        offset + 8 <= limit &&
+        gasReadAscii(bytes, offset + 2, 4) === 'Exif'
+      ) {
+        var parsedJpg = gasParseTiffExif(bytes, offset + 8);
+        if (parsedJpg) return parsedJpg;
+      }
+      offset += segLen;
+    }
+    return null;
+  }
+
+  // PNG eXIf chunk
+  if (gasU32(bytes, 0, false) === 0x89504e47) {
+    var pngOffset = 8;
+    while (pngOffset + 12 <= limit) {
+      var chunkLen = gasU32(bytes, pngOffset, false);
+      var chunkType = gasReadAscii(bytes, pngOffset + 4, 4);
+      if (chunkType === 'eXIf') {
+        var parsedPng = gasParseTiffExif(bytes, pngOffset + 8);
+        if (parsedPng) return parsedPng;
+      }
+      if (chunkType === 'IDAT' || chunkType === 'IEND') break;
+      pngOffset += 12 + chunkLen;
+    }
+    return null;
+  }
+
+  // WebP EXIF chunk
+  if (gasReadAscii(bytes, 0, 4) === 'RIFF' && gasReadAscii(bytes, 8, 4) === 'WEBP') {
+    var webpOffset = 12;
+    while (webpOffset + 8 <= limit) {
+      var chunkId = gasReadAscii(bytes, webpOffset, 4);
+      var webpLen = gasU32(bytes, webpOffset + 4, true);
+      if (chunkId === 'EXIF') {
+        var tiffStart =
+          gasReadAscii(bytes, webpOffset + 8, 4) === 'Exif' ? webpOffset + 14 : webpOffset + 8;
+        var parsedWebp = gasParseTiffExif(bytes, tiffStart);
+        if (parsedWebp) return parsedWebp;
+      }
+      webpOffset += 8 + webpLen + (webpLen % 2);
+    }
+  }
+  return null;
+}
+
+function fetchDriveImageMetaDate(fileId) {
+  try {
+    var url =
+      'https://www.googleapis.com/drive/v3/files/' +
+      encodeURIComponent(fileId) +
+      '?fields=imageMediaMetadata(time)&supportsAllDrives=true';
+    var res = UrlFetchApp.fetch(url, {
+      headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()},
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) return null;
+    var data = JSON.parse(res.getContentText() || '{}');
+    var rawTime = data && data.imageMediaMetadata && data.imageMediaMetadata.time;
+    if (!rawTime) return null;
+    return parseExifDateText(rawTime, 'Drive image metadata');
+  } catch (e) {
+    return null;
+  }
+}
+
+var GAS_MONTH_MAP = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+};
+
+function parseDateFromFileNameGas(fileName) {
+  var text = String(fileName || '').trim();
+  if (!text) return null;
+
+  // YYYYMMDD / YYYY-MM-DD / IMG_YYYYMMDD_HHMMSS
+  var ymd = text.match(
+    /(?:^|[^\d])(20\d{2}|199\d)[-_.\/]?(0[1-9]|1[0-2])[-_.\/]?(0[1-9]|[12]\d|3[01])(?:[T _\-]?([01]\d|2[0-3])[:.\-]?([0-5]\d)[:.\-]?([0-5]\d))?(?!\d)/,
+  );
+  if (ymd) {
+    var parsedYmd = buildDateResult(
+      parseInt(ymd[1], 10),
+      parseInt(ymd[2], 10) - 1,
+      parseInt(ymd[3], 10),
+      ymd[4] ? parseInt(ymd[4], 10) : 12,
+      ymd[5] ? parseInt(ymd[5], 10) : 0,
+      ymd[6] ? parseInt(ymd[6], 10) : 0,
+      'Filename date',
+    );
+    if (parsedYmd) return parsedYmd;
+  }
+
+  // DD-MMM-YY / DD MMM YYYY
+  var dmyNamed = text.match(
+    /(?:^|[^\w])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[\s\-_,]*([a-zA-Z]{3,9})[\s\-_,]+(20\d{2}|\d{2})(?!\d)/i,
+  );
+  if (dmyNamed) {
+    var mIdx = GAS_MONTH_MAP[dmyNamed[2].toLowerCase()];
+    if (typeof mIdx === 'number') {
+      var rawYr = parseInt(dmyNamed[3], 10);
+      var fullYr = rawYr < 100 ? 2000 + rawYr : rawYr;
+      var parsedNamed = buildDateResult(
+        fullYr,
+        mIdx,
+        parseInt(dmyNamed[1], 10),
+        12,
+        0,
+        0,
+        'Filename date',
+      );
+      if (parsedNamed) return parsedNamed;
+    }
+  }
+
+  // DD-MM-YYYY or DD-MM-YY
+  var dmy = text.match(
+    /(?:^|[^\d])(0?[1-9]|[12]\d|3[01])[-_.\/](0?[1-9]|1[0-2])[-_.\/](20\d{2}|\d{2})(?!\d)/,
+  );
+  if (dmy) {
+    var rawYr2 = parseInt(dmy[3], 10);
+    var fullYr2 = rawYr2 < 100 ? 2000 + rawYr2 : rawYr2;
+    var parsedDmy = buildDateResult(
+      fullYr2,
+      parseInt(dmy[2], 10) - 1,
+      parseInt(dmy[1], 10),
+      12,
+      0,
+      0,
+      'Filename date',
+    );
+    if (parsedDmy) return parsedDmy;
+  }
+
+  return null;
+}
+
+function parseIsoFallbackDate(rawTimeIso, rawDateIso, sourceLabel) {
+  var m = String(rawTimeIso || rawDateIso || '')
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    var parsed = buildDateResult(
+      parseInt(m[1], 10),
+      parseInt(m[2], 10) - 1,
+      parseInt(m[3], 10),
+      m[4] ? parseInt(m[4], 10) : 12,
+      m[5] ? parseInt(m[5], 10) : 0,
+      m[6] ? parseInt(m[6], 10) : 0,
+      sourceLabel,
+    );
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function resolvePhotoDateFromTempFile(createdFile, bytes, body) {
+  // If user explicitly picked a custom date override, honor it.
+  if (body && body.userOverrideDate) {
+    var custom = parseIsoFallbackDate(body.capturedTimeIso, body.photoDateIso, 'Custom date');
+    if (custom) return custom;
+  }
+
+  // 1. Google Drive server-side imageMediaMetadata from the uploaded file in Temp
+  var driveMeta = fetchDriveImageMetaDate(createdFile.getId());
+  if (driveMeta) return driveMeta;
+
+  // 2. EXIF metadata directly from the uploaded image bytes in Temp
+  var exifBytes = extractExifDateFromGasBytes(bytes);
+  if (exifBytes) return exifBytes;
+
+  // 3. Date encoded in filename
+  var fromName = parseDateFromFileNameGas(createdFile.getName());
+  if (fromName) return fromName;
+
+  // 4. Client fallback (file timestamp)
+  var clientFallback = parseIsoFallbackDate(
+    body && body.capturedTimeIso,
+    body && body.photoDateIso,
+    'File date',
+  );
+  if (clientFallback) return clientFallback;
+
+  // 5. Fallback to today only if no image date/time exists anywhere
   var now = new Date();
+  return buildDateResult(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    'Upload date fallback',
+  );
+}
+
+function movePhotoFromTempToPicture(createdFile, pictureFolder, resolvedDate) {
+  var yyyy = String(resolvedDate.year);
+  var yy = yyyy.slice(-2);
+  var mmm = SHORT_MONTH_NAMES[resolvedDate.monthIdx] || 'Jan';
+  var mmmYy = mmm + '-' + yy;
+  var ddMmmYy = pad2(resolvedDate.day) + '-' + mmm + '-' + yy;
+
+  var yearFolder = getOrCreateChildFolder(pictureFolder, yyyy);
+  var monthFolder = getOrCreateChildFolder(yearFolder, mmmYy);
+  var destFolder = getOrCreateChildFolder(monthFolder, ddMmmYy);
+
+  createdFile.moveTo(destFolder);
+
   return {
-    year: now.getFullYear(),
-    monthIdx: now.getMonth(),
-    day: now.getDate(),
+    destFolder: destFolder,
+    folderPath: 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy,
   };
+}
+
+/**
+ * Optional helper: sorts any photos manually placed inside Habibullah Zayaan > Temp
+ * into Picture > YYYY > MMM-YY > DD-MMM-YY using each photo's image data.
+ */
+function processTempUploads() {
+  var folders = resolveZayaanTempAndPictureIfPresent();
+  var iter = folders.tempFolder.getFiles();
+  var moved = 0;
+  while (iter.hasNext()) {
+    var file = iter.next();
+    var mime = String(file.getMimeType() || '').toLowerCase();
+    var name = file.getName();
+    if (mime.indexOf('image/') !== 0 && !/\.(jpe?g|png|webp|heic|heif|gif)$/i.test(name)) {
+      continue;
+    }
+    var bytes = [];
+    try {
+      bytes = file.getBlob().getBytes();
+    } catch (e) {}
+    var resolved = resolvePhotoDateFromTempFile(file, bytes, {});
+    movePhotoFromTempToPicture(file, folders.pictureFolder, resolved);
+    moved++;
+  }
+  return moved;
+}
+
+function resolveZayaanTempAndPictureIfPresent() {
+  return resolveZayaanFolders(ROOT_FOLDER_ID);
 }
 
 function handleUploadFile(email, body, isZayaanGalleryUpload) {
@@ -861,33 +1277,43 @@ function handleUploadFile(email, body, isZayaanGalleryUpload) {
     return {ok: false, error: 'File is larger than 15 MB upload limit.'};
   }
 
+  var blob = Utilities.newBlob(bytes, mimeType, fileName);
+  var created;
   var folder;
   var folderPath;
+  var resolvedDate = null;
 
   if (isZayaanGalleryUpload) {
-    var pictureFolder = resolveZayaanPictureFolder(folderId);
-    var parts = parseDateParts(body.photoDateIso);
-    var yyyy = String(parts.year);
-    var yy = yyyy.slice(-2);
-    var mmm = SHORT_MONTH_NAMES[parts.monthIdx] || 'Jan';
-    var mmmYy = mmm + '-' + yy;
-    var ddMmmYy = pad2(parts.day) + '-' + mmm + '-' + yy;
+    // Step 1: Upload photo into Habibullah Zayaan > Temp folder first
+    var zFolders = resolveZayaanFolders(folderId);
+    created = zFolders.tempFolder.createFile(blob);
 
-    var yearFolder = getOrCreateChildFolder(pictureFolder, yyyy);
-    var monthFolder = getOrCreateChildFolder(yearFolder, mmmYy);
-    folder = getOrCreateChildFolder(monthFolder, ddMmmYy);
-    folderPath = 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy;
+    // Step 2: Inspect image EXIF / Drive imageMediaMetadata / filename from uploaded photo
+    resolvedDate = resolvePhotoDateFromTempFile(created, bytes, body);
+
+    // Step 3: Move from Temp into Picture > YYYY > MMM-YY > DD-MMM-YY
+    var moved = movePhotoFromTempToPicture(created, zFolders.pictureFolder, resolvedDate);
+    folder = moved.destFolder;
+    folderPath = moved.folderPath;
+
+    try {
+      created.setDescription(
+        'Taken: ' +
+          resolvedDate.timeIso +
+          ' (' +
+          resolvedDate.sourceLabel +
+          ') · Uploaded via Zayaan App by ' +
+          email,
+      );
+    } catch (ignore) {}
   } else {
     folder = DriveApp.getFolderById(folderId);
     folderPath = folder.getName();
+    created = folder.createFile(blob);
+    try {
+      created.setDescription('Uploaded via Zayaan App by ' + email);
+    } catch (ignore) {}
   }
-
-  var blob = Utilities.newBlob(bytes, mimeType, fileName);
-  var created = folder.createFile(blob);
-  try {
-    var takenNote = body.capturedTimeIso ? 'Taken: ' + String(body.capturedTimeIso) + ' · ' : '';
-    created.setDescription(takenNote + 'Uploaded via Zayaan App by ' + email);
-  } catch (ignore) {}
 
   var entry = {
     id: created.getId(),
@@ -899,6 +1325,9 @@ function handleUploadFile(email, body, isZayaanGalleryUpload) {
     webViewLink: created.getUrl(),
     folderPath: folderPath,
   };
+  if (resolvedDate) {
+    entry.imageMediaMetadata = {time: resolvedDate.timeIso};
+  }
   if (entry.mimeType.indexOf('image/') === 0) {
     entry.thumbnailLink = 'apps-script://thumb/' + created.getId();
   }
@@ -906,10 +1335,295 @@ function handleUploadFile(email, body, isZayaanGalleryUpload) {
   return {
     ok: true,
     uploadedBy: email,
+    tempFolderUsed: Boolean(isZayaanGalleryUpload),
+    dateSource: resolvedDate ? resolvedDate.sourceLabel : '',
+    capturedTimeIso: resolvedDate ? resolvedDate.timeIso : '',
     folderId: folder.getId(),
     folderPath: folderPath,
     file: entry,
   };
+}
+
+function findChildFolderIfExistsGas(parent, name) {
+  var targetLower = String(name || '').trim().toLowerCase();
+  var iter = parent.getFolders();
+  while (iter.hasNext()) {
+    var existing = iter.next();
+    if (String(existing.getName() || '').trim().toLowerCase() === targetLower) {
+      return existing;
+    }
+  }
+  return null;
+}
+
+function parseFolderPathDateGas(pathSegments, fallbackTimeIso) {
+  if (!pathSegments || !pathSegments.length) return null;
+  for (var i = pathSegments.length - 1; i >= 0; i--) {
+    var seg = String(pathSegments[i] || '').trim();
+    if (!seg) continue;
+    var exact = parseDateFromFileNameGas(seg);
+    if (exact) {
+      exact.sourceLabel = 'Existing folder date';
+      return exact;
+    }
+  }
+
+  // Look for year + month in folder hierarchy (e.g. "2026 › Jan-26" or "2026 › November")
+  var foundYear = null;
+  for (var y = pathSegments.length - 1; y >= 0; y--) {
+    var ym = String(pathSegments[y] || '').match(/(?:^|[^\d])(20\d{2}|199\d)(?!\d)/);
+    if (ym) {
+      foundYear = parseInt(ym[1], 10);
+      break;
+    }
+  }
+  if (foundYear !== null) {
+    for (var m = pathSegments.length - 1; m >= 0; m--) {
+      var words = String(pathSegments[m] || '').split(/[^a-zA-Z]+/);
+      for (var w = 0; w < words.length; w++) {
+        var mIdx = GAS_MONTH_MAP[String(words[w] || '').toLowerCase()];
+        if (typeof mIdx === 'number') {
+          var fb = parseIsoFallbackDate(fallbackTimeIso, '', 'Drive upload date');
+          if (fb && fb.year === foundYear && fb.monthIdx === mIdx) {
+            return fb;
+          }
+          return buildDateResult(foundYear, mIdx, 1, 12, 0, 0, 'Existing folder month');
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function listZayaanImagesRecursivelyFast(zayaanFolder) {
+  var oauthToken = ScriptApp.getOAuthToken();
+  var queue = [{id: zayaanFolder.getId(), path: zayaanFolder.getName(), segments: []}];
+  var seenFolders = {};
+  seenFolders[zayaanFolder.getId()] = true;
+  var images = [];
+
+  while (queue.length > 0) {
+    var current = queue.shift();
+    var pageToken = '';
+    do {
+      var escaped = String(current.id).replace(/'/g, "\\'");
+      var q = "'" + escaped + "' in parents and trashed = false";
+      var url =
+        'https://www.googleapis.com/drive/v3/files' +
+        '?q=' +
+        encodeURIComponent(q) +
+        '&pageSize=200' +
+        '&fields=' +
+        encodeURIComponent(
+          'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,imageMediaMetadata(time))',
+        ) +
+        '&supportsAllDrives=true&includeItemsFromAllDrives=true' +
+        (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+
+      var res = UrlFetchApp.fetch(url, {
+        headers: {Authorization: 'Bearer ' + oauthToken},
+        muteHttpExceptions: true,
+      });
+      if (res.getResponseCode() !== 200) break;
+      var data = JSON.parse(res.getContentText() || '{}');
+      var files = data.files || [];
+
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i];
+        var mime = String(f.mimeType || '').toLowerCase();
+        var name = String(f.name || '');
+        if (mime === 'application/vnd.google-apps.folder') {
+          if (!seenFolders[f.id]) {
+            seenFolders[f.id] = true;
+            queue.push({
+              id: f.id,
+              path: current.path + ' › ' + name,
+              segments: current.segments.concat([name]),
+            });
+          }
+        } else if (
+          mime.indexOf('image/') === 0 ||
+          /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(name)
+        ) {
+          images.push({
+            id: f.id,
+            name: name,
+            mimeType: mime,
+            size: parseInt(String(f.size || '0'), 10) || 0,
+            createdTime: f.createdTime || '',
+            modifiedTime: f.modifiedTime || '',
+            imageMetaTime:
+              f.imageMediaMetadata && f.imageMediaMetadata.time ? f.imageMediaMetadata.time : '',
+            parentId: current.id,
+            parentPath: current.path,
+            segments: current.segments,
+          });
+        }
+      }
+      pageToken = data.nextPageToken || '';
+    } while (pageToken);
+  }
+  return images;
+}
+
+function resolveExistingPhotoDate(item, allowBlobRead) {
+  // 1. Drive server-side EXIF metadata
+  if (item.imageMetaTime) {
+    var fromDriveExif = parseExifDateText(item.imageMetaTime, 'EXIF metadata');
+    if (fromDriveExif) return fromDriveExif;
+  }
+
+  // 2. Date encoded in filename
+  var fromName = parseDateFromFileNameGas(item.name);
+  if (fromName) return fromName;
+
+  // 3. Binary EXIF from file bytes (for older JPEGs/PNGs where Drive missed imageMediaMetadata)
+  if (allowBlobRead && item.size > 0 && item.size <= MAX_UPLOAD_BYTES) {
+    try {
+      var bytes = DriveApp.getFileById(item.id).getBlob().getBytes();
+      var fromBytes = extractExifDateFromGasBytes(bytes);
+      if (fromBytes) return fromBytes;
+    } catch (e) {}
+  }
+
+  // 4. Existing folder path date (e.g. if already in a dated folder like 12-Nov-25)
+  var fromFolder = parseFolderPathDateGas(item.segments, item.createdTime || item.modifiedTime);
+  if (fromFolder) return fromFolder;
+
+  // 5. Earliest Drive timestamp
+  var earliest = item.createdTime || item.modifiedTime;
+  if (item.createdTime && item.modifiedTime) {
+    earliest = item.createdTime < item.modifiedTime ? item.createdTime : item.modifiedTime;
+  }
+  var fromDriveTs = parseIsoFallbackDate(earliest, '', 'Drive file date');
+  if (fromDriveTs) return fromDriveTs;
+
+  var now = new Date();
+  return buildDateResult(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    12,
+    0,
+    0,
+    'Fallback date',
+  );
+}
+
+function resolveTargetFolderGas(pictureFolder, resolvedDate, createMissing, cache) {
+  var yyyy = String(resolvedDate.year);
+  var yy = yyyy.slice(-2);
+  var mmm = SHORT_MONTH_NAMES[resolvedDate.monthIdx] || 'Jan';
+  var mmmYy = mmm + '-' + yy;
+  var ddMmmYy = pad2(resolvedDate.day) + '-' + mmm + '-' + yy;
+  var key = yyyy + '/' + mmmYy + '/' + ddMmmYy;
+
+  if (Object.prototype.hasOwnProperty.call(cache, key)) {
+    return {folder: cache[key], folderPath: 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy};
+  }
+
+  var destFolder = null;
+  if (createMissing) {
+    var yf = getOrCreateChildFolder(pictureFolder, yyyy);
+    var mf = getOrCreateChildFolder(yf, mmmYy);
+    destFolder = getOrCreateChildFolder(mf, ddMmmYy);
+  } else {
+    var existingY = findChildFolderIfExistsGas(pictureFolder, yyyy);
+    var existingM = existingY ? findChildFolderIfExistsGas(existingY, mmmYy) : null;
+    destFolder = existingM ? findChildFolderIfExistsGas(existingM, ddMmmYy) : null;
+  }
+  cache[key] = destFolder;
+
+  return {
+    folder: destFolder,
+    folderPath: 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy,
+  };
+}
+
+function handleOrganizeExistingPhotos(body) {
+  var folderId = String((body && body.folderId) || ROOT_FOLDER_ID).trim();
+  if (!isFolderInsideRoot(folderId)) {
+    return {ok: false, error: 'Folder is outside the shared family folder.'};
+  }
+
+  var dryRun = Boolean(body && body.dryRun);
+  var batchLimit = Math.max(1, Math.min(40, parseInt(String((body && body.batchLimit) || 25), 10) || 25));
+
+  var zFolders = resolveZayaanFolders(folderId);
+  var allImages = listZayaanImagesRecursivelyFast(zFolders.zayaanFolder);
+
+  var folderCache = {};
+  var alreadyOrganized = 0;
+  var wouldMove = 0;
+  var movedCount = 0;
+  var remaining = 0;
+  var blobReads = 0;
+  var samples = [];
+
+  for (var i = 0; i < allImages.length; i++) {
+    var item = allImages[i];
+    var canReadBlob = !dryRun ? movedCount < batchLimit : blobReads < 15;
+    if (canReadBlob && !item.imageMetaTime) {
+      blobReads++;
+    }
+    var resolvedDate = resolveExistingPhotoDate(item, canReadBlob);
+    var target = resolveTargetFolderGas(zFolders.pictureFolder, resolvedDate, !dryRun, folderCache);
+
+    if (target.folder && item.parentId === target.folder.getId()) {
+      alreadyOrganized++;
+      continue;
+    }
+
+    wouldMove++;
+    if (samples.length < 12) {
+      samples.push({
+        name: item.name,
+        fromPath: item.parentPath,
+        toPath: target.folderPath,
+        sourceLabel: resolvedDate.sourceLabel,
+      });
+    }
+
+    if (!dryRun) {
+      if (movedCount < batchLimit) {
+        try {
+          DriveApp.getFileById(item.id).moveTo(target.folder);
+          movedCount++;
+        } catch (err) {
+          remaining++;
+        }
+      } else {
+        remaining++;
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    dryRun: dryRun,
+    totalImages: allImages.length,
+    alreadyOrganized: alreadyOrganized,
+    wouldMove: wouldMove,
+    movedCount: movedCount,
+    remaining: dryRun ? wouldMove : remaining,
+    done: dryRun ? wouldMove === 0 : remaining === 0,
+    samples: samples,
+  };
+}
+
+/**
+ * Optional standalone runner in Apps Script editor to rearrange all existing photos in batches.
+ */
+function rearrangeAllExistingPhotos() {
+  var totalMoved = 0;
+  var safety = 0;
+  while (safety < 40) {
+    safety++;
+    var res = handleOrganizeExistingPhotos({dryRun: false, batchLimit: 30});
+    totalMoved += res.movedCount || 0;
+    if (res.done || !res.movedCount) break;
+  }
+  return {totalMoved: totalMoved};
 }
 
 function isFolderInsideRoot(folderId) {
