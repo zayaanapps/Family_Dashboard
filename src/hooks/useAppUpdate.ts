@@ -201,56 +201,65 @@ export function useAppUpdate(): AppUpdateState {
   }, []);
 
   const fetchStaticApkMetadata = useCallback(async (): Promise<AppReleaseInfo | null> => {
-    try {
-      const url = `${import.meta.env.BASE_URL}apk-version.json?t=${Date.now()}`;
-      const res = await fetch(url, {cache: 'no-store'});
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        tagName?: unknown;
-        version?: unknown;
-        name?: unknown;
-        notes?: unknown;
-        publishedAt?: unknown;
-        downloadUrl?: unknown;
-        apkSizeBytes?: unknown;
-        htmlUrl?: unknown;
-      };
-      const rawTag = typeof data.tagName === 'string' ? data.tagName.trim() : '';
-      const version =
-        typeof data.version === 'string' && data.version.trim()
-          ? data.version.trim().replace(/^v/i, '')
-          : rawTag.replace(/^v/i, '');
-      if (!version) return null;
-      const notes = Array.isArray(data.notes)
-        ? data.notes.filter((n): n is string => typeof n === 'string' && Boolean(n.trim()))
-        : [];
-      const htmlUrl = isSafeGithubUrl(data.htmlUrl)
-        ? data.htmlUrl
-        : APK_LATEST_RELEASE_URL;
-      const downloadUrl = isSafeGithubUrl(data.downloadUrl)
-        ? data.downloadUrl
-        : `${APK_LATEST_RELEASE_URL}/download/Family-Dashboard.apk`;
-
-      return {
-        tagName: rawTag || `v${version}`,
-        version,
-        name:
-          typeof data.name === 'string' && data.name.trim()
-            ? data.name.trim()
-            : `Family Dashboard v${version}`,
-        notes,
-        publishedAt: typeof data.publishedAt === 'string' ? data.publishedAt : null,
-        downloadUrl,
-        apkSizeBytes:
-          typeof data.apkSizeBytes === 'number' && Number.isFinite(data.apkSizeBytes)
-            ? data.apkSizeBytes
-            : 0,
-        htmlUrl,
-      };
-    } catch {
-      return null;
+    const candidates = ['latest-apk.json', 'apk-version.json'];
+    for (const filename of candidates) {
+      try {
+        const url = `${import.meta.env.BASE_URL}${filename}?t=${Date.now()}`;
+        const res = await fetch(url, {cache: 'no-store'});
+        if (!res.ok) continue;
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('json')) {
+          const text = await res.text();
+          if (text.trim().startsWith('<')) continue;
+          const data = JSON.parse(text) as Record<string, unknown>;
+          const parsed = parseStaticManifest(data);
+          if (parsed) return parsed;
+          continue;
+        }
+        const data = (await res.json()) as Record<string, unknown>;
+        const parsed = parseStaticManifest(data);
+        if (parsed) return parsed;
+      } catch {
+        // Try next candidate manifest.
+      }
     }
+    return null;
   }, []);
+
+  function parseStaticManifest(data: Record<string, unknown>): AppReleaseInfo | null {
+    const rawTag = typeof data.tagName === 'string' ? data.tagName.trim() : '';
+    const version =
+      typeof data.version === 'string' && data.version.trim()
+        ? data.version.trim().replace(/^v/i, '')
+        : rawTag.match(/(\d+(?:\.\d+)*)/)?.[1] ?? rawTag.replace(/^v/i, '');
+    if (!version) return null;
+    const notes = Array.isArray(data.notes)
+      ? data.notes.filter((n): n is string => typeof n === 'string' && Boolean(n.trim()))
+      : parseReleaseNotes(data.body);
+    const htmlUrl = isSafeGithubUrl(data.htmlUrl)
+      ? data.htmlUrl
+      : APK_LATEST_RELEASE_URL;
+    const downloadUrl = isSafeGithubUrl(data.downloadUrl)
+      ? data.downloadUrl
+      : `${APK_LATEST_RELEASE_URL}/download/Family-Dashboard.apk`;
+
+    return {
+      tagName: rawTag || `v${version}`,
+      version,
+      name:
+        typeof data.name === 'string' && data.name.trim()
+          ? data.name.trim()
+          : `Family Dashboard v${version}`,
+      notes,
+      publishedAt: typeof data.publishedAt === 'string' ? data.publishedAt : null,
+      downloadUrl,
+      apkSizeBytes:
+        typeof data.apkSizeBytes === 'number' && Number.isFinite(data.apkSizeBytes)
+          ? data.apkSizeBytes
+          : 0,
+      htmlUrl,
+    };
+  }
 
   const fetchNativeRelease = useCallback(async (): Promise<AppReleaseInfo | null> => {
     const updater = getNativeAppUpdater();

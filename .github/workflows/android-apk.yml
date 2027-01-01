@@ -243,7 +243,7 @@ jobs:
           draft: false
           prerelease: false
 
-      - name: Generate apk-version.json metadata
+      - name: Generate latest-apk.json metadata
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
           APP_TAG: ${{ steps.meta.outputs.tag }}
@@ -262,6 +262,7 @@ jobs:
               tagName: process.env.APP_TAG,
               version: process.env.APP_VERSION,
               name: process.env.APP_NAME,
+              body: process.env.SHORT_MSG || "Android APK release",
               notes: [
                 process.env.SHORT_MSG || "Android APK release",
                 "Package ID: com.zayaanapps.familydashboard"
@@ -271,11 +272,13 @@ jobs:
               apkSizeBytes,
               htmlUrl: `https://github.com/${process.env.GITHUB_REPO}/releases/tag/${process.env.APP_TAG}`
             };
-            fs.writeFileSync("apk-meta/apk-version.json", JSON.stringify(payload, null, 2));
+            const json = JSON.stringify(payload, null, 2);
+            fs.writeFileSync("apk-meta/latest-apk.json", json);
+            fs.writeFileSync("apk-meta/apk-version.json", json);
           '
-          cat apk-meta/apk-version.json
+          cat apk-meta/latest-apk.json
 
-      - name: Deploy apk-version.json to gh-pages
+      - name: Deploy latest-apk.json to gh-pages
         if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         uses: peaceiris/actions-gh-pages@v4
         with:
@@ -283,4 +286,4 @@ jobs:
           publish_dir: ./apk-meta
           keep_files: true
           force_orphan: false
-          commit_message: "chore: update apk-version.json (${{ steps.meta.outputs.tag }})"
+          commit_message: "chore: update latest-apk.json (${{ steps.meta.outputs.tag }})"
