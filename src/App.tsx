@@ -16,6 +16,7 @@ import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
 import {DriveBrowser} from './components/DriveBrowser';
 import {ExitConfirmSheet} from './components/ExitConfirmSheet';
+import {GoogleAccountsView} from './components/GoogleAccountsView';
 import {GoogleSignInButton} from './components/GoogleSignInButton';
 import {GoogleTasksView} from './components/GoogleTasksView';
 import {HomeDashboard} from './components/HomeDashboard';
@@ -566,6 +567,16 @@ export default function App() {
         onClose={() => setOpenModule(null)}
       >
         <AdhanAlarmView now={now} onSettingsChange={setAdhanSettings} />
+      </BottomSheet>
+
+      {/* Google Account Manager sheet */}
+      <BottomSheet
+        open={openModule === 'accounts'}
+        title="Google Accounts"
+        subtitle="Tags, inactivity tracker & storage quota"
+        onClose={() => setOpenModule(null)}
+      >
+        <GoogleAccountsView />
       </BottomSheet>
 
       {/* Events quick sheet with add & delete */}

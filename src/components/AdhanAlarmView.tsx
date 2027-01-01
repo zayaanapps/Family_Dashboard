@@ -13,6 +13,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Save,
   Square,
   Trash2,
   Volume2,
@@ -64,6 +65,8 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
     getCachedLocalAudioPaths(),
   );
   const [isDownloadingAudio, setIsDownloadingAudio] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const [notice, setNotice] = useState<{type: 'ok' | 'error'; text: string} | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const settingsRef = useRef(settings);
@@ -802,6 +805,55 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
           </div>
         )}
       </div>
+
+      <button
+        type="button"
+        disabled={isSaving}
+        onClick={() => {
+          setIsSaving(true);
+          setEditingId(null);
+          setNotice(null);
+          saveAdhanSettings(settings);
+          onSettingsChange?.(settings);
+          void syncNativeAdhanAlarms(settings)
+            .then((result) => {
+              setJustSaved(true);
+              window.setTimeout(() => setJustSaved(false), 2500);
+              setNotice({
+                type: 'ok',
+                text: result.nativeSynced
+                  ? `Settings saved & ${result.scheduledCount} daily alarm${result.scheduledCount === 1 ? '' : 's'} synced on device.`
+                  : 'Prayer & Adhan settings saved.',
+              });
+            })
+            .catch((err) => {
+              setNotice({
+                type: 'error',
+                text: err instanceof Error ? err.message : 'Unable to save & sync settings.',
+              });
+            })
+            .finally(() => {
+              setIsSaving(false);
+            });
+        }}
+        className={`flex h-11 w-full items-center justify-center gap-2 rounded-2xl px-4 text-[13.5px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+          justSaved
+            ? 'border border-accent/40 bg-accent-soft text-accent'
+            : 'bg-accent text-white shadow-[0_6px_16px_-6px_rgba(0,122,85,0.45)] hover:bg-accent-hover'
+        }`}
+      >
+        {justSaved ? (
+          <>
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Saved</span>
+          </>
+        ) : (
+          <>
+            <Save className="h-4 w-4" />
+            <span>{isSaving ? 'Saving…' : 'Save Settings'}</span>
+          </>
+        )}
+      </button>
 
       {notice && (
         <div

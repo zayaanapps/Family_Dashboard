@@ -2,6 +2,7 @@ export type NavTab = 'home' | 'family' | 'tasks' | 'calendar' | 'more';
 
 export type QuickModule =
   | 'prayer'
+  | 'accounts'
   | 'tasks'
   | 'calendar'
   | 'events'

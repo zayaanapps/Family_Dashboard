@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Database,
   Files,
+  HardDrive,
   Images,
   LayoutGrid,
   MapPin,
@@ -594,6 +595,13 @@ export function MoreView({
       badge: shoppingLeft > 0 ? shoppingLeft : undefined,
       icon: ShoppingBasket,
       onClick: () => onOpenModule('shopping'),
+    },
+    {
+      id: 'accounts',
+      label: 'Google Accounts',
+      desc: 'Tags, inactivity & storage quota',
+      icon: HardDrive,
+      onClick: () => onOpenModule('accounts'),
     },
     {
       id: 'announcements',
