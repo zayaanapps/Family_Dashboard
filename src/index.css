@@ -3,17 +3,17 @@
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
-  --color-canvas: #f4f6f6;
+  --color-canvas: #f2faf6;
   --color-surface: #ffffff;
-  --color-surface-muted: #eef2f1;
-  --color-line: #e1e7e6;
-  --color-line-subtle: #edf1f0;
-  --color-ink: #121818;
-  --color-ink-muted: #52605e;
-  --color-ink-soft: #71807d;
-  --color-accent: #0f766e;
-  --color-accent-hover: #0d625b;
-  --color-accent-soft: #e6f2f0;
+  --color-surface-muted: #ebf6f1;
+  --color-line: #cfe6dc;
+  --color-line-subtle: #e3f1ea;
+  --color-ink: #0f231d;
+  --color-ink-muted: #476359;
+  --color-ink-soft: #668278;
+  --color-accent: #007a55;
+  --color-accent-hover: #006143;
+  --color-accent-soft: #e6f5ee;
 }
 
 @layer base {

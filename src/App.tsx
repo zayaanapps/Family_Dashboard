@@ -345,21 +345,23 @@ export default function App() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Only sticky element: compact top header (always keeps homepage look & returns home) */}
-        <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur-md pt-safe">
-          <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
+        <header className="sticky top-0 z-30 border-b border-line bg-[#ebf8f2]/95 backdrop-blur-md shadow-[0_2px_10px_-6px_rgba(0,122,85,0.16)] pt-safe">
+          <div className="mx-auto flex h-13 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
             <button
               type="button"
               onClick={goHome}
               aria-label={`${state.familyName} — Return to homepage`}
-              className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition-opacity hover:opacity-80 active:opacity-75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition-opacity hover:opacity-85 active:opacity-75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
-              <img
-                src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
-                alt=""
-                className="h-7 w-7 shrink-0 rounded-lg lg:hidden"
-                referrerPolicy="no-referrer"
-              />
-              <span className="truncate font-display text-[15px] font-semibold tracking-tight text-ink">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line bg-surface shadow-[0_1px_4px_-2px_rgba(0,122,85,0.18)] lg:hidden">
+                <img
+                  src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
+                  alt=""
+                  className="h-7 w-7 rounded-lg object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              </span>
+              <span className="truncate font-display text-[15px] font-bold tracking-tight text-[#046c4e]">
                 {state.familyName}
               </span>
             </button>
@@ -381,7 +383,7 @@ export default function App() {
                     ? googleAuth.user?.email || 'Google Account'
                     : 'Login with Google'
                 }
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full transition-transform active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-accent shadow-[0_1px_4px_-2px_rgba(0,122,85,0.16)] transition-all hover:border-accent/45 hover:bg-accent-soft/70 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 {googleAuth.isSignedIn ? (
                   <>
@@ -391,29 +393,27 @@ export default function App() {
                         alt={googleAuth.user.displayName || 'Profile'}
                         onError={() => setProfilePhotoError(true)}
                         referrerPolicy="no-referrer"
-                        className="h-8 w-8 rounded-full border border-line object-cover"
+                        className="h-full w-full rounded-[10px] object-cover"
                       />
                     ) : (
-                      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-accent/35 bg-accent-soft text-[11px] font-semibold text-accent">
+                      <span className="inline-flex h-full w-full items-center justify-center rounded-[10px] bg-accent-soft text-[11px] font-bold text-accent">
                         {googleInitials}
                       </span>
                     )}
                     <span
-                      className="absolute right-1 bottom-1 h-2.5 w-2.5 rounded-full bg-[#287a46] ring-2 ring-surface"
+                      className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-[#007a55] ring-2 ring-surface"
                       aria-hidden="true"
                     />
                   </>
                 ) : (
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface-muted text-ink-muted transition-colors hover:border-accent/45 hover:text-ink">
-                    <User className="h-4 w-4" strokeWidth={2} />
-                  </span>
+                  <User className="h-[18px] w-[18px]" strokeWidth={2} />
                 )}
               </button>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4 lg:pb-6">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-3 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4 lg:pb-6">
           {driveSection === 'drive' ? (
             <DriveBrowser
               key={authSessionVersion}
