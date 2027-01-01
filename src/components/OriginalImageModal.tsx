@@ -31,8 +31,8 @@ import {
 import {useBackHandler} from '../utils/backNavigation';
 import {
   printImageUrl,
+  saveBlobToDevice,
   shareFileBlob,
-  triggerBlobDownload,
 } from '../utils/fileActions';
 
 interface OriginalImageModalProps {
@@ -231,10 +231,18 @@ export function OriginalImageModal({
     setIsDownloading(true);
     setActionStatus(null);
     try {
-      if (originalBlob) {
-        triggerBlobDownload(originalBlob.blob, originalBlob.downloadName);
-      } else {
-        await downloadDriveFile(token, file);
+      const res = originalBlob
+        ? await saveBlobToDevice(
+            originalBlob.blob,
+            originalBlob.downloadName,
+            originalBlob.blob.type || file.mimeType,
+          )
+        : await downloadDriveFile(token, file);
+      if (res.savedTo) {
+        setActionStatus({
+          type: 'info',
+          text: `Saved to ${res.savedTo}.`,
+        });
       }
     } catch (err) {
       if (err instanceof DriveApiError && err.status === 401) {

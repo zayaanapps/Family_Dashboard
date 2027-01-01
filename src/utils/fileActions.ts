@@ -5,10 +5,96 @@ import {
 } from '../services/driveService';
 
 const PRINT_SHEET_ID = 'app-print-sheet';
+const NATIVE_STAGE_CHUNK_BYTES = 1_572_864; // 1.5 MiB per Capacitor bridge chunk
+
+interface NativeFileActionsPlugin {
+  beginStaging(): Promise<{sessionId: string}>;
+  appendStaging(options: {sessionId: string; base64Chunk: string}): Promise<void>;
+  discardStaging(options: {sessionId: string}): Promise<void>;
+  commitDownload(options: {
+    sessionId: string;
+    fileName: string;
+    mimeType?: string;
+  }): Promise<{saved?: boolean; fileName?: string; location?: string}>;
+  commitShare(options: {
+    sessionId: string;
+    fileName: string;
+    mimeType?: string;
+    title?: string;
+  }): Promise<{shared?: boolean}>;
+  commitPrintPdf(options: {
+    sessionId: string;
+    jobName: string;
+  }): Promise<{started?: boolean}>;
+  printWebView(options: {jobName: string}): Promise<{started?: boolean}>;
+}
+
+function getNativeFileActionsPlugin(): NativeFileActionsPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      Plugins?: {
+        NativeFileActions?: NativeFileActionsPlugin;
+      };
+    };
+  };
+  const plugin = win.Capacitor?.Plugins?.NativeFileActions;
+  if (
+    win.Capacitor?.isNativePlatform?.() &&
+    plugin &&
+    typeof plugin.beginStaging === 'function' &&
+    typeof plugin.commitDownload === 'function' &&
+    typeof plugin.commitShare === 'function'
+  ) {
+    return plugin;
+  }
+  return null;
+}
+
+function blobSliceToBase64(slice: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => {
+      reject(reader.error || new Error('Unable to read file data.'));
+    };
+    reader.readAsDataURL(slice);
+  });
+}
+
+async function stageBlobToNative(
+  plugin: NativeFileActionsPlugin,
+  blob: Blob,
+): Promise<string> {
+  const {sessionId} = await plugin.beginStaging();
+  try {
+    if (blob.size > 0) {
+      for (let offset = 0; offset < blob.size; offset += NATIVE_STAGE_CHUNK_BYTES) {
+        const chunk = blob.slice(offset, offset + NATIVE_STAGE_CHUNK_BYTES);
+        const base64Chunk = await blobSliceToBase64(chunk);
+        await plugin.appendStaging({sessionId, base64Chunk});
+      }
+    }
+    return sessionId;
+  } catch (err) {
+    void plugin.discardStaging({sessionId}).catch(() => {});
+    throw err;
+  }
+}
 
 export interface ShareActionResult {
   status: 'shared' | 'copied' | 'downloaded' | 'cancelled';
   message?: string;
+}
+
+export interface DownloadActionResult {
+  fileName: string;
+  savedTo?: string;
 }
 
 export function isFilePrintable(category: DriveFileCategory, mimeType?: string): boolean {
@@ -36,6 +122,29 @@ export function triggerBlobDownload(blob: Blob, downloadName: string): void {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
 }
 
+export async function saveBlobToDevice(
+  blob: Blob,
+  downloadName: string,
+  mimeType?: string,
+): Promise<DownloadActionResult> {
+  const native = getNativeFileActionsPlugin();
+  if (native) {
+    const sessionId = await stageBlobToNative(native, blob);
+    const res = await native.commitDownload({
+      sessionId,
+      fileName: downloadName,
+      mimeType: mimeType || blob.type || undefined,
+    });
+    return {
+      fileName: res.fileName || downloadName,
+      savedTo: res.location || 'Downloads',
+    };
+  }
+
+  triggerBlobDownload(blob, downloadName);
+  return {fileName: downloadName};
+}
+
 export async function shareFileBlob(options: {
   blob: Blob;
   fileName: string;
@@ -47,6 +156,18 @@ export async function shareFileBlob(options: {
   const {blob, fileName, mimeType, title, webViewLink, hideSourceMeta = false} = options;
   const effectiveMime = mimeType || blob.type || 'application/octet-stream';
   const shareTitle = title || fileName;
+
+  const native = getNativeFileActionsPlugin();
+  if (native) {
+    const sessionId = await stageBlobToNative(native, blob);
+    await native.commitShare({
+      sessionId,
+      fileName,
+      mimeType: effectiveMime,
+      title: shareTitle,
+    });
+    return {status: 'shared'};
+  }
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     const shareFile = new File([blob], fileName, {type: effectiveMime});
@@ -105,7 +226,11 @@ function clearPrintSheet(): void {
   }
 }
 
-function mountAndPrintSheet(nodes: HTMLElement[], onDispose?: () => void): void {
+async function mountAndPrintSheet(
+  nodes: HTMLElement[],
+  jobName: string,
+  onDispose?: () => void,
+): Promise<void> {
   clearPrintSheet();
 
   const sheet = document.createElement('div');
@@ -129,6 +254,19 @@ function mountAndPrintSheet(nodes: HTMLElement[], onDispose?: () => void): void 
     clearPrintSheet();
     onDispose?.();
   };
+
+  const native = getNativeFileActionsPlugin();
+  if (native && typeof native.printWebView === 'function') {
+    fallbackTimer = window.setTimeout(cleanup, 20_000);
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    try {
+      await native.printWebView({jobName});
+    } catch (err) {
+      cleanup();
+      throw err;
+    }
+    return;
+  }
 
   window.addEventListener('afterprint', cleanup, {once: true});
   fallbackTimer = window.setTimeout(cleanup, 120_000);
@@ -185,7 +323,7 @@ export async function printImageUrl(
   img.src = src;
 
   await waitForImageElement(img);
-  mountAndPrintSheet([img], onDispose);
+  await mountAndPrintSheet([img], title || 'Photo', onDispose);
 }
 
 export async function printPdfUrl(
@@ -193,6 +331,22 @@ export async function printPdfUrl(
   title?: string,
   onDispose?: () => void,
 ): Promise<void> {
+  const native = getNativeFileActionsPlugin();
+  if (native && typeof native.commitPrintPdf === 'function') {
+    const res = await fetch(pdfUrl);
+    const pdfBlob = await res.blob();
+    const sessionId = await stageBlobToNative(native, pdfBlob);
+    try {
+      await native.commitPrintPdf({
+        sessionId,
+        jobName: title || 'Document.pdf',
+      });
+    } finally {
+      onDispose?.();
+    }
+    return;
+  }
+
   const [pdfjsLib, workerMod] = await Promise.all([
     import('pdfjs-dist'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
@@ -238,17 +392,21 @@ export async function printPdfUrl(
       pageImages.push(img);
     }
 
-    mountAndPrintSheet(pageImages, onDispose);
+    await mountAndPrintSheet(pageImages, title || 'Document', onDispose);
   } finally {
     void loadingTask.destroy().catch(() => {});
   }
 }
 
-export function printTextContent(text: string, onDispose?: () => void): void {
+export async function printTextContent(
+  text: string,
+  title?: string,
+  onDispose?: () => void,
+): Promise<void> {
   const pre = document.createElement('pre');
   pre.className = 'app-print-text';
   pre.textContent = text;
-  mountAndPrintSheet([pre], onDispose);
+  await mountAndPrintSheet([pre], title || 'Document', onDispose);
 }
 
 export async function printDriveItem(
@@ -281,6 +439,13 @@ export async function printDriveItem(
   }
 
   if (previewMime === 'application/pdf') {
+    const native = getNativeFileActionsPlugin();
+    if (native && typeof native.commitPrintPdf === 'function') {
+      const sessionId = await stageBlobToNative(native, blob);
+      await native.commitPrintPdf({sessionId, jobName: file.name});
+      return;
+    }
+
     if (!objectUrl) {
       objectUrl = URL.createObjectURL(blob);
       ownsObjectUrl = true;
@@ -306,7 +471,7 @@ export async function printDriveItem(
 
   if (previewMime.startsWith('text/')) {
     const text = await blob.text();
-    printTextContent(text);
+    await printTextContent(text, file.name);
     return;
   }
 

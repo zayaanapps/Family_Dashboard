@@ -51,6 +51,7 @@ import {useBackHandler} from '../utils/backNavigation';
 import {
   isFilePrintable,
   printDriveItem,
+  saveBlobToDevice,
   shareFileBlob,
 } from '../utils/fileActions';
 import {isNativeAndroidApk} from '../utils/platform';
@@ -444,12 +445,27 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
     setBreadcrumbs((prev) => prev.slice(0, index + 1));
   };
 
-  const handleDownload = async (file: DriveFileItem) => {
+  const handleDownload = async (
+    file: DriveFileItem,
+    cached?: {blob?: Blob | null; downloadName?: string | null; previewMime?: string},
+  ) => {
     if (!token || file.category === 'folder') return;
     setDownloadingId(file.id);
     setActionNotice(null);
     try {
-      await downloadDriveFile(token, file);
+      const res = cached?.blob
+        ? await saveBlobToDevice(
+            cached.blob,
+            cached.downloadName || file.name,
+            cached.previewMime,
+          )
+        : await downloadDriveFile(token, file);
+      if (res.savedTo) {
+        setActionNotice({
+          type: 'info',
+          text: `Saved "${res.fileName}" to ${res.savedTo}.`,
+        });
+      }
     } catch (err) {
       if (err instanceof DriveApiError && err.status === 401) {
         clearAccessToken();
@@ -1468,7 +1484,13 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleDownload(preview.file)}
+                  onClick={() =>
+                    void handleDownload(preview.file, {
+                      blob: preview.blob,
+                      downloadName: preview.downloadName,
+                      previewMime: preview.mime,
+                    })
+                  }
                   disabled={downloadingId === preview.file.id}
                   aria-label="Download file"
                   title="Download"

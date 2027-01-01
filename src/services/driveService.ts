@@ -487,15 +487,11 @@ export async function fetchDriveFileBlob(
   return {blob, downloadName, previewMime};
 }
 
-export async function downloadDriveFile(token: string, file: DriveFileItem): Promise<void> {
-  const {blob, downloadName} = await fetchDriveFileBlob(token, file);
-  const objectUrl = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = objectUrl;
-  anchor.download = downloadName;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+export async function downloadDriveFile(
+  token: string,
+  file: DriveFileItem,
+): Promise<{fileName: string; savedTo?: string}> {
+  const {blob, downloadName, previewMime} = await fetchDriveFileBlob(token, file);
+  const {saveBlobToDevice} = await import('../utils/fileActions');
+  return saveBlobToDevice(blob, downloadName, previewMime);
 }

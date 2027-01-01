@@ -105,7 +105,7 @@ jobs:
           cp -rf resources/android-res/* android/app/src/main/res/
           npx cap copy android
 
-      - name: Add native Android Google picker & self-updater plugins
+      - name: Add native Android Google picker, file actions & self-updater plugins
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           RUN_NUM: ${{ github.run_number }}
@@ -115,6 +115,7 @@ jobs:
           mkdir -p "$APP_JAVA_DIR"
           cp -f resources/android-native/NativeGoogleAuthPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeAppUpdaterPlugin.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/NativeFileActionsPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
           # Bundle the original-quality home photo directly inside the APK so it loads instantly offline.
           mkdir -p android/app/src/main/assets
@@ -133,25 +134,46 @@ jobs:
               g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.android.gms:play-services-auth:21.2.0'\''");
             }
             fs.writeFileSync(gradlePath, g);
-            // Add REQUEST_INSTALL_PACKAGES permission for in-app APK self-install
+            // Add required APK permissions (self-install + legacy Android <= 9 Downloads write + share queries)
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let m = fs.readFileSync(manifestPath, "utf8");
+            const perms = [];
             if (!m.includes("REQUEST_INSTALL_PACKAGES")) {
-              m = m.replace(/<application/, "    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />\n\n    <application");
-              fs.writeFileSync(manifestPath, m);
+              perms.push("    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />");
             }
-            // Ensure FileProvider exposes cache directory for downloaded APK
+            if (!m.includes("WRITE_EXTERNAL_STORAGE")) {
+              perms.push("    <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\" />");
+            }
+            if (!m.includes("READ_EXTERNAL_STORAGE")) {
+              perms.push("    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />");
+            }
+            if (perms.length > 0) {
+              m = m.replace(/<application/, perms.join("\n") + "\n\n    <application");
+            }
+            if (!m.includes("android.intent.action.SEND")) {
+              const sendIntentQuery = "        <intent>\n            <action android:name=\"android.intent.action.SEND\" />\n            <data android:mimeType=\"*/*\" />\n        </intent>";
+              if (m.includes("</queries>")) {
+                m = m.replace("</queries>", sendIntentQuery + "\n    </queries>");
+              } else {
+                m = m.replace("</manifest>", "    <queries>\n" + sendIntentQuery + "\n    </queries>\n</manifest>");
+              }
+            }
+            fs.writeFileSync(manifestPath, m);
+            // Ensure FileProvider exposes cache directory for shared files, print temp PDFs, and APK updates
             const pathsPath = "android/app/src/main/res/xml/file_paths.xml";
             if (fs.existsSync(pathsPath)) {
               let fp = fs.readFileSync(pathsPath, "utf8");
               if (!fp.includes("<cache-path")) {
                 fp = fp.replace("</paths>", "    <cache-path name=\"apk_updates\" path=\".\" />\n</paths>");
-                fs.writeFileSync(pathsPath, fp);
               }
+              if (!fp.includes("<files-path")) {
+                fp = fp.replace("</paths>", "    <files-path name=\"app_files\" path=\".\" />\n</paths>");
+              }
+              fs.writeFileSync(pathsPath, fp);
             }
           '
           grep -n "versionCode\|versionName\|play-services-auth" android/app/build.gradle
-          grep -n "REQUEST_INSTALL_PACKAGES" android/app/src/main/AndroidManifest.xml
+          grep -n "uses-permission\|REQUEST_INSTALL_PACKAGES\|WRITE_EXTERNAL_STORAGE\|READ_EXTERNAL_STORAGE\|action.SEND" android/app/src/main/AndroidManifest.xml
           cat android/app/src/main/res/xml/file_paths.xml
 
       - name: Build Android APK (Signed Release if secrets set, else Debug)

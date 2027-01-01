@@ -38,6 +38,7 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(NativeGoogleAuthPlugin.class);
     registerPlugin(NativeAppUpdaterPlugin.class);
+    registerPlugin(NativeFileActionsPlugin.class);
     super.onCreate(savedInstanceState);
 
     configureSystemBars();
