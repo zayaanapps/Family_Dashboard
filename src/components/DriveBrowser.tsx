@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
-  Eye,
   File,
   FileAudio,
   FileImage,
@@ -20,9 +19,11 @@ import {
   List,
   Loader2,
   Presentation,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   Users,
   X,
 } from 'lucide-react';
@@ -47,6 +48,11 @@ import {
   type GoogleAccountProfile,
 } from '../services/googleAuth';
 import {useBackHandler} from '../utils/backNavigation';
+import {
+  isFilePrintable,
+  printDriveItem,
+  shareFileBlob,
+} from '../utils/fileActions';
 import {isNativeAndroidApk} from '../utils/platform';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
@@ -67,9 +73,16 @@ interface Crumb {
 interface PreviewState {
   file: DriveFileItem;
   url: string | null;
+  blob: Blob | null;
+  downloadName: string | null;
   mime: string;
   loading: boolean;
   error: string | null;
+}
+
+interface ActionNoticeState {
+  type: 'info' | 'error';
+  text: string;
 }
 
 const VIEW_MODE_KEY = 'family_drive_view_mode';
@@ -233,7 +246,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
   const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
   const [sortMode, setSortMode] = useState<SortMode>('name');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [printingId, setPrintingId] = useState<string | null>(null);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<ActionNoticeState | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [imagePreviewFile, setImagePreviewFile] = useState<DriveFileItem | null>(null);
 
@@ -442,12 +457,86 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         setNeedsAuth(true);
         setAuthNotice('Session expired. Please sign in again to download files.');
       } else {
-        setActionNotice(
-          err instanceof Error ? err.message : `Failed to download ${file.name}.`,
-        );
+        setActionNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : `Failed to download ${file.name}.`,
+        });
       }
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const handlePrint = async (
+    file: DriveFileItem,
+    cached?: {blob?: Blob | null; previewMime?: string; url?: string | null},
+  ) => {
+    if (!token || file.category === 'folder') return;
+    setPrintingId(file.id);
+    setActionNotice(null);
+    try {
+      await printDriveItem(token, file, cached);
+    } catch (err) {
+      if (err instanceof DriveApiError && err.status === 401) {
+        clearAccessToken();
+        setToken(null);
+        setNeedsAuth(true);
+        setAuthNotice('Session expired. Please sign in again to print files.');
+      } else {
+        setActionNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : `Unable to print ${file.name}.`,
+        });
+      }
+    } finally {
+      setPrintingId(null);
+    }
+  };
+
+  const handleShare = async (
+    file: DriveFileItem,
+    cached?: {blob?: Blob | null; downloadName?: string | null; previewMime?: string},
+  ) => {
+    if (!token || file.category === 'folder') return;
+    setSharingId(file.id);
+    setActionNotice(null);
+    try {
+      let blob = cached?.blob || null;
+      let downloadName = cached?.downloadName || file.name;
+      let previewMime = cached?.previewMime || file.mimeType;
+
+      if (!blob) {
+        const fetched = await fetchDriveFileBlob(token, file);
+        blob = fetched.blob;
+        downloadName = fetched.downloadName;
+        previewMime = fetched.previewMime;
+      }
+
+      const result = await shareFileBlob({
+        blob,
+        fileName: downloadName,
+        mimeType: previewMime,
+        title: file.name,
+        webViewLink: file.webViewLink,
+      });
+
+      if (result.message) {
+        setActionNotice({type: 'info', text: result.message});
+      }
+    } catch (err) {
+      if (err instanceof DriveApiError && err.status === 401) {
+        clearAccessToken();
+        setToken(null);
+        setNeedsAuth(true);
+        setAuthNotice('Session expired. Please sign in again to share files.');
+      } else {
+        setActionNotice({
+          type: 'error',
+          text: err instanceof Error ? err.message : `Unable to share ${file.name}.`,
+        });
+      }
+    } finally {
+      setSharingId(null);
     }
   };
 
@@ -468,16 +557,40 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
     }
 
     if (!canPreviewInline(file)) {
-      setPreview({file, url: null, mime: file.mimeType, loading: false, error: null});
+      setPreview({
+        file,
+        url: null,
+        blob: null,
+        downloadName: null,
+        mime: file.mimeType,
+        loading: false,
+        error: null,
+      });
       return;
     }
 
-    setPreview({file, url: null, mime: file.mimeType, loading: true, error: null});
+    setPreview({
+      file,
+      url: null,
+      blob: null,
+      downloadName: null,
+      mime: file.mimeType,
+      loading: true,
+      error: null,
+    });
     try {
-      const {blob, previewMime} = await fetchDriveFileBlob(token, file);
+      const {blob, downloadName, previewMime} = await fetchDriveFileBlob(token, file);
       const url = URL.createObjectURL(blob);
       previewUrlRef.current = url;
-      setPreview({file, url, mime: previewMime, loading: false, error: null});
+      setPreview({
+        file,
+        url,
+        blob,
+        downloadName,
+        mime: previewMime,
+        loading: false,
+        error: null,
+      });
     } catch (err) {
       if (err instanceof DriveApiError && err.status === 401) {
         setPreview(null);
@@ -489,6 +602,8 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         setPreview({
           file,
           url: null,
+          blob: null,
+          downloadName: null,
           mime: file.mimeType,
           loading: false,
           error: err instanceof Error ? err.message : 'Unable to load preview.',
@@ -824,11 +939,25 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
 
       {actionNotice && (
         <div
-          role="alert"
-          className="flex items-center gap-2 rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] px-3 py-2 text-xs text-[#9b3d2b]"
+          role={actionNotice.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            actionNotice.type === 'error'
+              ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+              : 'border-accent/30 bg-accent-soft text-accent'
+          }`}
         >
-          <AlertCircle className="h-4 w-4 shrink-0" />
-          <span>{actionNotice}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span className="min-w-0">{actionNotice.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            aria-label="Dismiss message"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-black/5 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -984,6 +1113,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                     })
                   : '';
                 const isDownloading = downloadingId === file.id;
+                const isPrinting = printingId === file.id;
+                const isSharing = sharingId === file.id;
+                const canPrint = isFilePrintable(file.category, file.mimeType);
                 const isFolder = file.category === 'folder';
 
                 return (
@@ -1030,11 +1162,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                         </span>
                       </div>
 
-                      <div
-                        className={`mt-1.5 flex items-center gap-1.5 pl-1 pb-0.5 ${
-                          !isFolder ? 'pr-8' : 'pr-1'
-                        }`}
-                      >
+                      <div className="mt-1.5 flex items-center gap-1.5 px-1 pb-0.5">
                         <div className="min-w-0 flex-1">
                           <p className="line-clamp-1 text-xs font-semibold leading-snug text-ink">
                             {file.name}
@@ -1058,20 +1186,50 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                     </button>
 
                     {!isFolder && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDownload(file)}
-                        disabled={isDownloading}
-                        aria-label={`Download ${file.name}`}
-                        title="Download"
-                        className="absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#c4d0ce] bg-surface text-accent shadow-2xs transition-colors hover:border-accent hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
-                      >
-                        {isDownloading ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Download className="h-3.5 w-3.5" />
-                        )}
-                      </button>
+                      <div className="mt-1.5 flex items-center gap-1 border-t border-[#d9e2e0] pt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handlePrint(file)}
+                          disabled={!canPrint || isPrinting}
+                          aria-label={`Print ${file.name}`}
+                          title={canPrint ? 'Print' : 'Printing not supported for this file'}
+                          className="inline-flex h-7 flex-1 items-center justify-center rounded-lg border border-[#c4d0ce] bg-surface text-ink-muted shadow-2xs transition-colors hover:border-accent/50 hover:text-ink cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {isPrinting ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Printer className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleShare(file)}
+                          disabled={isSharing}
+                          aria-label={`Share ${file.name}`}
+                          title="Share"
+                          className="inline-flex h-7 flex-1 items-center justify-center rounded-lg border border-[#c4d0ce] bg-surface text-ink-muted shadow-2xs transition-colors hover:border-accent/50 hover:text-ink cursor-pointer disabled:opacity-60"
+                        >
+                          {isSharing ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Share2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownload(file)}
+                          disabled={isDownloading}
+                          aria-label={`Download ${file.name}`}
+                          title="Download"
+                          className="inline-flex h-7 flex-1 items-center justify-center rounded-lg border border-accent/35 bg-accent-soft text-accent shadow-2xs transition-colors hover:border-accent hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
+                        >
+                          {isDownloading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
                     )}
                   </div>
                 );
@@ -1093,6 +1251,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                   })
                 : '';
               const isDownloading = downloadingId === file.id;
+              const isPrinting = printingId === file.id;
+              const isSharing = sharingId === file.id;
+              const canPrint = isFilePrintable(file.category, file.mimeType);
 
               return (
                 <li
@@ -1157,12 +1318,31 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => void handleOpenPreview(file)}
-                        aria-label={`Preview ${file.name}`}
-                        title="View"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#c4d0ce] bg-canvas text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+                        onClick={() => void handlePrint(file)}
+                        disabled={!canPrint || isPrinting}
+                        aria-label={`Print ${file.name}`}
+                        title={canPrint ? 'Print' : 'Printing not supported for this file'}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#c4d0ce] bg-canvas text-ink-muted transition-colors hover:border-accent/50 hover:bg-surface-muted hover:text-ink cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
                       >
-                        <Eye className="h-3.5 w-3.5" />
+                        {isPrinting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Printer className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleShare(file)}
+                        disabled={isSharing}
+                        aria-label={`Share ${file.name}`}
+                        title="Share"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#c4d0ce] bg-canvas text-ink-muted transition-colors hover:border-accent/50 hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-60"
+                      >
+                        {isSharing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Share2 className="h-3.5 w-3.5" />
+                        )}
                       </button>
                       <button
                         type="button"
@@ -1238,9 +1418,61 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
+                  onClick={() =>
+                    void handlePrint(preview.file, {
+                      blob: preview.blob,
+                      previewMime: preview.mime,
+                      url: preview.url,
+                    })
+                  }
+                  disabled={
+                    preview.loading ||
+                    printingId === preview.file.id ||
+                    !isFilePrintable(preview.file.category, preview.mime)
+                  }
+                  aria-label="Print file"
+                  title={
+                    isFilePrintable(preview.file.category, preview.mime)
+                      ? 'Print'
+                      : 'Printing not supported for this file'
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#c4d0ce] bg-canvas px-2.5 text-xs font-medium text-ink transition-colors hover:border-accent/50 hover:bg-surface-muted cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {printingId === preview.file.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Printer className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">Print</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleShare(preview.file, {
+                      blob: preview.blob,
+                      downloadName: preview.downloadName,
+                      previewMime: preview.mime,
+                    })
+                  }
+                  disabled={preview.loading || sharingId === preview.file.id}
+                  aria-label="Share file"
+                  title="Share"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#c4d0ce] bg-canvas px-2.5 text-xs font-medium text-ink transition-colors hover:border-accent/50 hover:bg-surface-muted cursor-pointer disabled:opacity-60"
+                >
+                  {sharingId === preview.file.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Share2 className="h-3.5 w-3.5" />
+                  )}
+                  <span className="hidden sm:inline">Share</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleDownload(preview.file)}
                   disabled={downloadingId === preview.file.id}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-accent bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer disabled:opacity-60"
+                  aria-label="Download file"
+                  title="Download"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-accent bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer disabled:opacity-60 sm:px-3"
                 >
                   {downloadingId === preview.file.id ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1263,6 +1495,27 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                 )}
               </div>
             </div>
+
+            {actionNotice && (
+              <div
+                role={actionNotice.type === 'error' ? 'alert' : 'status'}
+                className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
+                  actionNotice.type === 'error'
+                    ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+                    : 'border-accent/25 bg-accent-soft text-accent'
+                }`}
+              >
+                <span className="min-w-0 truncate">{actionNotice.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice(null)}
+                  aria-label="Dismiss message"
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-black/5 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
 
             {/* Viewer body */}
             <div

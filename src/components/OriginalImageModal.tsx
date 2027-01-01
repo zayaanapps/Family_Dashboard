@@ -5,7 +5,9 @@ import {
   ExternalLink,
   Folder,
   Loader2,
+  Printer,
   RotateCcw,
+  Share2,
   X,
   ZoomIn,
   ZoomOut,
@@ -27,6 +29,11 @@ import {
   type DriveFileItem,
 } from '../services/driveService';
 import {useBackHandler} from '../utils/backNavigation';
+import {
+  printImageUrl,
+  shareFileBlob,
+  triggerBlobDownload,
+} from '../utils/fileActions';
 
 interface OriginalImageModalProps {
   token: string;
@@ -73,6 +80,12 @@ export function OriginalImageModal({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
+  const [actionStatus, setActionStatus] = useState<{
+    type: 'info' | 'error';
+    text: string;
+  } | null>(null);
 
   const objectUrlRef = useRef<string | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -149,6 +162,7 @@ export function OriginalImageModal({
     setOriginalBlob(null);
     setIsLoadingOriginal(true);
     setLoadError(null);
+    setActionStatus(null);
     setDecodeFailed(false);
     setZoom(1);
     setPan({x: 0, y: 0});
@@ -207,19 +221,18 @@ export function OriginalImageModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, onPrev, onNext, zoom]);
 
+  useEffect(() => {
+    if (!actionStatus) return;
+    const timer = window.setTimeout(() => setActionStatus(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [actionStatus]);
+
   const handleDownload = async () => {
     setIsDownloading(true);
+    setActionStatus(null);
     try {
       if (originalBlob) {
-        const url = URL.createObjectURL(originalBlob.blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = originalBlob.downloadName;
-        anchor.rel = 'noopener';
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        triggerBlobDownload(originalBlob.blob, originalBlob.downloadName);
       } else {
         await downloadDriveFile(token, file);
       }
@@ -227,10 +240,76 @@ export function OriginalImageModal({
       if (err instanceof DriveApiError && err.status === 401) {
         onSessionExpired();
       } else {
-        setLoadError(err instanceof Error ? err.message : 'Failed to download original file.');
+        setActionStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Failed to download original file.',
+        });
       }
     } finally {
       setIsDownloading(false);
+    }
+  };
+
+  const handlePrint = async () => {
+    setIsPrinting(true);
+    setActionStatus(null);
+    try {
+      if (originalUrl && !decodeFailed) {
+        await printImageUrl(originalUrl, primaryTitle);
+      } else {
+        const {blob} = originalBlob || (await fetchDriveFileBlob(token, file));
+        const tempUrl = URL.createObjectURL(blob);
+        await printImageUrl(tempUrl, primaryTitle, () => URL.revokeObjectURL(tempUrl));
+      }
+    } catch (err) {
+      if (err instanceof DriveApiError && err.status === 401) {
+        onSessionExpired();
+      } else {
+        setActionStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Unable to print this photo.',
+        });
+      }
+    } finally {
+      setIsPrinting(false);
+    }
+  };
+
+  const handleShare = async () => {
+    setIsSharing(true);
+    setActionStatus(null);
+    try {
+      const resolved = originalBlob
+        ? {
+            blob: originalBlob.blob,
+            downloadName: originalBlob.downloadName,
+            previewMime: originalBlob.blob.type || file.mimeType,
+          }
+        : await fetchDriveFileBlob(token, file);
+
+      const result = await shareFileBlob({
+        blob: resolved.blob,
+        fileName: resolved.downloadName,
+        mimeType: resolved.previewMime,
+        title: primaryTitle,
+        webViewLink: hideSourceMeta ? undefined : file.webViewLink,
+        hideSourceMeta,
+      });
+
+      if (result.message) {
+        setActionStatus({type: 'info', text: result.message});
+      }
+    } catch (err) {
+      if (err instanceof DriveApiError && err.status === 401) {
+        onSessionExpired();
+      } else {
+        setActionStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Unable to share this photo.',
+        });
+      }
+    } finally {
+      setIsSharing(false);
     }
   };
 
@@ -398,12 +477,8 @@ export function OriginalImageModal({
       aria-modal="true"
       aria-label={primaryTitle}
     >
-      {/* Top Bar — uncluttered, readable title, clear Close & Download */}
-      <header
-        className={`fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-2.5 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-5 transition-opacity duration-200 ${
-          controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-      >
+      {/* Top Bar — always keep Close, Print, Share, and Download visible */}
+      <header className="fixed inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-2.5 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-5">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
@@ -428,10 +503,41 @@ export function OriginalImageModal({
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
+            onClick={() => void handlePrint()}
+            disabled={isPrinting}
+            aria-label="Print photo"
+            title="Print"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/85 active:scale-95 cursor-pointer disabled:opacity-60"
+          >
+            {isPrinting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Printer className="h-4 w-4" strokeWidth={2.1} />
+            )}
+            <span className="hidden sm:inline">Print</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleShare()}
+            disabled={isSharing}
+            aria-label="Share photo"
+            title="Share"
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/85 active:scale-95 cursor-pointer disabled:opacity-60"
+          >
+            {isSharing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Share2 className="h-4 w-4" strokeWidth={2.1} />
+            )}
+            <span className="hidden sm:inline">Share</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleDownload()}
             disabled={isDownloading}
             aria-label="Download original photo"
-            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-accent/60 bg-accent px-3.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover active:scale-95 cursor-pointer disabled:opacity-60"
+            title="Download"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-accent/60 bg-accent px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover active:scale-95 cursor-pointer disabled:opacity-60 sm:px-3.5"
           >
             {isDownloading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -446,6 +552,7 @@ export function OriginalImageModal({
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Open in Google Drive"
+              title="Open in Drive"
               className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 backdrop-blur-md transition-colors hover:bg-black/80"
             >
               <ExternalLink className="h-4 w-4" />
@@ -523,6 +630,27 @@ export function OriginalImageModal({
           <div className="pointer-events-none fixed top-[calc(4rem+env(safe-area-inset-top,0px))] left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/10 bg-black/70 px-3 py-1 text-[11px] text-white/90 backdrop-blur-md">
             <Loader2 className="h-3 w-3 animate-spin text-accent" />
             <span>Loading full quality…</span>
+          </div>
+        )}
+
+        {actionStatus && (
+          <div
+            role={actionStatus.type === 'error' ? 'alert' : 'status'}
+            className={`fixed top-[calc(4.25rem+env(safe-area-inset-top,0px))] left-1/2 z-30 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs shadow-lg backdrop-blur-md ${
+              actionStatus.type === 'error'
+                ? 'border-[#e3c3bc]/40 bg-[#4b1d14]/90 text-[#ffd8d0]'
+                : 'border-white/15 bg-black/80 text-white'
+            }`}
+          >
+            <span className="truncate">{actionStatus.text}</span>
+            <button
+              type="button"
+              onClick={() => setActionStatus(null)}
+              aria-label="Dismiss notice"
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
           </div>
         )}
 
