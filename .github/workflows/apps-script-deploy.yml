@@ -23,24 +23,208 @@ jobs:
         with:
           node-version: 22
 
-      - name: Verify required GitHub secrets
+      - name: Check deployment method & secrets
+        id: mode
         env:
-          CLASP_RC_JSON: ${{ secrets.CLASP_RC_JSON }}
           APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          CLIENT_ID: ${{ secrets.APPS_SCRIPT_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.APPS_SCRIPT_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.APPS_SCRIPT_REFRESH_TOKEN }}
+          CLASP_RC_JSON: ${{ secrets.CLASP_RC_JSON }}
         run: |
-          if [ -z "$CLASP_RC_JSON" ] || [ -z "$APPS_SCRIPT_ID" ]; then
-            echo "::error::Missing required GitHub Secrets: CLASP_RC_JSON and APPS_SCRIPT_ID. Add them in GitHub Repo Settings -> Secrets and variables -> Actions."
+          if [ -z "$APPS_SCRIPT_ID" ]; then
+            echo "::error::Missing APPS_SCRIPT_ID secret in GitHub Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          if [ -n "$CLIENT_ID" ] && [ -n "$CLIENT_SECRET" ] && [ -n "$REFRESH_TOKEN" ]; then
+            echo "auth_mode=rest_api" >> "$GITHUB_OUTPUT"
+            echo "Using browser-friendly OAuth REST API mode (no Cloud Shell needed)."
+          elif [ -n "$CLASP_RC_JSON" ]; then
+            echo "auth_mode=clasp" >> "$GITHUB_OUTPUT"
+            echo "Using CLASP_RC_JSON mode."
+          else
+            echo "::error::Missing deployment credentials. Add APPS_SCRIPT_CLIENT_ID, APPS_SCRIPT_CLIENT_SECRET, and APPS_SCRIPT_REFRESH_TOKEN (from Google OAuth Playground — no Cloud Shell required)."
             exit 1
           fi
 
-      - name: Install Google Apps Script CLI (clasp)
+      - name: Deploy via Google Apps Script REST API (no Cloud Shell)
+        if: steps.mode.outputs.auth_mode == 'rest_api'
+        env:
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          CLIENT_ID: ${{ secrets.APPS_SCRIPT_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.APPS_SCRIPT_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.APPS_SCRIPT_REFRESH_TOKEN }}
+          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID || vars.APPS_SCRIPT_DEPLOYMENT_ID || 'AKfycbwV1Jt4xiO3vu96rsQ4JYVYzpVFfYlGODx78s4FTuVpS4WkPIrJ_rzk1IHSnG0fOyPt3w' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            async function jsonFetch(url, options = {}) {
+              const res = await fetch(url, options);
+              const text = await res.text();
+              let data = null;
+              try { data = text ? JSON.parse(text) : {}; } catch {}
+              if (!res.ok) {
+                const msg = data?.error?.message || data?.error_description || text || `HTTP ${res.status}`;
+                const err = new Error(`${url} -> ${res.status}: ${msg}`);
+                err.status = res.status;
+                throw err;
+              }
+              return data;
+            }
+
+            async function run() {
+              const scriptId = process.env.APPS_SCRIPT_ID.trim();
+              const targetDeploymentId = (process.env.DEPLOYMENT_ID || "").trim();
+              const desc = (process.env.COMMIT_MSG || "Auto deploy from GitHub")
+                .replace(/[\r\n]+/g, " ")
+                .trim()
+                .slice(0, 120);
+
+              // 1. Exchange OAuth refresh token for access token
+              const tokenBody = new URLSearchParams({
+                client_id: process.env.CLIENT_ID.trim(),
+                client_secret: process.env.CLIENT_SECRET.trim(),
+                refresh_token: process.env.REFRESH_TOKEN.trim(),
+                grant_type: "refresh_token",
+              });
+              const tokenData = await jsonFetch("https://oauth2.googleapis.com/token", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: tokenBody.toString(),
+              });
+              const accessToken = tokenData.access_token;
+              if (!accessToken) throw new Error("Failed to obtain Google OAuth access_token.");
+
+              const authHeaders = {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+              };
+
+              // 2. Collect apps-script/*.gs and appsscript.json
+              const scriptDir = path.join(process.cwd(), "apps-script");
+              const entries = fs.readdirSync(scriptDir);
+              const files = [];
+              for (const entry of entries) {
+                const full = path.join(scriptDir, entry);
+                if (!fs.statSync(full).isFile()) continue;
+                if (entry === "appsscript.json") {
+                  files.push({
+                    name: "appsscript",
+                    type: "JSON",
+                    source: fs.readFileSync(full, "utf8"),
+                  });
+                } else if (entry.endsWith(".gs")) {
+                  files.push({
+                    name: entry.slice(0, -3),
+                    type: "SERVER_JS",
+                    source: fs.readFileSync(full, "utf8"),
+                  });
+                }
+              }
+              if (files.length === 0) {
+                throw new Error("No .gs or appsscript.json files found in apps-script/");
+              }
+
+              // 3. Push project content
+              await jsonFetch(`https://script.googleapis.com/v1/projects/${scriptId}/content`, {
+                method: "PUT",
+                headers: authHeaders,
+                body: JSON.stringify({ files }),
+              });
+              console.log(`Updated ${files.length} file(s) in Apps Script project.`);
+
+              // 4. Create new version
+              const versionRes = await jsonFetch(`https://script.googleapis.com/v1/projects/${scriptId}/versions`, {
+                method: "POST",
+                headers: authHeaders,
+                body: JSON.stringify({ description: desc }),
+              });
+              const versionNumber = versionRes.versionNumber;
+              console.log(`Created version ${versionNumber}.`);
+
+              // 5. Update existing deployment (keeps /exec URL stable) or create initial one
+              let finalDeploymentId = targetDeploymentId;
+              let deployment = null;
+              if (finalDeploymentId) {
+                try {
+                  deployment = await jsonFetch(
+                    `https://script.googleapis.com/v1/projects/${scriptId}/deployments/${finalDeploymentId}`,
+                    {
+                      method: "PUT",
+                      headers: authHeaders,
+                      body: JSON.stringify({
+                        deploymentConfig: {
+                          scriptId,
+                          versionNumber,
+                          manifestFileName: "appsscript",
+                          description: desc,
+                        },
+                      }),
+                    },
+                  );
+                  console.log(`Updated deployment ${finalDeploymentId} to version ${versionNumber}.`);
+                } catch (err) {
+                  if (err.status !== 404) throw err;
+                  console.log(`Deployment ${finalDeploymentId} not found on this Script ID; creating a new deployment.`);
+                  finalDeploymentId = "";
+                }
+              }
+
+              if (!finalDeploymentId) {
+                deployment = await jsonFetch(
+                  `https://script.googleapis.com/v1/projects/${scriptId}/deployments`,
+                  {
+                    method: "POST",
+                    headers: authHeaders,
+                    body: JSON.stringify({
+                      versionNumber,
+                      manifestFileName: "appsscript",
+                      description: desc,
+                    }),
+                  },
+                );
+                finalDeploymentId = deployment.deploymentId || "";
+                console.log(`Created new deployment ${finalDeploymentId} (v${versionNumber}).`);
+              }
+
+              const webEntry = (deployment?.entryPoints || []).find((e) => e.entryPointType === "WEB_APP");
+              const liveUrl =
+                webEntry?.webApp?.url ||
+                (finalDeploymentId ? `https://script.google.com/macros/s/${finalDeploymentId}/exec` : "");
+
+              const summary = [
+                "### Google Apps Script Deployed",
+                `- Version: \`v${versionNumber}\``,
+                finalDeploymentId ? `- Deployment ID: \`${finalDeploymentId}\`` : "",
+                liveUrl ? `- Live Web App URL: \`${liveUrl}\`` : "",
+              ].filter(Boolean).join("\n") + "\n";
+
+              if (process.env.GITHUB_STEP_SUMMARY) {
+                fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+              }
+            }
+
+            run().catch((err) => {
+              console.error(err.message || err);
+              process.exit(1);
+            });
+          '
+
+      - name: Install Google Apps Script CLI (optional clasp fallback)
+        if: steps.mode.outputs.auth_mode == 'clasp'
         run: npm install -g @google/clasp@2.4.2
 
-      - name: Configure clasp credentials and project link
+      - name: Deploy via clasp (optional fallback)
+        if: steps.mode.outputs.auth_mode == 'clasp'
         working-directory: apps-script
         env:
           CLASP_RC_JSON: ${{ secrets.CLASP_RC_JSON }}
           APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID || vars.APPS_SCRIPT_DEPLOYMENT_ID || 'AKfycbwV1Jt4xiO3vu96rsQ4JYVYzpVFfYlGODx78s4FTuVpS4WkPIrJ_rzk1IHSnG0fOyPt3w' }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           printf '%s' "$CLASP_RC_JSON" > "$HOME/.clasprc.json"
           chmod 600 "$HOME/.clasprc.json"
@@ -49,50 +233,15 @@ jobs:
             const scriptId = (process.env.APPS_SCRIPT_ID || "").trim();
             fs.writeFileSync(".clasp.json", JSON.stringify({ scriptId, rootDir: "." }, null, 2));
           '
-
-      - name: Push Apps Script files and update Web App deployment
-        working-directory: apps-script
-        env:
-          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID || vars.APPS_SCRIPT_DEPLOYMENT_ID }}
-          COMMIT_MSG: ${{ github.event.head_commit.message }}
-        run: |
           clasp push --force
-
           DESC=$(printf '%s' "${COMMIT_MSG:-Auto deploy from GitHub}" | tr '\r\n' ' ' | cut -c1-120)
           TARGET_DEPLOYMENT_ID=$(printf '%s' "$DEPLOYMENT_ID" | tr -d '[:space:]')
-
-          if [ -z "$TARGET_DEPLOYMENT_ID" ]; then
-            # Reuse an existing versioned Web App deployment if present so the /exec URL stays stable.
-            TARGET_DEPLOYMENT_ID=$(clasp deployments | grep -E '^\- AKfycb' | grep -v '@HEAD' | tail -n 1 | awk '{print $2}')
-          fi
-
-          if [ -n "$TARGET_DEPLOYMENT_ID" ]; then
-            echo "Updating existing deployment $TARGET_DEPLOYMENT_ID..."
-            DEPLOY_OUT=$(clasp deploy -i "$TARGET_DEPLOYMENT_ID" -d "$DESC")
-          else
-            echo "Creating initial Web App deployment..."
-            DEPLOY_OUT=$(clasp deploy -d "$DESC")
-          fi
+          DEPLOY_OUT=$(clasp deploy -i "$TARGET_DEPLOYMENT_ID" -d "$DESC" || clasp deploy -d "$DESC")
           echo "$DEPLOY_OUT"
-
-          FINAL_ID=$(printf '%s' "$DEPLOY_OUT" | grep -oE 'AKfycb[A-Za-z0-9_-]+' | head -n 1)
-          if [ -z "$FINAL_ID" ]; then
-            FINAL_ID="$TARGET_DEPLOYMENT_ID"
-          fi
-
-          {
-            echo "### Google Apps Script Deployed"
-            if [ -n "$FINAL_ID" ]; then
-              echo "- Deployment ID: \`$FINAL_ID\`"
-              echo "- Live Web App URL: \`https://script.google.com/macros/s/$FINAL_ID/exec\`"
-              echo ""
-              echo "Save \`$FINAL_ID\` as \`APPS_SCRIPT_DEPLOYMENT_ID\` (GitHub Variable or Secret) so future pushes always keep this same \`/exec\` URL, and save the Web App URL as \`VITE_APPS_SCRIPT_DRIVE_URL\` in Repository Variables."
-            else
-              echo "Deployment finished. Run \`clasp deployments\` or check script.google.com for your Web App URL."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$HOME/.clasprc.json" .clasp.json
 
       - name: Clean temporary clasp credentials
         if: always()
         run: |
           rm -f "$HOME/.clasprc.json" apps-script/.clasp.json
+

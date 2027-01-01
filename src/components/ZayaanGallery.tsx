@@ -234,8 +234,16 @@ export function ZayaanGallery() {
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
       (_signedInUser, accessToken) => {
-        setToken(accessToken);
-        setNeedsAuth(false);
+        if (getAppsScriptDriveUrl()) {
+          setToken(APPS_SCRIPT_TOKEN);
+          setNeedsAuth(false);
+        } else if (accessToken) {
+          setToken(accessToken);
+          setNeedsAuth(false);
+        } else {
+          setToken(null);
+          setNeedsAuth(true);
+        }
         setIsCheckingAuth(false);
       },
       () => {
@@ -415,8 +423,9 @@ export function ZayaanGallery() {
     setLoadError(null);
     try {
       const result = await googleSignIn();
-      setToken(result.accessToken);
-      setNeedsAuth(false);
+      const nextToken = getAppsScriptDriveUrl() ? APPS_SCRIPT_TOKEN : result.accessToken;
+      setToken(nextToken);
+      setNeedsAuth(!nextToken);
     } catch (err) {
       const code =
         err && typeof err === 'object' && 'code' in err
@@ -425,7 +434,7 @@ export function ZayaanGallery() {
       const message = err instanceof Error ? err.message : '';
       if (isNativeAndroidApk() && code === 'DEVELOPER_ERROR') {
         setAuthNotice(
-          'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.',
+          'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → Project settings.',
         );
       } else if (code === 'SIGN_IN_CANCELLED') {
         setAuthNotice('Sign-in was cancelled.');

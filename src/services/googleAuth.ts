@@ -8,7 +8,7 @@ import {
 } from 'firebase/auth';
 import {familyFirebaseConfig} from '../config/firebase';
 
-export const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.readonly'] as const;
+// Standard Google Sign-In (profile & email only — unrestricted for all Google users; Drive loads via Apps Script).
 
 export interface GoogleAccountProfile {
   email: string | null;
@@ -60,9 +60,6 @@ const app = getApps().length > 0 ? getApp() : initializeApp(familyFirebaseConfig
 const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
-for (const scope of DRIVE_SCOPES) {
-  provider.addScope(scope);
-}
 provider.setCustomParameters({
   prompt: 'select_account',
 });
@@ -111,7 +108,7 @@ function ensureRuntimeInitialized() {
           return;
         }
         const res = await nativePlugin.getLastAccount();
-        if (res?.accessToken) {
+        if (res?.email || res?.displayName || res?.accessToken) {
           setAuthSnapshot({
             isChecking: false,
             user: {
@@ -119,7 +116,7 @@ function ensureRuntimeInitialized() {
               displayName: res.displayName || null,
               photoURL: res.photoUrl || null,
             },
-            token: res.accessToken,
+            token: res.accessToken || null,
           });
         } else {
           setAuthSnapshot({isChecking: false, user: null, token: null});
@@ -134,15 +131,11 @@ function ensureRuntimeInitialized() {
 
   onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
-      if (authSnapshot.token) {
-        setAuthSnapshot({
-          isChecking: false,
-          user: toProfileFromUser(user),
-          token: authSnapshot.token,
-        });
-      } else if (!isSigningIn) {
-        setAuthSnapshot({isChecking: false, user: null, token: null});
-      }
+      setAuthSnapshot({
+        isChecking: false,
+        user: toProfileFromUser(user),
+        token: authSnapshot.token,
+      });
     } else if (!isSigningIn) {
       setAuthSnapshot({isChecking: false, user: null, token: null});
     }
@@ -164,12 +157,12 @@ export function subscribeGoogleAuth(listener: SnapshotListener): () => void {
 }
 
 export function initGoogleAuth(
-  onAuthSuccess?: (user: GoogleAccountProfile, token: string) => void,
+  onAuthSuccess?: (user: GoogleAccountProfile, token: string | null) => void,
   onAuthFailure?: () => void,
 ) {
   return subscribeGoogleAuth((snap) => {
     if (snap.isChecking) return;
-    if (snap.user && snap.token) {
+    if (snap.user) {
       onAuthSuccess?.(snap.user, snap.token);
     } else {
       onAuthFailure?.();
@@ -179,29 +172,30 @@ export function initGoogleAuth(
 
 export async function googleSignIn(): Promise<{
   user: GoogleAccountProfile;
-  accessToken: string;
+  accessToken: string | null;
 }> {
   const nativePlugin = getNativeGoogleAuthPlugin();
   if (nativePlugin) {
     try {
       isSigningIn = true;
       const res = await nativePlugin.signIn();
-      if (!res?.accessToken) {
-        throw new Error('Could not obtain a Google Drive access token.');
+      if (!res?.email && !res?.displayName && !res?.accessToken) {
+        throw new Error('Could not complete Google Sign-In.');
       }
       const user: GoogleAccountProfile = {
         email: res.email || null,
         displayName: res.displayName || null,
         photoURL: res.photoUrl || null,
       };
+      const accessToken = res.accessToken || null;
       setAuthSnapshot({
         isChecking: false,
         user,
-        token: res.accessToken,
+        token: accessToken,
       });
       return {
         user,
-        accessToken: res.accessToken,
+        accessToken,
       };
     } finally {
       isSigningIn = false;
@@ -212,18 +206,16 @@ export async function googleSignIn(): Promise<{
     isSigningIn = true;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Could not obtain a Google Drive access token.');
-    }
     const user = toProfileFromUser(result.user);
+    const accessToken = credential?.accessToken || null;
     setAuthSnapshot({
       isChecking: false,
       user,
-      token: credential.accessToken,
+      token: accessToken,
     });
     return {
       user,
-      accessToken: credential.accessToken,
+      accessToken,
     };
   } finally {
     isSigningIn = false;
@@ -267,16 +259,16 @@ export function formatGoogleSignInError(err: unknown): string {
   const message = err instanceof Error ? err.message : '';
 
   if (code === 'DEVELOPER_ERROR') {
-    return 'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.';
+    return 'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → Project settings.';
   }
   if (code === 'SIGN_IN_CANCELLED') {
     return 'Sign-in was cancelled.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return `Add "${window.location.hostname}" under Firebase Console → family-dashboard-a11bb → Authentication → Settings → Authorized domains.`;
+    return `Add "${window.location.hostname}" under Firebase Console → Authentication → Settings → Authorized domains.`;
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'Enable Google under Firebase Console → family-dashboard-a11bb → Authentication → Sign-in method.';
+    return 'Enable Google under Firebase Console → Authentication → Sign-in method.';
   }
   if (code === 'auth/popup-blocked') {
     return 'Pop-up was blocked. Allow pop-ups for this site and try again.';

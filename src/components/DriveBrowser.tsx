@@ -343,8 +343,17 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
     const unsubscribe = initGoogleAuth(
       (signedInUser, accessToken) => {
         setUser(signedInUser);
-        setToken(accessToken);
-        setNeedsAuth(false);
+        if (getAppsScriptDriveUrl()) {
+          setToken(APPS_SCRIPT_TOKEN);
+          setNeedsAuth(false);
+        } else if (accessToken) {
+          setToken(accessToken);
+          setNeedsAuth(false);
+        } else {
+          setToken(null);
+          setFiles([]);
+          setNeedsAuth(true);
+        }
         setIsCheckingAuth(false);
       },
       () => {
@@ -436,8 +445,9 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
     try {
       const result = await googleSignIn();
       setUser(result.user);
-      setToken(result.accessToken);
-      setNeedsAuth(false);
+      const nextToken = getAppsScriptDriveUrl() ? APPS_SCRIPT_TOKEN : result.accessToken;
+      setToken(nextToken);
+      setNeedsAuth(!nextToken);
       setBreadcrumbs([{id: DEFAULT_DRIVE_FOLDER_ID, name: 'Documents'}]);
     } catch (err) {
       const code =
@@ -447,17 +457,17 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
       const message = err instanceof Error ? err.message : '';
       if (isNativeAndroidApk() && code === 'DEVELOPER_ERROR') {
         setAuthNotice(
-          'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.',
+          'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → Project settings.',
         );
       } else if (code === 'SIGN_IN_CANCELLED') {
         setAuthNotice('Sign-in was cancelled.');
       } else if (code === 'auth/unauthorized-domain') {
         setAuthNotice(
-          `Add "${window.location.hostname}" under Firebase Console → family-dashboard-a11bb → Authentication → Settings → Authorized domains.`,
+          `Add "${window.location.hostname}" under Firebase Console → Authentication → Settings → Authorized domains.`,
         );
       } else if (code === 'auth/operation-not-allowed') {
         setAuthNotice(
-          'Enable Google under Firebase Console → family-dashboard-a11bb → Authentication → Sign-in method.',
+          'Enable Google under Firebase Console → Authentication → Sign-in method.',
         );
       } else if (code === 'auth/popup-blocked') {
         setAuthNotice('Pop-up was blocked. Allow pop-ups for this site and try again.');

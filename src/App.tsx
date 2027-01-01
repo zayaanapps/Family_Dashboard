@@ -909,7 +909,7 @@ export default function App() {
                         className="h-1.5 w-1.5 rounded-full bg-[#287a46]"
                         aria-hidden="true"
                       />
-                      Connected to Google Drive
+                      Signed in with Google
                     </p>
                   </div>
                 </div>
@@ -932,7 +932,7 @@ export default function App() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-ink">Not signed in</p>
                     <p className="text-xs text-ink-muted">
-                      Login with Google to open Documents and Zayaan Photo Gallery.
+                      Sign in with any Google account for your profile. Documents &amp; Gallery stay free to open.
                     </p>
                   </div>
                 </div>

@@ -1,5 +1,8 @@
 const SAVED_APPS_SCRIPT_URL_KEY = 'family_apps_script_drive_url_v1';
 
+export const DEFAULT_APPS_SCRIPT_DRIVE_URL =
+  'https://script.google.com/macros/s/AKfycbwV1Jt4xiO3vu96rsQ4JYVYzpVFfYlGODx78s4FTuVpS4WkPIrJ_rzk1IHSnG0fOyPt3w/exec';
+
 const ENV_APPS_SCRIPT_URL =
   typeof import.meta.env.VITE_APPS_SCRIPT_DRIVE_URL === 'string'
     ? import.meta.env.VITE_APPS_SCRIPT_DRIVE_URL.trim()
@@ -25,6 +28,10 @@ export function getEnvAppsScriptDriveUrl(): string | null {
   return isValidAppsScriptUrl(ENV_APPS_SCRIPT_URL) ? ENV_APPS_SCRIPT_URL : null;
 }
 
+export function getDefaultAppsScriptDriveUrl(): string {
+  return getEnvAppsScriptDriveUrl() || DEFAULT_APPS_SCRIPT_DRIVE_URL;
+}
+
 export function getSavedAppsScriptDriveUrl(): string | null {
   try {
     const raw = window.localStorage.getItem(SAVED_APPS_SCRIPT_URL_KEY);
@@ -36,8 +43,8 @@ export function getSavedAppsScriptDriveUrl(): string | null {
   }
 }
 
-export function getAppsScriptDriveUrl(): string | null {
-  return getSavedAppsScriptDriveUrl() || getEnvAppsScriptDriveUrl();
+export function getAppsScriptDriveUrl(): string {
+  return getSavedAppsScriptDriveUrl() || getDefaultAppsScriptDriveUrl();
 }
 
 export function saveAppsScriptDriveUrl(url: string): string {

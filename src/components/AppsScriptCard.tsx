@@ -10,7 +10,7 @@ import {useState, type FormEvent} from 'react';
 import {
   clearSavedAppsScriptDriveUrl,
   getAppsScriptDriveUrl,
-  getEnvAppsScriptDriveUrl,
+  getDefaultAppsScriptDriveUrl,
   getSavedAppsScriptDriveUrl,
   saveAppsScriptDriveUrl,
   testAppsScriptDriveUrl,
@@ -18,9 +18,9 @@ import {
 import {clearSessionGalleryCache} from './ZayaanGallery';
 
 export function AppsScriptCard() {
-  const envUrl = getEnvAppsScriptDriveUrl();
+  const siteUrl = getDefaultAppsScriptDriveUrl();
   const [savedUrl, setSavedUrl] = useState<string | null>(() => getSavedAppsScriptDriveUrl());
-  const [draft, setDraft] = useState<string>(() => savedUrl || envUrl || '');
+  const [draft, setDraft] = useState<string>(() => savedUrl || siteUrl || '');
   const [isTesting, setIsTesting] = useState(false);
   const [showSteps, setShowSteps] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -28,7 +28,7 @@ export function AppsScriptCard() {
     text: string;
   } | null>(null);
 
-  const activeUrl = savedUrl || envUrl || getAppsScriptDriveUrl();
+  const activeUrl = savedUrl || siteUrl || getAppsScriptDriveUrl();
 
   const handleSaveAndTest = async (e: FormEvent) => {
     e.preventDefault();
@@ -57,12 +57,10 @@ export function AppsScriptCard() {
     clearSavedAppsScriptDriveUrl();
     clearSessionGalleryCache();
     setSavedUrl(null);
-    setDraft(envUrl || '');
+    setDraft(siteUrl || '');
     setFeedback({
       type: 'success',
-      text: envUrl
-        ? 'Device override cleared. Using site-wide Apps Script link.'
-        : 'Saved Apps Script link removed. Google Sign-In will be used.',
+      text: 'Device override cleared. Using default site-wide Apps Script link.',
     });
   };
 

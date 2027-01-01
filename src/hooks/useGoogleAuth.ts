@@ -16,7 +16,7 @@ export function useGoogleAuth() {
 
   return {
     isChecking: snapshot.isChecking,
-    isSignedIn: Boolean(snapshot.user && snapshot.token),
+    isSignedIn: Boolean(snapshot.user),
     user: snapshot.user,
     token: snapshot.token,
   };
