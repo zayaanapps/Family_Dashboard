@@ -48,6 +48,7 @@ import {
   saveCachedGalleryMeta,
   setPinnedGalleryPhotoIds,
 } from '../utils/imageCache';
+import {extractPhotoCaptureDate} from '../utils/photoExifDate';
 import {
   buildTimelinePhotos,
   calculateCalendarAge,
@@ -223,6 +224,14 @@ interface ZayaanGalleryProps {
   userEmail?: string | null;
 }
 
+interface QueuedUploadPhoto {
+  id: string;
+  file: File;
+  dateIso: string;
+  timeIso: string;
+  sourceLabel: string;
+}
+
 export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
@@ -251,8 +260,8 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [now] = useState(() => new Date());
 
   const [showUploadPanel, setShowUploadPanel] = useState(false);
-  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
-  const [uploadDateIso, setUploadDateIso] = useState(() => dateToIso(new Date()));
+  const [queuedPhotos, setQueuedPhotos] = useState<QueuedUploadPhoto[]>([]);
+  const [isReadingDates, setIsReadingDates] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{done: number; total: number} | null>(
     null,
@@ -266,22 +275,54 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handlePickUploadFiles = (e: ChangeEvent<HTMLInputElement>) => {
+  const handlePickUploadFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(e.target.files ?? []).filter((f) =>
       f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name),
     );
     e.target.value = '';
     if (picked.length === 0) return;
-    setUploadFiles(picked);
-    if (picked[0]?.lastModified) {
-      setUploadDateIso(dateToIso(new Date(picked[0].lastModified)));
-    }
-    setUploadNotice(null);
+
     setShowUploadPanel(true);
+    setUploadNotice(null);
+    setIsReadingDates(true);
+
+    try {
+      const items = await Promise.all(
+        picked.map(async (file, idx) => {
+          const captured = await extractPhotoCaptureDate(file);
+          return {
+            id: `${Date.now()}-${idx}-${file.name}`,
+            file,
+            dateIso: captured.dateIso,
+            timeIso: captured.timeIso,
+            sourceLabel: captured.sourceLabel,
+          };
+        }),
+      );
+      setQueuedPhotos(items);
+    } finally {
+      setIsReadingDates(false);
+    }
+  };
+
+  const handleUpdateQueuedDate = (id: string, nextDateIso: string) => {
+    if (!nextDateIso) return;
+    setQueuedPhotos((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const timePart = item.timeIso.includes('T') ? item.timeIso.split('T')[1] : '12:00:00';
+        return {
+          ...item,
+          dateIso: nextDateIso,
+          timeIso: `${nextDateIso}T${timePart}`,
+          sourceLabel: 'Custom date',
+        };
+      }),
+    );
   };
 
   const handleUploadPhotos = async () => {
-    if (!selectedFolder || uploadFiles.length === 0 || isUploading) return;
+    if (!selectedFolder || queuedPhotos.length === 0 || isUploading) return;
     const activeEmail = (userEmail || getActiveAppsScriptEmail() || '').trim();
     if (!activeEmail) {
       setUploadNotice({
@@ -293,35 +334,40 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
 
     setIsUploading(true);
     setUploadNotice(null);
-    setUploadProgress({done: 0, total: uploadFiles.length});
+    setUploadProgress({done: 0, total: queuedPhotos.length});
 
     const uploadedItems: DriveFileItem[] = [];
-    let lastFolderPath = formatPhotoFolderPreview(uploadDateIso);
+    const targetFolders = new Set<string>();
     let firstError: string | null = null;
-    const safeDateIso = uploadDateIso ? `${uploadDateIso}T12:00:00` : '';
 
-    for (let i = 0; i < uploadFiles.length; i++) {
-      const file = uploadFiles[i];
+    for (let i = 0; i < queuedPhotos.length; i++) {
+      const entry = queuedPhotos[i];
+      const safeDateIso = entry.dateIso || dateToIso(new Date());
       try {
         const res = await uploadFileToDrive({
           email: activeEmail,
           folderId: selectedFolder.id,
-          file,
+          file: entry.file,
+          uploadScope: 'zayaan_gallery',
           organizeByDate: true,
           photoDateIso: safeDateIso,
+          capturedTimeIso: entry.timeIso,
         });
-        lastFolderPath = res.folderPath || lastFolderPath;
+        if (res.folderPath) {
+          targetFolders.add(res.folderPath);
+        }
         uploadedItems.push({
           ...res.file,
           folderPath: res.folderPath,
+          imageMediaMetadata: entry.timeIso ? {time: entry.timeIso} : undefined,
           category: 'image',
         });
       } catch (err) {
         if (!firstError) {
-          firstError = err instanceof Error ? err.message : `Could not upload ${file.name}.`;
+          firstError = err instanceof Error ? err.message : `Could not upload ${entry.file.name}.`;
         }
       }
-      setUploadProgress({done: i + 1, total: uploadFiles.length});
+      setUploadProgress({done: i + 1, total: queuedPhotos.length});
     }
 
     if (uploadedItems.length > 0) {
@@ -347,19 +393,24 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     setIsUploading(false);
     setUploadProgress(null);
 
+    const folderSummary =
+      targetFolders.size === 1
+        ? Array.from(targetFolders)[0]
+        : `${targetFolders.size} date folders inside Picture`;
+
     if (firstError && uploadedItems.length === 0) {
       setUploadNotice({type: 'error', text: firstError});
     } else if (firstError) {
-      setUploadFiles([]);
+      setQueuedPhotos([]);
       setUploadNotice({
         type: 'error',
-        text: `Uploaded ${uploadedItems.length} of ${uploadFiles.length} to ${lastFolderPath}. ${firstError}`,
+        text: `Uploaded ${uploadedItems.length} of ${queuedPhotos.length} to ${folderSummary}. ${firstError}`,
       });
     } else {
-      setUploadFiles([]);
+      setQueuedPhotos([]);
       setUploadNotice({
         type: 'ok',
-        text: `Saved ${uploadedItems.length} photo${uploadedItems.length === 1 ? '' : 's'} to ${lastFolderPath}.`,
+        text: `Saved ${uploadedItems.length} photo${uploadedItems.length === 1 ? '' : 's'} to ${folderSummary}.`,
       });
     }
   };
@@ -877,7 +928,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                   type="file"
                   accept="image/*"
                   multiple
-                  onChange={handlePickUploadFiles}
+                  onChange={(e) => void handlePickUploadFiles(e)}
                   className="hidden"
                 />
                 <button
@@ -887,7 +938,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                     setShowUploadPanel((prev) => !prev);
                   }}
                   disabled={isUploading}
-                  title="Upload photos to Drive (Year › Month › Pics)"
+                  title="Upload photos (Picture › YYYY › MMM-YY › DD-MMM-YY)"
                   aria-label="Upload photos"
                   className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                     showUploadPanel
@@ -941,11 +992,11 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                 <FolderOpen className="h-3.5 w-3.5" />
               </span>
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-ink">Upload Photos</p>
+                <p className="text-xs font-semibold text-ink">Upload to Habibullah Zayaan</p>
                 <p className="truncate text-[11px] text-ink-muted">
-                  Saves to{' '}
+                  Uses each photo’s taken date →{' '}
                   <span className="font-semibold text-[#6f4e22]">
-                    {formatPhotoFolderPreview(uploadDateIso)}
+                    Picture › YYYY › MMM-YY › DD-MMM-YY
                   </span>
                 </p>
               </div>
@@ -964,36 +1015,30 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto_auto]">
-            <label className="flex items-center gap-2 rounded-xl border border-line bg-canvas px-2.5 h-9 text-xs text-ink-muted">
-              <Calendar className="h-3.5 w-3.5 shrink-0 text-accent" />
-              <span className="shrink-0 text-[11px]">Photo date</span>
-              <input
-                type="date"
-                value={uploadDateIso}
-                disabled={isUploading}
-                onChange={(e) => setUploadDateIso(e.target.value)}
-                className="min-w-0 flex-1 bg-transparent text-xs font-medium text-ink focus:outline-none"
-              />
-            </label>
-
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              disabled={isUploading}
+              disabled={isUploading || isReadingDates}
               onClick={() => uploadInputRef.current?.click()}
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink hover:bg-surface-muted cursor-pointer disabled:opacity-50"
             >
-              <Images className="h-3.5 w-3.5 text-accent" />
+              {isReadingDates ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              ) : (
+                <Images className="h-3.5 w-3.5 text-accent" />
+              )}
               <span>
-                {uploadFiles.length > 0
-                  ? `${uploadFiles.length} photo${uploadFiles.length === 1 ? '' : 's'} picked`
-                  : 'Choose photos'}
+                {isReadingDates
+                  ? 'Reading photo dates…'
+                  : queuedPhotos.length > 0
+                    ? `${queuedPhotos.length} photo${queuedPhotos.length === 1 ? '' : 's'} picked`
+                    : 'Choose photos'}
               </span>
             </button>
 
             <button
               type="button"
-              disabled={isUploading || uploadFiles.length === 0}
+              disabled={isUploading || isReadingDates || queuedPhotos.length === 0}
               onClick={() => void handleUploadPhotos()}
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
             >
@@ -1009,6 +1054,36 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
               </span>
             </button>
           </div>
+
+          {queuedPhotos.length > 0 && (
+            <ul className="max-h-48 divide-y divide-line-subtle overflow-y-auto rounded-xl border border-line bg-canvas/55">
+              {queuedPhotos.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[11px] font-semibold text-ink">{item.file.name}</p>
+                    <p className="truncate text-[10.5px] text-ink-muted">
+                      <span className="font-medium text-accent">{item.sourceLabel}</span>
+                      {' · '}
+                      <span className="font-medium text-[#6f4e22]">
+                        {formatPhotoFolderPreview(item.dateIso)}
+                      </span>
+                    </p>
+                  </div>
+                  <input
+                    type="date"
+                    value={item.dateIso}
+                    disabled={isUploading}
+                    aria-label={`Photo date for ${item.file.name}`}
+                    onChange={(e) => handleUpdateQueuedDate(item.id, e.target.value)}
+                    className="h-7 rounded-lg border border-line bg-surface px-1.5 text-[11px] font-medium text-ink focus:border-accent focus:outline-none"
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
 
           {uploadNotice && (
             <div

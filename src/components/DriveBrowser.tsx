@@ -905,6 +905,7 @@ export function DriveBrowser({onOpenZayaanGallery, userEmail}: DriveBrowserProps
                           email: activeEmail,
                           folderId: currentFolder.id,
                           file: picked[i],
+                          uploadScope: 'documents',
                         });
                         uploaded++;
                       } catch (err) {

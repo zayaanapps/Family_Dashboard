@@ -146,7 +146,7 @@ function parseExifTime(raw?: string): Date | null {
   return makeSafeLocalDate(year, month, day, hour, min, sec);
 }
 
-function parseDateFromFileName(rawText: string): Date | null {
+export function parseDateFromFileName(rawText: string): Date | null {
   const text = normalizeDateText(rawText);
   // 1. YYYY-MM-DD / YYYY_MM_DD / YYYY.MM.DD / YYYYMMDD with optional HH:MM:SS / HH.MM.SS / HHMMSS(mmm)
   const ymd = text.match(

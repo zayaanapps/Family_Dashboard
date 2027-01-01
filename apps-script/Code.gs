@@ -83,27 +83,11 @@ function doGet(e) {
     }
 
     if (action === 'list') {
-      var reqEmailList = normalizeEmail(params.email);
-      if (reqEmailList && !isEmailAllowedSafe(reqEmailList)) {
-        return jsonOut({
-          ok: false,
-          code: 'NOT_ALLOWED',
-          error: 'This Google account (' + reqEmailList + ') is not on the approved family list yet.',
-        });
-      }
       var folderId = String(params.folderId || ROOT_FOLDER_ID).trim();
       return jsonOut(handleListFolder(folderId));
     }
 
     if (action === 'meta') {
-      var reqEmailMeta = normalizeEmail(params.email);
-      if (reqEmailMeta && !isEmailAllowedSafe(reqEmailMeta)) {
-        return jsonOut({
-          ok: false,
-          code: 'NOT_ALLOWED',
-          error: 'This Google account (' + reqEmailMeta + ') is not on the approved family list yet.',
-        });
-      }
       var metaId = String(params.folderId || ROOT_FOLDER_ID).trim();
       if (!isFolderInsideRoot(metaId)) {
         return jsonOut({ok: false, error: 'Folder is outside the shared root folder.'});
@@ -117,10 +101,6 @@ function doGet(e) {
     }
 
     if (action === 'thumb') {
-      var reqEmailThumb = normalizeEmail(params.email);
-      if (reqEmailThumb && !isEmailAllowedSafe(reqEmailThumb)) {
-        return jsonOut({ok: false, code: 'NOT_ALLOWED', error: 'Account not approved.'});
-      }
       var thumbId = String(params.id || '').trim();
       var size = parseInt(String(params.sz || '360'), 10) || 360;
       size = Math.max(120, Math.min(800, size));
@@ -128,10 +108,6 @@ function doGet(e) {
     }
 
     if (action === 'file') {
-      var reqEmailFile = normalizeEmail(params.email);
-      if (reqEmailFile && !isEmailAllowedSafe(reqEmailFile)) {
-        return jsonOut({ok: false, code: 'NOT_ALLOWED', error: 'Account not approved.'});
-      }
       var fileId = String(params.id || '').trim();
       return jsonOut(handleGetFile(fileId));
     }
@@ -152,10 +128,16 @@ function doPost(e) {
     var action = String(body.action || '').toLowerCase();
     var email = normalizeEmail(body.email);
 
-    if (!email) {
+    if (!email || email.indexOf('@') === -1) {
       return jsonOut({ok: false, code: 'AUTH_REQUIRED', error: 'Sign in with Google first.'});
     }
-    if (!isEmailAllowed(email)) {
+
+    var isZayaanGalleryUpload =
+      action === 'upload' &&
+      (String(body.uploadScope || '').toLowerCase() === 'zayaan_gallery' ||
+        Boolean(body.organizeByDate));
+
+    if (!isZayaanGalleryUpload && !isEmailAllowed(email)) {
       return jsonOut({
         ok: false,
         code: 'NOT_ALLOWED',
@@ -168,7 +150,7 @@ function doPost(e) {
     }
 
     if (action === 'upload') {
-      return jsonOut(handleUploadFile(email, body));
+      return jsonOut(handleUploadFile(email, body, isZayaanGalleryUpload));
     }
 
     if (action === 'access_add') {
@@ -749,21 +731,110 @@ function handleRemoveAllowedUser(rawEmail) {
   }
 }
 
-var MONTH_NAMES = [
-  'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December',
+var SHORT_MONTH_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
 
-function getOrCreateChildFolder(parent, name) {
+function pad2(n) {
+  return n < 10 ? '0' + n : String(n);
+}
+
+function getOrCreateChildFolder(parent, name, aliases) {
+  var candidates = [];
+  if (aliases && aliases.length) {
+    for (var a = 0; a < aliases.length; a++) {
+      candidates.push(String(aliases[a] || '').trim().toLowerCase());
+    }
+  }
   var safeName = String(name || '').trim();
-  var iter = parent.getFoldersByName(safeName);
-  if (iter.hasNext()) {
-    return iter.next();
+  candidates.push(safeName.toLowerCase());
+
+  var iter = parent.getFolders();
+  while (iter.hasNext()) {
+    var existing = iter.next();
+    var existingLower = String(existing.getName() || '').trim().toLowerCase();
+    for (var c = 0; c < candidates.length; c++) {
+      if (existingLower === candidates[c]) {
+        return existing;
+      }
+    }
   }
   return parent.createFolder(safeName);
 }
 
-function handleUploadFile(email, body) {
+function findZayaanRootFolder(preferredFolderId) {
+  if (preferredFolderId && isFolderInsideRoot(preferredFolderId)) {
+    try {
+      var candidate = DriveApp.getFolderById(preferredFolderId);
+      var cName = String(candidate.getName() || '').toLowerCase();
+      if (cName.indexOf('zayaan') !== -1 || cName.indexOf('habib') !== -1) {
+        return candidate;
+      }
+    } catch (e) {}
+  }
+
+  var root = DriveApp.getFolderById(ROOT_FOLDER_ID);
+  var rootName = String(root.getName() || '').toLowerCase();
+  if (rootName.indexOf('zayaan') !== -1) {
+    return root;
+  }
+
+  var bestFolder = null;
+  var bestScore = -1;
+  var topIter = root.getFolders();
+  while (topIter.hasNext()) {
+    var f1 = topIter.next();
+    var n1 = String(f1.getName() || '').toLowerCase();
+    var s1 = n1.indexOf('habib') !== -1 && n1.indexOf('zayaan') !== -1 ? 100 : n1.indexOf('zayaan') !== -1 ? 80 : 0;
+    if (s1 > bestScore) {
+      bestScore = s1;
+      bestFolder = f1;
+    }
+    var subIter = f1.getFolders();
+    while (subIter.hasNext()) {
+      var f2 = subIter.next();
+      var n2 = String(f2.getName() || '').toLowerCase();
+      var s2 = n2.indexOf('habib') !== -1 && n2.indexOf('zayaan') !== -1 ? 100 : n2.indexOf('zayaan') !== -1 ? 80 : 0;
+      if (s2 > bestScore) {
+        bestScore = s2;
+        bestFolder = f2;
+      }
+    }
+  }
+
+  return bestFolder || root;
+}
+
+function resolveZayaanPictureFolder(preferredFolderId) {
+  var zayaanFolder = findZayaanRootFolder(preferredFolderId);
+  var baseName = String(zayaanFolder.getName() || '').trim().toLowerCase();
+  if (baseName === 'picture' || baseName === 'pictures') {
+    return zayaanFolder;
+  }
+  return getOrCreateChildFolder(zayaanFolder, 'Picture', ['picture', 'pictures']);
+}
+
+function parseDateParts(rawDate) {
+  var raw = String(rawDate || '').trim();
+  var m = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    var y = parseInt(m[1], 10);
+    var mo = parseInt(m[2], 10) - 1;
+    var d = parseInt(m[3], 10);
+    if (y >= 1995 && y <= 2099 && mo >= 0 && mo <= 11 && d >= 1 && d <= 31) {
+      return {year: y, monthIdx: mo, day: d};
+    }
+  }
+  var now = new Date();
+  return {
+    year: now.getFullYear(),
+    monthIdx: now.getMonth(),
+    day: now.getDate(),
+  };
+}
+
+function handleUploadFile(email, body, isZayaanGalleryUpload) {
   var folderId = String(body.folderId || ROOT_FOLDER_ID).trim();
   if (!isFolderInsideRoot(folderId)) {
     return {ok: false, error: 'Upload outside the shared family folder is blocked.'};
@@ -776,30 +847,47 @@ function handleUploadFile(email, body) {
     return {ok: false, error: 'Missing file name or file data.'};
   }
 
+  if (isZayaanGalleryUpload) {
+    var isImg =
+      mimeType.toLowerCase().indexOf('image/') === 0 ||
+      /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(fileName);
+    if (!isImg) {
+      return {ok: false, error: 'Only image files can be uploaded to Zayaan Gallery.'};
+    }
+  }
+
   var bytes = Utilities.base64Decode(base64);
   if (bytes.length > MAX_UPLOAD_BYTES) {
     return {ok: false, error: 'File is larger than 15 MB upload limit.'};
   }
 
-  var folder = DriveApp.getFolderById(folderId);
-  var folderPath = folder.getName();
+  var folder;
+  var folderPath;
 
-  if (body.organizeByDate) {
-    var rawDate = String(body.photoDateIso || '').trim();
-    var targetDate = rawDate ? new Date(rawDate) : new Date();
-    if (isNaN(targetDate.getTime())) {
-      targetDate = new Date();
-    }
-    var yearLabel = String(targetDate.getFullYear());
-    var monthLabel = MONTH_NAMES[targetDate.getMonth()] || 'Photos';
-    var yearFolder = getOrCreateChildFolder(folder, yearLabel);
-    var monthFolder = getOrCreateChildFolder(yearFolder, monthLabel);
-    folder = getOrCreateChildFolder(monthFolder, 'Pics');
-    folderPath = yearLabel + ' › ' + monthLabel + ' › Pics';
+  if (isZayaanGalleryUpload) {
+    var pictureFolder = resolveZayaanPictureFolder(folderId);
+    var parts = parseDateParts(body.photoDateIso);
+    var yyyy = String(parts.year);
+    var yy = yyyy.slice(-2);
+    var mmm = SHORT_MONTH_NAMES[parts.monthIdx] || 'Jan';
+    var mmmYy = mmm + '-' + yy;
+    var ddMmmYy = pad2(parts.day) + '-' + mmm + '-' + yy;
+
+    var yearFolder = getOrCreateChildFolder(pictureFolder, yyyy);
+    var monthFolder = getOrCreateChildFolder(yearFolder, mmmYy);
+    folder = getOrCreateChildFolder(monthFolder, ddMmmYy);
+    folderPath = 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy;
+  } else {
+    folder = DriveApp.getFolderById(folderId);
+    folderPath = folder.getName();
   }
 
   var blob = Utilities.newBlob(bytes, mimeType, fileName);
   var created = folder.createFile(blob);
+  try {
+    var takenNote = body.capturedTimeIso ? 'Taken: ' + String(body.capturedTimeIso) + ' · ' : '';
+    created.setDescription(takenNote + 'Uploaded via Zayaan App by ' + email);
+  } catch (ignore) {}
 
   var entry = {
     id: created.getId(),

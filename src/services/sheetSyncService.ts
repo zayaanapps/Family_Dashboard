@@ -172,20 +172,34 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+const SHORT_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
 export function formatPhotoFolderPreview(dateIso?: string): string {
-  const d = dateIso ? new Date(`${dateIso}T12:00:00`) : new Date();
-  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
-  const year = safe.getFullYear();
-  const month = safe.toLocaleString('en-US', {month: 'long'});
-  return `${year} › ${month} › Pics`;
+  const m = String(dateIso || '')
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const now = new Date();
+  const year = m ? Number(m[1]) : now.getFullYear();
+  const monthIdx = m ? Number(m[2]) - 1 : now.getMonth();
+  const day = m ? Number(m[3]) : now.getDate();
+  const yyyy = String(year);
+  const yy = yyyy.slice(-2);
+  const mmm = SHORT_MONTHS[monthIdx] || 'Jan';
+  const dd = String(day).padStart(2, '0');
+  return `Picture › ${yyyy} › ${mmm}-${yy} › ${dd}-${mmm}-${yy}`;
 }
 
 export async function uploadFileToDrive(options: {
   email: string;
   folderId: string;
   file: File;
+  uploadScope?: 'zayaan_gallery' | 'documents';
   organizeByDate?: boolean;
   photoDateIso?: string;
+  capturedTimeIso?: string;
 }): Promise<UploadResult> {
   if (options.file.size > MAX_UPLOAD_SIZE_BYTES) {
     throw new SheetSyncError('Please pick a file smaller than 15 MB for direct upload.');
@@ -199,7 +213,9 @@ export async function uploadFileToDrive(options: {
     fileName: options.file.name,
     mimeType: options.file.type || 'application/octet-stream',
     base64,
+    uploadScope: options.uploadScope || (options.organizeByDate ? 'zayaan_gallery' : 'documents'),
     organizeByDate: Boolean(options.organizeByDate),
     photoDateIso: options.photoDateIso || '',
+    capturedTimeIso: options.capturedTimeIso || '',
   });
 }
