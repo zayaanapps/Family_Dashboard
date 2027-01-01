@@ -1,4 +1,8 @@
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+import {
+  getCachedThumbnailBlob,
+  saveCachedThumbnailBlob,
+} from '../utils/imageCache';
 
 export const DEFAULT_DRIVE_FOLDER_ID = '1dY90BSO3f6pma6mN6-wQGjymOJieJU0m';
 export const APPS_SCRIPT_TOKEN = '__apps_script__';
@@ -189,6 +193,18 @@ export function isAppsScriptThumbLink(src?: string): boolean {
   return Boolean(src && src.startsWith('apps-script://thumb/'));
 }
 
+export function clearAppsScriptThumbCache(): void {
+  for (const url of scriptThumbUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors.
+    }
+  }
+  scriptThumbUrlCache.clear();
+  scriptThumbPending.clear();
+}
+
 export async function fetchAppsScriptThumbnailUrl(
   thumbLink: string,
   size = 360,
@@ -206,6 +222,15 @@ export async function fetchAppsScriptThumbnailUrl(
   if (inflight) return inflight;
 
   const task = (async (): Promise<string | null> => {
+    // 1. Check persistent IndexedDB cache first (survives APK restarts).
+    const cachedBlob = await getCachedThumbnailBlob(fileId, bucketSize);
+    if (cachedBlob) {
+      const objectUrl = URL.createObjectURL(cachedBlob);
+      scriptThumbUrlCache.set(cacheKey, objectUrl);
+      return objectUrl;
+    }
+
+    // 2. Otherwise fetch from Apps Script and persist (capped to first 50 pinned photos).
     await acquireThumbSlot();
     try {
       const data = await callAppsScript<{
@@ -222,6 +247,7 @@ export async function fetchAppsScriptThumbnailUrl(
       const blob = base64ToBlob(data.base64, data.mimeType || 'image/jpeg');
       const objectUrl = URL.createObjectURL(blob);
       scriptThumbUrlCache.set(cacheKey, objectUrl);
+      void saveCachedThumbnailBlob(fileId, bucketSize, blob);
       return objectUrl;
     } catch {
       return null;

@@ -1,6 +1,9 @@
 package com.zayaanapps.familydashboard;
 
 import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -45,8 +48,7 @@ public class MainActivity extends BridgeActivity {
 
     if (this.bridge != null && this.bridge.getWebView() != null) {
       WebView webView = this.bridge.getWebView();
-      // Clear stale WebView HTTP cache on launch without touching localStorage user data.
-      webView.clearCache(true);
+      clearCacheOnlyOnAppUpgrade(webView);
       configureWebView(webView);
       webView.addJavascriptInterface(new AppControlBridge(), "AndroidAppControl");
       installBundledHomePhotoInterceptor();
@@ -112,12 +114,28 @@ public class MainActivity extends BridgeActivity {
     }
   }
 
+  private void clearCacheOnlyOnAppUpgrade(WebView webView) {
+    try {
+      PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+      String currentVersion = info != null && info.versionName != null ? info.versionName : "";
+      SharedPreferences prefs = getSharedPreferences("family_dashboard_cache_meta", MODE_PRIVATE);
+      String lastVersion = prefs.getString("last_cached_version", "");
+      if (!currentVersion.isEmpty() && !currentVersion.equals(lastVersion)) {
+        webView.clearCache(true);
+        prefs.edit().putString("last_cached_version", currentVersion).apply();
+      }
+    } catch (PackageManager.NameNotFoundException ignored) {
+      // Keep existing cache if version lookup fails.
+    }
+  }
+
   private void configureWebView(WebView webView) {
     webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
     webView.setVerticalScrollBarEnabled(false);
     webView.setHorizontalScrollBarEnabled(false);
 
     WebSettings settings = webView.getSettings();
+    settings.setCacheMode(WebSettings.LOAD_DEFAULT);
     settings.setDomStorageEnabled(true);
     settings.setDatabaseEnabled(true);
     settings.setSupportZoom(false);

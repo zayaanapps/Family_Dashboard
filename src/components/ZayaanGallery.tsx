@@ -14,6 +14,7 @@ import {
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   APPS_SCRIPT_TOKEN,
+  clearAppsScriptThumbCache,
   crawlFolderPhotosRecursively,
   DEFAULT_DRIVE_FOLDER_ID,
   discoverFolderChoices,
@@ -34,6 +35,13 @@ import {
   initGoogleAuth,
 } from '../services/googleAuth';
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+import {
+  clearPersistentGalleryCache,
+  loadCachedGalleryMeta,
+  MAX_CACHED_GALLERY_PHOTOS,
+  saveCachedGalleryMeta,
+  setPinnedGalleryPhotoIds,
+} from '../utils/imageCache';
 import {
   buildTimelinePhotos,
   calculateCalendarAge,
@@ -193,6 +201,8 @@ let sessionGalleryCache: {
 
 export function clearSessionGalleryCache(): void {
   sessionGalleryCache = null;
+  clearAppsScriptThumbCache();
+  void clearPersistentGalleryCache();
 }
 
 export function ZayaanGallery() {
@@ -247,13 +257,12 @@ export function ZayaanGallery() {
         setIsCheckingAuth(false);
       },
       () => {
-        if (getAppsScriptDriveUrl()) {
-          setToken(APPS_SCRIPT_TOKEN);
-          setNeedsAuth(false);
-        } else {
-          setToken(null);
-          setNeedsAuth(true);
-        }
+        abortRef.current?.abort();
+        sessionGalleryCache = null;
+        setRawPhotos([]);
+        setLightboxIndex(null);
+        setToken(null);
+        setNeedsAuth(true);
         setIsCheckingAuth(false);
       },
     );
@@ -274,6 +283,19 @@ export function ZayaanGallery() {
       ) {
         setRawPhotos(sessionGalleryCache.photos);
         return;
+      }
+
+      if (!forceRefresh) {
+        const persisted = await loadCachedGalleryMeta(folder.id);
+        if (persisted && persisted.photos.length > 0) {
+          sessionGalleryCache = {
+            folderId: persisted.folderId,
+            folderName: persisted.folderName || folder.name,
+            photos: persisted.photos,
+          };
+          setRawPhotos(persisted.photos);
+          return;
+        }
       }
 
       abortRef.current?.abort();
@@ -306,6 +328,12 @@ export function ZayaanGallery() {
           photos: result.photos,
         };
         setRawPhotos(result.photos);
+        void saveCachedGalleryMeta({
+          folderId: folder.id,
+          folderName: folder.name,
+          photos: result.photos,
+          savedAt: Date.now(),
+        });
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
@@ -453,6 +481,38 @@ export function ZayaanGallery() {
     () => groupTimelinePhotos(timelinePhotos, 'newest', now),
     [timelinePhotos, now],
   );
+
+  // Pin & gently pre-cache the first 50 newest gallery photos on device so
+  // subsequent APK launches show them immediately without re-downloading.
+  useEffect(() => {
+    if (needsAuth || !token || allOrderedPhotos.length === 0) return;
+
+    const firstBatch = allOrderedPhotos.slice(0, MAX_CACHED_GALLERY_PHOTOS);
+    setPinnedGalleryPhotoIds(firstBatch.map((p) => p.file.id));
+
+    let cancelled = false;
+    const warmSize = density === 'cozy' ? 280 : density === 'balanced' ? 200 : 140;
+    const scriptThumbs = firstBatch
+      .map((p) => p.file.thumbnailLink)
+      .filter((link): link is string => Boolean(link && isAppsScriptThumbLink(link)));
+
+    if (scriptThumbs.length === 0) return;
+
+    // Warm sequentially after a short delay so visible tiles get first priority.
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const link of scriptThumbs) {
+          if (cancelled) break;
+          await fetchAppsScriptThumbnailUrl(link, warmSize);
+        }
+      })();
+    }, 600);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [needsAuth, token, allOrderedPhotos, density]);
 
   // Filter strictly by selected month (no folder filter, no search).
   const filteredOrderedPhotos = useMemo(() => {

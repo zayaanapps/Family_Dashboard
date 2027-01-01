@@ -10,10 +10,12 @@ import {
   LayoutGrid,
   Users,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {FamilyState, NavTab} from '../types';
 import {useBackHandler} from '../utils/backNavigation';
+import {warmHomePhotoCache} from '../utils/imageCache';
 import {calculateCalendarAge} from '../utils/photoTimeline';
+import {isNativeAndroidApk} from '../utils/platform';
 import {FamilyTree} from './FamilyTree';
 
 const WELCOME_PHOTO = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
@@ -36,6 +38,12 @@ export function HomeDashboard({
 }: HomeDashboardProps) {
   const {years, months, days} = calculateCalendarAge(BIRTH_DATE, now);
   const [showTree, setShowTree] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeAndroidApk()) {
+      void warmHomePhotoCache(WELCOME_PHOTO);
+    }
+  }, []);
 
   useBackHandler(showTree, () => {
     setShowTree(false);

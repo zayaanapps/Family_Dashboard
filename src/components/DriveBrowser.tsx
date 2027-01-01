@@ -357,21 +357,18 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         setIsCheckingAuth(false);
       },
       () => {
-        if (getAppsScriptDriveUrl()) {
-          setUser(null);
-          setToken(APPS_SCRIPT_TOKEN);
-          setNeedsAuth(false);
-        } else {
-          setUser(null);
-          setToken(null);
-          setFiles([]);
-          setNeedsAuth(true);
-        }
+        revokePreviewUrl();
+        setPreview(null);
+        setImagePreviewFile(null);
+        setUser(null);
+        setToken(null);
+        setFiles([]);
+        setNeedsAuth(true);
         setIsCheckingAuth(false);
       },
     );
     return unsubscribe;
-  }, []);
+  }, [revokePreviewUrl]);
 
   const fetchFolder = useCallback(
     async (activeToken: string, folderId: string, resolveRootName = false) => {
