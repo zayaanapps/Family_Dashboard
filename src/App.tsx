@@ -413,7 +413,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-3 sm:px-5 lg:pt-4">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4 lg:pb-6">
           {driveSection === 'drive' ? (
             <DriveBrowser
               key={authSessionVersion}
@@ -459,6 +459,7 @@ export default function App() {
               {activeTab === 'more' && (
                 <MoreView
                   state={state}
+                  onSelectTab={handleSelectTab}
                   onOpenModule={setOpenModule}
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
@@ -482,8 +483,12 @@ export default function App() {
 
         <BottomNav
           activeTab={driveSection === 'none' ? activeTab : null}
-          pendingCount={pendingCount}
-          onSelect={handleSelectTab}
+          canGoBack={hasOverlayOrSubpage || isApk}
+          onHome={goHome}
+          onBack={() => {
+            handleBackStep(isApk);
+          }}
+          onMenu={() => handleSelectTab('more')}
         />
       </div>
 

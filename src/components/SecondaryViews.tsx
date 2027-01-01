@@ -1,7 +1,9 @@
 import {
   Baby,
+  CalendarDays,
   CalendarHeart,
   Check,
+  CheckSquare,
   ChevronRight,
   Database,
   Files,
@@ -15,6 +17,7 @@ import {
   ShoppingBasket,
   Smartphone,
   Trash2,
+  Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -22,7 +25,7 @@ import {useState, type FormEvent} from 'react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
 import {computeEventTiming, type CloudSyncStatus} from '../hooks/useFamilyState';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
-import type {AllowedUser, EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
+import type {AllowedUser, EventItem, FamilyMember, FamilyState, NavTab, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {AppDownloadCard, AppUpdateCard} from './ApkFeaturesSection';
 import {AppsScriptCard} from './AppsScriptCard';
@@ -487,6 +490,7 @@ export function CalendarView({
 
 interface MoreViewProps {
   state: FamilyState;
+  onSelectTab: (tab: NavTab) => void;
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
   onOpenZayaanGallery: () => void;
@@ -506,6 +510,7 @@ interface MoreViewProps {
 
 export function MoreView({
   state,
+  onSelectTab,
   onOpenModule,
   onOpenDrive,
   onOpenZayaanGallery,
@@ -526,6 +531,7 @@ export function MoreView({
   const isApk = isNativeAndroidApk();
   const [confirmClear, setConfirmClear] = useState(false);
 
+  const pendingTasksCount = state.tasks.filter((t) => !t.completed).length;
   const shoppingLeft = state.shopping.filter((s) => !s.checked).length;
   const milestoneCount = state.milestones?.length ?? 0;
   const hasSavedItems =
@@ -618,6 +624,60 @@ export function MoreView({
                 <div className="text-sm font-semibold text-ink">Zayaan Gallery</div>
                 <div className="text-xs text-ink-muted">
                   Habibullah Zayaan’s timeline across all folders
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              onClick={() => onSelectTab('family')}
+              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+            >
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
+                <Users className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-ink">Family</div>
+                <div className="text-xs text-ink-muted">
+                  {state.members.length} members &amp; family tree
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              onClick={() => onSelectTab('tasks')}
+              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+            >
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
+                <CheckSquare className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-ink">Tasks</div>
+                <div className="text-xs text-ink-muted">
+                  {pendingTasksCount > 0 ? `${pendingTasksCount} pending tasks` : 'All tasks completed'}
+                </div>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+            </button>
+          </li>
+          <li>
+            <button
+              type="button"
+              onClick={() => onSelectTab('calendar')}
+              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+            >
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
+                <CalendarDays className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold text-ink">Calendar</div>
+                <div className="text-xs text-ink-muted">
+                  {state.events.length > 0 ? `${state.events.length} scheduled events` : 'Family calendar & dates'}
                 </div>
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
