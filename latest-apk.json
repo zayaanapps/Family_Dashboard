@@ -1,9 +1,14 @@
 {
-  "tagName": "v1.0.24",
-  "name": "Family Dashboard v1.0.24",
-  "body": "Installable Android APK built automatically on **2026-12-31 21:45 UTC**.\n\n- Latest change: feat(gallery): enhance photo timeline date parsing and UI options\n- Package ID: `com.zayaanapps.familydashboard`\n- Signing: Signed Release (`27:50:9D:2A:EC:F7:19:6A:C2:87:39:12:20:01:39:10:17:10:CE:6D`)\n- Download `Family-Dashboard.apk` below to install or update.\n",
-  "publishedAt": "2026-12-31T21:46:29Z",
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.24",
-  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.24/Family-Dashboard.apk",
-  "apkSizeBytes": 10565995
+  "tagName": "v1.0.25",
+  "version": "1.0.25",
+  "name": "Family Dashboard v1.0.25",
+  "body": "Manual APK build",
+  "notes": [
+    "Manual APK build",
+    "Package ID: com.zayaanapps.familydashboard"
+  ],
+  "publishedAt": "2027-01-01T17:24:17.027Z",
+  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.25/Family-Dashboard.apk",
+  "apkSizeBytes": 13629259,
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.25"
 }
