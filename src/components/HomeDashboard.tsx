@@ -68,18 +68,25 @@ export function HomeDashboard({
           <div className="relative min-h-[180px] w-full flex-1 overflow-hidden rounded-2xl border border-line bg-[#f6f1e4] shadow-[0_3px_12px_-6px_rgba(0,122,85,0.18)] lg:aspect-square lg:flex-none">
             <img
               src={WELCOME_PHOTO}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl opacity-85 select-none"
+              referrerPolicy="no-referrer"
+            />
+            <img
+              src={WELCOME_PHOTO}
               alt={`${state.familyName} — Habibullah Zayaan`}
               loading="eager"
               decoding="sync"
               fetchPriority="high"
-              className="block h-full w-full object-cover object-top"
+              className="relative z-10 block h-full w-full object-contain object-center"
               referrerPolicy="no-referrer"
             />
-            <div className="pointer-events-none absolute bottom-2 right-2.5 text-right select-none">
-              <h1 className="font-display text-[12px] font-semibold leading-tight tracking-wide text-white/65 [text-shadow:0_1px_2px_rgba(0,0,0,0.3)] sm:text-[13px]">
+            <div className="pointer-events-none absolute bottom-2 right-2.5 z-20 text-right select-none">
+              <h1 className="font-display text-[12px] font-semibold leading-tight tracking-wide text-white/75 [text-shadow:0_1px_3px_rgba(0,0,0,0.4)] sm:text-[13px]">
                 Habibullah Zayaan
               </h1>
-              <p className="text-[9.5px] font-medium leading-tight tracking-wider text-white/55 [text-shadow:0_1px_2px_rgba(0,0,0,0.3)] sm:text-[10px]">
+              <p className="text-[9.5px] font-medium leading-tight tracking-wider text-white/65 [text-shadow:0_1px_3px_rgba(0,0,0,0.4)] sm:text-[10px]">
                 12 November 2025
               </p>
             </div>
