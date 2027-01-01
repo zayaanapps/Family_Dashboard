@@ -14,6 +14,7 @@ import {
   Images,
   Loader2,
   RefreshCw,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -41,6 +42,8 @@ import {
   initGoogleAuth,
 } from '../services/googleAuth';
 import {
+  cleanEmptyPictureFolders,
+  fixPhotoDateAndFolder,
   formatPhotoFolderPreview,
   organizeExistingPhotos,
   OWNER_EMAIL,
@@ -61,6 +64,7 @@ import {
   calculateCalendarAge,
   formatRelativeAge,
   groupTimelinePhotos,
+  toDayKey,
   type DateSource,
   type TimelinePhoto,
 } from '../utils/photoTimeline';
@@ -283,6 +287,9 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
 
   const [organizePreview, setOrganizePreview] = useState<OrganizePhotosResult | null>(null);
   const [isOrganizing, setIsOrganizing] = useState(false);
+  const [isCleaningFolders, setIsCleaningFolders] = useState(false);
+  const [fixingPhotoId, setFixingPhotoId] = useState<string | null>(null);
+  const [quickFixDateIso, setQuickFixDateIso] = useState('2025-11-13');
   const [organizeProgressText, setOrganizeProgressText] = useState<string | null>(null);
   const [organizeError, setOrganizeError] = useState<string | null>(null);
 
@@ -348,17 +355,21 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
         });
         totalMoved += res.movedCount || 0;
         if (res.done || !res.movedCount) {
+          const cleaned = res.cleanedFoldersCount || 0;
           setOrganizePreview({
             ...res,
             movedCount: totalMoved,
             wouldMove: 0,
             remaining: 0,
+            emptyFoldersCount: 0,
             done: true,
           });
           setOrganizeProgressText(
             totalMoved > 0
-              ? `Done! Rearranged ${totalMoved} existing photo${totalMoved === 1 ? '' : 's'} into Picture › YYYY › MMM-YY › DD-MMM-YY.`
-              : 'All existing photos are already organized.',
+              ? `Done! Rearranged ${totalMoved} photo${totalMoved === 1 ? '' : 's'}${cleaned > 0 ? ` and removed ${cleaned} empty folder${cleaned === 1 ? '' : 's'}` : ''}.`
+              : cleaned > 0
+                ? `All photos are organized. Removed ${cleaned} empty folder${cleaned === 1 ? '' : 's'} inside Picture.`
+                : 'All existing photos and folders are already clean.',
           );
           if (totalMoved > 0 && token && selectedFolder) {
             void runCrawl(token, selectedFolder, true);
@@ -372,11 +383,107 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
         err instanceof Error ? err.message : 'Unable to finish organizing existing photos.';
       setOrganizeError(
         /unknown post action/i.test(rawMsg)
-          ? 'Your live Google Apps Script does not have the photo sorter yet. Push this project to GitHub so Apps Script deploys automatically.'
+          ? 'Your live Google Apps Script does not have the latest sorter yet. Push this project to GitHub so Apps Script deploys automatically.'
           : rawMsg,
       );
     } finally {
       setIsOrganizing(false);
+    }
+  };
+
+  const handleCleanEmptyFolders = async () => {
+    if (!isOwner || isOrganizing || isCleaningFolders) return;
+    setIsCleaningFolders(true);
+    setOrganizeError(null);
+    setOrganizeProgressText('Removing empty folders inside Picture…');
+    try {
+      const res = await cleanEmptyPictureFolders({
+        email: effectiveEmail,
+        folderId: selectedFolder?.id || DEFAULT_DRIVE_FOLDER_ID,
+      });
+      setOrganizePreview((prev) =>
+        prev ? {...prev, emptyFoldersCount: 0, cleanedFoldersCount: res.removedCount} : prev,
+      );
+      setOrganizeProgressText(
+        res.removedCount > 0
+          ? `Removed ${res.removedCount} empty folder${res.removedCount === 1 ? '' : 's'} inside Picture${res.removedNames.length > 0 ? ` (${res.removedNames.slice(0, 4).join(', ')}${res.removedNames.length > 4 ? '…' : ''})` : ''}.`
+          : 'No empty folders found inside Picture.',
+      );
+    } catch (err) {
+      setOrganizeProgressText(null);
+      const rawMsg =
+        err instanceof Error ? err.message : 'Unable to remove empty folders right now.';
+      setOrganizeError(
+        /unknown post action/i.test(rawMsg)
+          ? 'Push these updates to GitHub first so Google Apps Script gets the folder cleaner.'
+          : rawMsg,
+      );
+    } finally {
+      setIsCleaningFolders(false);
+    }
+  };
+
+  const handleFixPhotoDate = async (
+    file: DriveFileItem,
+    targetDateIso: string,
+  ): Promise<string> => {
+    if (!isOwner) {
+      throw new Error(`Sign in as ${OWNER_EMAIL} to change photo dates.`);
+    }
+    setFixingPhotoId(file.id);
+    setOrganizeError(null);
+    try {
+      const res = await fixPhotoDateAndFolder({
+        email: effectiveEmail,
+        fileId: file.id,
+        folderId: selectedFolder?.id || DEFAULT_DRIVE_FOLDER_ID,
+        targetDateIso,
+      });
+
+      setRawPhotos((prev) => {
+        const updated = prev.map((item) =>
+          item.id === file.id
+            ? {
+                ...item,
+                folderPath: res.folderPath,
+                imageMediaMetadata: res.capturedTimeIso
+                  ? {...item.imageMediaMetadata, time: res.capturedTimeIso}
+                  : item.imageMediaMetadata,
+              }
+            : item,
+        );
+        if (selectedFolder) {
+          sessionGalleryCache = {
+            folderId: selectedFolder.id,
+            folderName: selectedFolder.name,
+            photos: updated,
+          };
+          void saveCachedGalleryMeta({
+            folderId: selectedFolder.id,
+            folderName: selectedFolder.name,
+            photos: updated,
+            savedAt: Date.now(),
+          });
+        }
+        return updated;
+      });
+
+      const cleanedMsg =
+        res.cleanedFolders.length > 0
+          ? ` Removed empty folder: ${res.cleanedFolders.join(', ')}.`
+          : '';
+      const statusMsg = `Moved "${res.fileName}" to ${res.folderPath}.${cleanedMsg}`;
+      setOrganizeProgressText(statusMsg);
+      return statusMsg;
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to move photo date.';
+      const niceMsg = /unknown post action/i.test(rawMsg)
+        ? 'Push these updates to GitHub first so Google Apps Script gets the date-fix tool.'
+        : rawMsg;
+      setOrganizeError(niceMsg);
+      throw new Error(niceMsg);
+    } finally {
+      setFixingPhotoId(null);
     }
   };
 
@@ -1021,7 +1128,7 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isOrganizing || isUploading}
+              disabled={isOrganizing || isUploading || isCleaningFolders}
               onClick={() => void handlePreviewOrganize()}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
             >
@@ -1033,10 +1140,27 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
               <span>Preview Sort</span>
             </button>
 
+            <button
+              type="button"
+              disabled={isOrganizing || isUploading || isCleaningFolders}
+              onClick={() => void handleCleanEmptyFolders()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink hover:bg-surface-muted cursor-pointer disabled:opacity-55"
+            >
+              {isCleaningFolders ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5 text-[#9b3d2b]" />
+              )}
+              <span>
+                Clean Empty Folders
+                {organizePreview?.emptyFoldersCount ? ` (${organizePreview.emptyFoldersCount})` : ''}
+              </span>
+            </button>
+
             {organizePreview && organizePreview.wouldMove > 0 && (
               <button
                 type="button"
-                disabled={isOrganizing}
+                disabled={isOrganizing || isCleaningFolders}
                 onClick={() => void handleRunOrganize()}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#cfa96e] bg-[#fff9ee] px-3.5 text-xs font-semibold text-[#6f4e22] hover:bg-[#f9efe0] cursor-pointer disabled:opacity-55"
               >
@@ -1044,6 +1168,51 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
               </button>
             )}
           </div>
+
+          {(() => {
+            const dec31Photos = timelinePhotos.filter((p) => p.dayKey === '2026-12-31');
+            if (dec31Photos.length === 0) return null;
+            return (
+              <div className="rounded-xl border border-[#e3d2b4] bg-[#fffaf0] p-2.5 space-y-2">
+                <p className="text-[11px] font-semibold text-[#6f4e22]">
+                  Fix photo(s) dated 31 Dec 2026 ({dec31Photos.length} found)
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    value={quickFixDateIso}
+                    disabled={fixingPhotoId !== null}
+                    onChange={(e) => setQuickFixDateIso(e.target.value)}
+                    aria-label="Target date for 31 Dec 2026 photo"
+                    className="h-8 rounded-lg border border-line bg-surface px-2 text-xs font-medium text-ink focus:border-accent focus:outline-none"
+                  />
+                  {dec31Photos.map((p) => (
+                    <button
+                      key={p.file.id}
+                      type="button"
+                      disabled={fixingPhotoId !== null || !quickFixDateIso}
+                      onClick={() => void handleFixPhotoDate(p.file, quickFixDateIso).catch(() => {})}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
+                    >
+                      {fixingPhotoId === p.file.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Calendar className="h-3 w-3" />
+                      )}
+                      <span>
+                        Move “{p.file.name}” → {formatPhotoFolderPreview(quickFixDateIso).replace(/^Picture\s*›\s*/i, '')}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+
+          <p className="text-[10.5px] text-ink-soft">
+            Tip: You can also tap any photo in the gallery and tap the Calendar icon to change its
+            date &amp; folder.
+          </p>
 
           {organizeProgressText && (
             <p className="rounded-xl border border-accent/25 bg-accent-soft px-2.5 py-2 text-[11px] font-medium text-accent">
@@ -1064,6 +1233,16 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
                   Found <strong className="text-ink">{organizePreview.totalImages}</strong> · Already
                   sorted <strong className="text-ink">{organizePreview.alreadyOrganized}</strong> ·
                   To move <strong className="text-[#8a5724]">{organizePreview.wouldMove}</strong>
+                  {typeof organizePreview.emptyFoldersCount === 'number' &&
+                    organizePreview.emptyFoldersCount > 0 && (
+                      <>
+                        {' '}
+                        · Empty folders{' '}
+                        <strong className="text-[#9b3d2b]">
+                          {organizePreview.emptyFoldersCount}
+                        </strong>
+                      </>
+                    )}
                 </span>
               </div>
 
@@ -1596,6 +1775,9 @@ export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanG
           token={token}
           file={activeLightboxPhoto.file}
           hideSourceMeta
+          canEditDate={isOwner}
+          currentDateIso={toDayKey(activeLightboxPhoto.capturedAt)}
+          onChangePhotoDate={handleFixPhotoDate}
           subtitle={[
             lightboxAge,
             activeLightboxPhoto.datePrecision === 'month'

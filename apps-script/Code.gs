@@ -174,6 +174,20 @@ function doPost(e) {
       return jsonOut(handleOrganizeExistingPhotos(body));
     }
 
+    if (action === 'fix_photo_date') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({ok: false, code: 'FORBIDDEN', error: 'Only the owner can change photo dates.'});
+      }
+      return jsonOut(handleFixPhotoDate(body));
+    }
+
+    if (action === 'clean_empty_folders') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({ok: false, code: 'FORBIDDEN', error: 'Only the owner can clean empty folders.'});
+      }
+      return jsonOut(handleCleanEmptyPictureFolders(body));
+    }
+
     return jsonOut({ok: false, error: 'Unknown POST action.'});
   } catch (err) {
     return jsonOut({
@@ -1402,6 +1416,24 @@ function parseFolderPathDateGas(pathSegments, fallbackTimeIso) {
       exact.sourceLabel = 'Existing folder date';
       return exact;
     }
+    // Support Zayaan age day folders such as "Day 1" (12 Nov 2025), "Day 2" (13 Nov 2025), etc.
+    var dayMatch = seg.match(/^day[\s\-_]*([1-9]\d{0,2})$/i);
+    if (dayMatch) {
+      var dayOffset = parseInt(dayMatch[1], 10) - 1;
+      if (dayOffset >= 0 && dayOffset <= 365) {
+        var birthBase = new Date(2025, 10, 12, 12, 0, 0);
+        birthBase.setDate(birthBase.getDate() + dayOffset);
+        return buildDateResult(
+          birthBase.getFullYear(),
+          birthBase.getMonth(),
+          birthBase.getDate(),
+          12,
+          0,
+          0,
+          'Zayaan Day ' + dayMatch[1] + ' folder',
+        );
+      }
+    }
   }
 
   // Look for year + month in folder hierarchy (e.g. "2026 › Jan-26" or "2026 › November")
@@ -1546,6 +1578,109 @@ function resolveExistingPhotoDate(item, allowBlobRead) {
   );
 }
 
+function cleanupEmptyAncestorFoldersGas(startFolder, protectedIds) {
+  var removed = [];
+  var current = startFolder;
+  var depth = 0;
+
+  while (current && depth < 4) {
+    depth++;
+    var currentId = current.getId();
+    if (!currentId || protectedIds[currentId] || !isFolderInsideRoot(currentId)) {
+      break;
+    }
+    if (current.getFiles().hasNext() || current.getFolders().hasNext()) {
+      break;
+    }
+    var parentNext = null;
+    try {
+      var pIter = current.getParents();
+      if (pIter.hasNext()) {
+        parentNext = pIter.next();
+      }
+    } catch (e) {}
+
+    try {
+      var name = current.getName();
+      current.setTrashed(true);
+      removed.push(name);
+    } catch (e) {
+      break;
+    }
+    current = parentNext;
+  }
+
+  return removed;
+}
+
+function handleFixPhotoDate(body) {
+  var fileId = String((body && body.fileId) || '').trim();
+  var targetDateIso = String((body && body.targetDateIso) || '').trim();
+  var folderId = String((body && body.folderId) || ROOT_FOLDER_ID).trim();
+
+  if (!fileId) {
+    return {ok: false, error: 'Missing fileId.'};
+  }
+  if (!isFolderInsideRoot(folderId)) {
+    return {ok: false, error: 'Folder is outside the shared family folder.'};
+  }
+
+  var resolvedDate = parseIsoFallbackDate('', targetDateIso, 'Manual date');
+  if (!resolvedDate) {
+    return {ok: false, error: 'Invalid target date. Use YYYY-MM-DD.'};
+  }
+
+  var file;
+  try {
+    file = DriveApp.getFileById(fileId);
+  } catch (e) {
+    return {ok: false, error: 'Photo file could not be found in Drive.'};
+  }
+  if (!isFileInsideRoot(file)) {
+    return {ok: false, error: 'File is outside the shared family folder.'};
+  }
+
+  var zFolders = resolveZayaanFolders(folderId);
+  var oldParents = [];
+  var pIter = file.getParents();
+  while (pIter.hasNext()) {
+    oldParents.push(pIter.next());
+  }
+
+  var moved = movePhotoFromTempToPicture(file, zFolders.pictureFolder, resolvedDate);
+  var picName = zFolders.pictureFolder.getName() || 'Picture';
+  var exactFolderPath = moved.folderPath.replace(/^Picture\s*›/, picName + ' ›');
+
+  try {
+    file.setDescription('Taken: ' + resolvedDate.timeIso + ' (Manual date fixed)');
+  } catch (ignore) {}
+
+  var protectedIds = {};
+  protectedIds[ROOT_FOLDER_ID] = true;
+  protectedIds[zFolders.zayaanFolder.getId()] = true;
+  protectedIds[zFolders.pictureFolder.getId()] = true;
+  protectedIds[zFolders.tempFolder.getId()] = true;
+  protectedIds[moved.destFolder.getId()] = true;
+
+  var cleanedFolders = [];
+  for (var i = 0; i < oldParents.length; i++) {
+    var removedList = cleanupEmptyAncestorFoldersGas(oldParents[i], protectedIds);
+    for (var r = 0; r < removedList.length; r++) {
+      cleanedFolders.push(removedList[r]);
+    }
+  }
+
+  return {
+    ok: true,
+    fileId: file.getId(),
+    fileName: file.getName(),
+    folderId: moved.destFolder.getId(),
+    folderPath: exactFolderPath,
+    capturedTimeIso: resolvedDate.timeIso,
+    cleanedFolders: cleanedFolders,
+  };
+}
+
 function resolveTargetFolderGas(pictureFolder, resolvedDate, createMissing, cache) {
   var yyyy = String(resolvedDate.year);
   var yy = yyyy.slice(-2);
@@ -1553,9 +1688,10 @@ function resolveTargetFolderGas(pictureFolder, resolvedDate, createMissing, cach
   var mmmYy = mmm + '-' + yy;
   var ddMmmYy = pad2(resolvedDate.day) + '-' + mmm + '-' + yy;
   var key = yyyy + '/' + mmmYy + '/' + ddMmmYy;
+  var picLabel = pictureFolder ? pictureFolder.getName() || 'Picture' : 'Picture';
 
   if (Object.prototype.hasOwnProperty.call(cache, key)) {
-    return {folder: cache[key], folderPath: 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy};
+    return {folder: cache[key], folderPath: picLabel + ' › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy};
   }
 
   var destFolder = null;
@@ -1572,7 +1708,58 @@ function resolveTargetFolderGas(pictureFolder, resolvedDate, createMissing, cach
 
   return {
     folder: destFolder,
-    folderPath: 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy,
+    folderPath: picLabel + ' › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy,
+  };
+}
+
+function walkEmptyFoldersInPictureGas(folder, isRootPicture, trashEmpty, stats) {
+  var subIter = folder.getFolders();
+  var subs = [];
+  while (subIter.hasNext()) {
+    subs.push(subIter.next());
+  }
+
+  var hasKeptChild = false;
+  for (var i = 0; i < subs.length; i++) {
+    var childEmpty = walkEmptyFoldersInPictureGas(subs[i], false, trashEmpty, stats);
+    if (!childEmpty) {
+      hasKeptChild = true;
+    }
+  }
+
+  var hasFiles = folder.getFiles().hasNext();
+  var isEmpty = !hasFiles && !hasKeptChild;
+
+  if (!isRootPicture && isEmpty) {
+    stats.count++;
+    if (stats.names.length < 15) {
+      stats.names.push(folder.getName());
+    }
+    if (trashEmpty) {
+      try {
+        folder.setTrashed(true);
+        stats.removedCount++;
+      } catch (e) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function handleCleanEmptyPictureFolders(body) {
+  var folderId = String((body && body.folderId) || ROOT_FOLDER_ID).trim();
+  if (!isFolderInsideRoot(folderId)) {
+    return {ok: false, error: 'Folder is outside the shared family folder.'};
+  }
+  var zFolders = resolveZayaanFolders(folderId);
+  var stats = {count: 0, removedCount: 0, names: []};
+  walkEmptyFoldersInPictureGas(zFolders.pictureFolder, true, true, stats);
+  return {
+    ok: true,
+    removedCount: stats.removedCount,
+    removedNames: stats.names,
   };
 }
 
@@ -1595,6 +1782,7 @@ function handleOrganizeExistingPhotos(body) {
   var remaining = 0;
   var blobReads = 0;
   var samples = [];
+  var touchedOldParentIds = {};
 
   for (var i = 0; i < allImages.length; i++) {
     var item = allImages[i];
@@ -1624,6 +1812,7 @@ function handleOrganizeExistingPhotos(body) {
       if (movedCount < batchLimit) {
         try {
           DriveApp.getFileById(item.id).moveTo(target.folder);
+          touchedOldParentIds[item.parentId] = true;
           movedCount++;
         } catch (err) {
           remaining++;
@@ -1631,6 +1820,33 @@ function handleOrganizeExistingPhotos(body) {
       } else {
         remaining++;
       }
+    }
+  }
+
+  var cleanedFoldersCount = 0;
+  var emptyFoldersCount = 0;
+  if (dryRun) {
+    var previewStats = {count: 0, removedCount: 0, names: []};
+    walkEmptyFoldersInPictureGas(zFolders.pictureFolder, true, false, previewStats);
+    emptyFoldersCount = previewStats.count;
+  } else {
+    var protectedIds = {};
+    protectedIds[ROOT_FOLDER_ID] = true;
+    protectedIds[zFolders.zayaanFolder.getId()] = true;
+    protectedIds[zFolders.pictureFolder.getId()] = true;
+    protectedIds[zFolders.tempFolder.getId()] = true;
+    for (var oldPid in touchedOldParentIds) {
+      if (Object.prototype.hasOwnProperty.call(touchedOldParentIds, oldPid)) {
+        try {
+          var removedOld = cleanupEmptyAncestorFoldersGas(DriveApp.getFolderById(oldPid), protectedIds);
+          cleanedFoldersCount += removedOld.length;
+        } catch (e) {}
+      }
+    }
+    if (remaining === 0) {
+      var cleanStats = {count: 0, removedCount: 0, names: []};
+      walkEmptyFoldersInPictureGas(zFolders.pictureFolder, true, true, cleanStats);
+      cleanedFoldersCount += cleanStats.removedCount;
     }
   }
 
@@ -1643,6 +1859,8 @@ function handleOrganizeExistingPhotos(body) {
     movedCount: movedCount,
     remaining: dryRun ? wouldMove : remaining,
     done: dryRun ? wouldMove === 0 : remaining === 0,
+    emptyFoldersCount: emptyFoldersCount,
+    cleanedFoldersCount: cleanedFoldersCount,
     samples: samples,
   };
 }

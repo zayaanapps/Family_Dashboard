@@ -1,4 +1,5 @@
 import {
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -44,6 +45,9 @@ interface OriginalImageModalProps {
   index?: number;
   total?: number;
   hideSourceMeta?: boolean;
+  canEditDate?: boolean;
+  currentDateIso?: string;
+  onChangePhotoDate?: (file: DriveFileItem, targetDateIso: string) => Promise<string | void>;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -60,6 +64,9 @@ export function OriginalImageModal({
   index,
   total,
   hideSourceMeta = false,
+  canEditDate = false,
+  currentDateIso,
+  onChangePhotoDate,
   onPrev,
   onNext,
   onClose,
@@ -84,6 +91,9 @@ export function OriginalImageModal({
   const [isDownloading, setIsDownloading] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
+  const [showDateEditor, setShowDateEditor] = useState(false);
+  const [dateDraft, setDateDraft] = useState(currentDateIso || '2025-11-13');
+  const [isSavingDate, setIsSavingDate] = useState(false);
   const [actionStatus, setActionStatus] = useState<{
     type: 'info' | 'error';
     text: string;
@@ -185,6 +195,8 @@ export function OriginalImageModal({
     setIsLoadingOriginal(true);
     setLoadError(null);
     setActionStatus(null);
+    setShowDateEditor(false);
+    setDateDraft(currentDateIso || '2025-11-13');
     setDecodeFailed(false);
     setZoom(1);
     setPan({x: 0, y: 0});
@@ -531,6 +543,26 @@ export function OriginalImageModal({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {canEditDate && onChangePhotoDate && (
+            <button
+              type="button"
+              onClick={() => {
+                setDateDraft(currentDateIso || '2025-11-13');
+                setShowDateEditor((prev) => !prev);
+              }}
+              disabled={isSavingDate}
+              aria-label="Fix photo date and folder"
+              title="Fix date & folder"
+              className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold backdrop-blur-md transition-colors active:scale-95 cursor-pointer disabled:opacity-60 ${
+                showDateEditor
+                  ? 'border-[#d4a24c] bg-[#d4a24c] text-black'
+                  : 'border-white/20 bg-black/60 text-white hover:bg-black/85'
+              }`}
+            >
+              <Calendar className="h-4 w-4" strokeWidth={2.1} />
+              <span className="hidden sm:inline">Fix date</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handlePrint()}
@@ -590,6 +622,51 @@ export function OriginalImageModal({
           )}
         </div>
       </header>
+
+      {showDateEditor && canEditDate && onChangePhotoDate && (
+        <div className="fixed top-[calc(3.75rem+env(safe-area-inset-top,0px))] left-1/2 z-30 flex w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 flex-col gap-2 rounded-2xl border border-white/20 bg-black/90 p-3 text-white shadow-xl backdrop-blur-md">
+          <p className="text-xs font-semibold">Move photo to correct date &amp; folder</p>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={dateDraft}
+              disabled={isSavingDate}
+              onChange={(e) => setDateDraft(e.target.value)}
+              aria-label="Correct photo date"
+              className="h-9 flex-1 rounded-xl border border-white/25 bg-white/10 px-2.5 text-xs font-semibold text-white focus:border-[#d4a24c] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={isSavingDate || !dateDraft}
+              onClick={() => {
+                setIsSavingDate(true);
+                void onChangePhotoDate(file, dateDraft)
+                  .then((msg) => {
+                    setShowDateEditor(false);
+                    setActionStatus({
+                      type: 'info',
+                      text: msg || 'Photo date & folder updated.',
+                    });
+                  })
+                  .catch((err) => {
+                    setActionStatus({
+                      type: 'error',
+                      text:
+                        err instanceof Error ? err.message : 'Unable to move photo date folder.',
+                    });
+                  })
+                  .finally(() => {
+                    setIsSavingDate(false);
+                  });
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
+            >
+              {isSavingDate && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>Save &amp; Move</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Full-screen Interactive Canvas */}
       <div

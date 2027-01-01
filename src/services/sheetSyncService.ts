@@ -213,6 +213,8 @@ export interface OrganizePhotosResult {
   movedCount: number;
   remaining: number;
   done: boolean;
+  emptyFoldersCount?: number;
+  cleanedFoldersCount?: number;
   samples: OrganizePhotosSample[];
 }
 
@@ -228,6 +230,48 @@ export async function organizeExistingPhotos(options: {
     folderId: options.folderId,
     dryRun: options.dryRun,
     batchLimit: options.batchLimit ?? 25,
+  });
+}
+
+export interface CleanEmptyFoldersResult {
+  ok: true;
+  removedCount: number;
+  removedNames: string[];
+}
+
+export async function cleanEmptyPictureFolders(options: {
+  email: string;
+  folderId: string;
+}): Promise<CleanEmptyFoldersResult> {
+  return postAppsScript<CleanEmptyFoldersResult>({
+    action: 'clean_empty_folders',
+    email: options.email,
+    folderId: options.folderId,
+  });
+}
+
+export interface FixPhotoDateResult {
+  ok: true;
+  fileId: string;
+  fileName: string;
+  folderId: string;
+  folderPath: string;
+  capturedTimeIso: string;
+  cleanedFolders: string[];
+}
+
+export async function fixPhotoDateAndFolder(options: {
+  email: string;
+  fileId: string;
+  folderId: string;
+  targetDateIso: string;
+}): Promise<FixPhotoDateResult> {
+  return postAppsScript<FixPhotoDateResult>({
+    action: 'fix_photo_date',
+    email: options.email,
+    fileId: options.fileId,
+    folderId: options.folderId,
+    targetDateIso: options.targetDateIso,
   });
 }
 
