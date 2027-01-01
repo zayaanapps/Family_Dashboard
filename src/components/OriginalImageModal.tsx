@@ -27,6 +27,7 @@ import {
   fetchAppsScriptThumbnailUrl,
   fetchDriveFileBlob,
   formatFileSize,
+  getCachedAppsScriptThumbnailUrl,
   getSharpThumbnailUrl,
   isAppsScriptThumbLink,
   type DriveFileItem,
@@ -120,19 +121,28 @@ export function OriginalImageModal({
   const lastTapRef = useRef(0);
 
   const isScriptThumb = isAppsScriptThumbLink(file.thumbnailLink);
-  const [resolvedScriptThumb, setResolvedScriptThumb] = useState<string | null>(null);
+  const [resolvedScriptThumb, setResolvedScriptThumb] = useState<string | null>(() =>
+    isScriptThumb
+      ? getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 200) ||
+        getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 160)
+      : null,
+  );
   const quickPreviewThumb = isScriptThumb
     ? resolvedScriptThumb || undefined
-    : getSharpThumbnailUrl(file.thumbnailLink, 280) || file.thumbnailLink;
+    : getSharpThumbnailUrl(file.thumbnailLink, 200) || file.thumbnailLink;
   const fallbackThumb = isScriptThumb
     ? resolvedScriptThumb || undefined
     : getSharpThumbnailUrl(file.thumbnailLink, 1600);
 
   useEffect(() => {
     let active = true;
-    setResolvedScriptThumb(null);
-    if (!isScriptThumb || !file.thumbnailLink) return;
-    void fetchAppsScriptThumbnailUrl(file.thumbnailLink, 360).then((url) => {
+    const cached = isScriptThumb
+      ? getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 200) ||
+        getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 160)
+      : null;
+    setResolvedScriptThumb(cached);
+    if (!isScriptThumb || !file.thumbnailLink || cached) return;
+    void fetchAppsScriptThumbnailUrl(file.thumbnailLink, 200).then((url) => {
       if (active && url) {
         setResolvedScriptThumb(url);
       }

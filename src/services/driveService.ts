@@ -212,15 +212,30 @@ export function clearAppsScriptThumbCache(): void {
   scriptThumbPending.clear();
 }
 
+function resolveThumbBucketSize(size: number): number {
+  return size <= 160 ? 160 : size <= 200 ? 200 : size <= 360 ? 360 : 520;
+}
+
+export function getCachedAppsScriptThumbnailUrl(
+  thumbLink?: string,
+  size = 200,
+): string | null {
+  if (!thumbLink || !isAppsScriptThumbLink(thumbLink)) return null;
+  const fileId = thumbLink.slice('apps-script://thumb/'.length).trim();
+  if (!fileId) return null;
+  const bucketSize = resolveThumbBucketSize(size);
+  return scriptThumbUrlCache.get(`${fileId}:${bucketSize}`) ?? null;
+}
+
 export async function fetchAppsScriptThumbnailUrl(
   thumbLink: string,
-  size = 360,
+  size = 200,
 ): Promise<string | null> {
   if (!isAppsScriptThumbLink(thumbLink)) return null;
   const fileId = thumbLink.slice('apps-script://thumb/'.length).trim();
   if (!fileId) return null;
 
-  const bucketSize = size <= 200 ? 200 : size <= 360 ? 360 : 520;
+  const bucketSize = resolveThumbBucketSize(size);
   const cacheKey = `${fileId}:${bucketSize}`;
   const cached = scriptThumbUrlCache.get(cacheKey);
   if (cached) return cached;
@@ -548,6 +563,7 @@ export async function crawlFolderPhotosRecursively(
   rootFolderName: string,
   options?: {
     onProgress?: (progress: CrawlProgress) => void;
+    onBatch?: (photos: DriveFileItem[]) => void;
     signal?: AbortSignal;
   },
 ): Promise<{photos: DriveFileItem[]; foldersScanned: number}> {
@@ -572,6 +588,7 @@ export async function crawlFolderPhotosRecursively(
         currentFolder: label,
       });
 
+      const prevCount = photos.length;
       const items = await listFolderContents(token, current.id, options?.signal);
       foldersScanned += 1;
 
@@ -593,6 +610,10 @@ export async function crawlFolderPhotosRecursively(
             });
           }
         }
+      }
+
+      if (photos.length > prevCount && !options?.signal?.aborted) {
+        options?.onBatch?.([...photos]);
       }
 
       options?.onProgress?.({
@@ -625,6 +646,9 @@ export async function crawlFolderPhotosRecursively(
           });
         }
       }
+    }
+    if (photos.length > 0 && !options?.signal?.aborted) {
+      options?.onBatch?.([...photos]);
     }
     options?.onProgress?.({
       foldersScanned,

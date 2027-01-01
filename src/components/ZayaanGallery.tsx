@@ -25,6 +25,7 @@ import {
   discoverFolderChoices,
   DriveApiError,
   fetchAppsScriptThumbnailUrl,
+  getCachedAppsScriptThumbnailUrl,
   getSharpThumbnailUrl,
   isAppsScriptThumbLink,
   isAppsScriptToken,
@@ -70,9 +71,14 @@ import {OriginalImageModal} from './OriginalImageModal';
 const ZAYAAN_PORTRAIT = `${import.meta.env.BASE_URL}assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png`;
 const ZAYAAN_BIRTH_DATE = new Date(2025, 10, 12); // 12 November 2025
 const PHOTOS_PER_PAGE = 50;
+const PRIORITY_THUMB_COUNT = 12;
 const BACKGROUND_SYNC_STALE_MS = 60 * 1000;
 
 type GridDensity = 'cozy' | 'balanced' | 'compact';
+
+function getGridThumbSize(density: GridDensity): number {
+  return density === 'cozy' ? 200 : 160;
+}
 
 const DATE_SOURCE_LABELS: Record<DateSource, string> = {
   exif: 'Camera date',
@@ -106,25 +112,61 @@ function formatZayaanAgeOnDate(targetDate: Date): string | null {
 interface GalleryTileProps {
   photo: TimelinePhoto;
   density: GridDensity;
+  priority?: boolean;
   onClick: () => void;
 }
 
-function GalleryTile({photo, density, onClick}: GalleryTileProps) {
+function GalleryTile({photo, density, priority = false, onClick}: GalleryTileProps) {
+  const tileRef = useRef<HTMLButtonElement | null>(null);
   const [thumbMode, setThumbMode] = useState<'low' | 'raw' | 'failed'>('low');
   const [isLoaded, setIsLoaded] = useState(false);
-  const [scriptThumbUrl, setScriptThumbUrl] = useState<string | null>(null);
-  // Load lightweight low-res thumbnails in the grid so pages open fast; tapping opens original quality.
-  const targetThumbSize = density === 'cozy' ? 280 : density === 'balanced' ? 200 : 140;
+  // Always load a small, lightweight thumbnail in the grid; clicking opens the original image.
+  const targetThumbSize = getGridThumbSize(density);
   const isScriptThumb = isAppsScriptThumbLink(photo.file.thumbnailLink);
+  const [shouldLoad, setShouldLoad] = useState(() =>
+    priority || Boolean(isScriptThumb && getCachedAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize)),
+  );
+  const [scriptThumbUrl, setScriptThumbUrl] = useState<string | null>(() =>
+    isScriptThumb
+      ? getCachedAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize)
+      : null,
+  );
   const lowUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
   const rawUrl = isScriptThumb ? undefined : photo.file.thumbnailLink;
-  const activeSrc = isScriptThumb
-    ? scriptThumbUrl || undefined
-    : thumbMode === 'low'
-      ? lowUrl || rawUrl
-      : thumbMode === 'raw'
-        ? rawUrl
-        : undefined;
+  const activeSrc = !shouldLoad
+    ? undefined
+    : isScriptThumb
+      ? scriptThumbUrl || undefined
+      : thumbMode === 'low'
+        ? lowUrl || rawUrl
+        : thumbMode === 'raw'
+          ? rawUrl
+          : undefined;
+
+  useEffect(() => {
+    if (priority) {
+      setShouldLoad(true);
+      return;
+    }
+    if (shouldLoad) return;
+    const node = tileRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShouldLoad(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      {rootMargin: '240px 0px'},
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [priority, shouldLoad]);
 
   useEffect(() => {
     let active = true;
@@ -132,6 +174,12 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
       setScriptThumbUrl(null);
       return;
     }
+    const cached = getCachedAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
+    if (cached) {
+      setScriptThumbUrl(cached);
+      return;
+    }
+    if (!shouldLoad) return;
     void fetchAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize).then((url) => {
       if (active) {
         setScriptThumbUrl(url);
@@ -140,7 +188,7 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
     return () => {
       active = false;
     };
-  }, [isScriptThumb, photo.file.thumbnailLink, targetThumbSize]);
+  }, [isScriptThumb, photo.file.thumbnailLink, targetThumbSize, shouldLoad]);
 
   const isCompact = density === 'compact';
   const isCozy = density === 'cozy';
@@ -149,6 +197,7 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
 
   return (
     <button
+      ref={tileRef}
       type="button"
       onClick={onClick}
       aria-label={`Photo from ${photo.capturedAt.toLocaleDateString()}`}
@@ -167,9 +216,9 @@ function GalleryTile({photo, density, onClick}: GalleryTileProps) {
           <img
             src={activeSrc}
             alt="Habibullah Zayaan"
-            loading="lazy"
+            loading={priority ? 'eager' : 'lazy'}
             decoding="async"
-            fetchPriority="low"
+            fetchPriority={priority ? 'high' : 'low'}
             referrerPolicy="no-referrer"
             onLoad={() => setIsLoaded(true)}
             onError={() => {
@@ -613,6 +662,13 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           {
             signal: controller.signal,
             onProgress: background ? undefined : (info) => setProgress(info),
+            onBatch: background
+              ? undefined
+              : (partialPhotos) => {
+                  if (!controller.signal.aborted) {
+                    setRawPhotos(partialPhotos);
+                  }
+                },
           },
         );
         if (controller.signal.aborted) return;
@@ -806,38 +862,6 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     [timelinePhotos, now],
   );
 
-  // Pin & gently pre-cache the first 50 newest gallery photos on device so
-  // subsequent APK launches show them immediately without re-downloading.
-  useEffect(() => {
-    if (needsAuth || !token || allOrderedPhotos.length === 0) return;
-
-    const firstBatch = allOrderedPhotos.slice(0, MAX_CACHED_GALLERY_PHOTOS);
-    setPinnedGalleryPhotoIds(firstBatch.map((p) => p.file.id));
-
-    let cancelled = false;
-    const warmSize = density === 'cozy' ? 280 : density === 'balanced' ? 200 : 140;
-    const scriptThumbs = firstBatch
-      .map((p) => p.file.thumbnailLink)
-      .filter((link): link is string => Boolean(link && isAppsScriptThumbLink(link)));
-
-    if (scriptThumbs.length === 0) return;
-
-    // Warm sequentially after a short delay so visible tiles get first priority.
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        for (const link of scriptThumbs) {
-          if (cancelled) break;
-          await fetchAppsScriptThumbnailUrl(link, warmSize);
-        }
-      })();
-    }, 600);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [needsAuth, token, allOrderedPhotos, density]);
-
   // Filter strictly by selected month (no folder filter, no search).
   const filteredOrderedPhotos = useMemo(() => {
     if (!activeMonthKey) return allOrderedPhotos;
@@ -858,6 +882,47 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     () => groupTimelinePhotos(pagePhotos, 'newest', now),
     [pagePhotos, now],
   );
+
+  // Pin the first 50 newest gallery photos on device and gently warm thumbnails in the
+  // background strictly AFTER visible first-page tiles get priority:
+  //   1. Remainder of the active page (below the fold)
+  //   2. First batch of the next page
+  useEffect(() => {
+    if (needsAuth || !token || allOrderedPhotos.length === 0) return;
+
+    const firstBatch = allOrderedPhotos.slice(0, MAX_CACHED_GALLERY_PHOTOS);
+    setPinnedGalleryPhotoIds(firstBatch.map((p) => p.file.id));
+
+    let cancelled = false;
+    const warmSize = getGridThumbSize(density);
+    const currentPageRemainder = pagePhotos.slice(PRIORITY_THUMB_COUNT);
+    const nextPagePreview = filteredOrderedPhotos.slice(pageEnd, pageEnd + 16);
+    const queue = [...currentPageRemainder, ...nextPagePreview];
+
+    const scriptThumbs = queue
+      .map((p) => p.file.thumbnailLink)
+      .filter(
+        (link): link is string =>
+          Boolean(link && isAppsScriptThumbLink(link) && !getCachedAppsScriptThumbnailUrl(link, warmSize)),
+      );
+
+    if (scriptThumbs.length === 0) return;
+
+    // Wait briefly so visible first-screen thumbnails finish with full bandwidth first.
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const link of scriptThumbs) {
+          if (cancelled) break;
+          await fetchAppsScriptThumbnailUrl(link, warmSize);
+        }
+      })();
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [needsAuth, token, allOrderedPhotos, filteredOrderedPhotos, pagePhotos, pageEnd, density]);
 
   // O(1) index lookup for opening the lightbox across the full filtered timeline.
   const photoIndexMap = useMemo(() => {
@@ -1065,6 +1130,32 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <input
+              ref={uploadInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={(e) => void handlePickUploadFiles(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setUploadNotice(null);
+                setShowUploadPanel((prev) => !prev);
+              }}
+              disabled={isUploading || !selectedFolder}
+              title="Upload photos to Zayaan Gallery"
+              aria-label="Upload photos to Zayaan Gallery"
+              aria-pressed={showUploadPanel}
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+                showUploadPanel
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-line bg-surface text-ink-muted hover:bg-surface-muted hover:text-ink'
+              }`}
+            >
+              <Upload className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={cycleDensity}
@@ -1095,34 +1186,6 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
               <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
             </button>
           </div>
-        </div>
-
-        {/* Dedicated mobile-friendly Upload bar (Temp -> EXIF/image date -> Picture > YYYY > MMM-YY > DD-MMM-YY) */}
-        <div className="border-t border-line-subtle bg-canvas/55 px-3 py-2 sm:px-4">
-          <input
-            ref={uploadInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={(e) => void handlePickUploadFiles(e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              setUploadNotice(null);
-              setShowUploadPanel((prev) => !prev);
-            }}
-            disabled={isUploading || !selectedFolder}
-            className={`inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-              showUploadPanel
-                ? 'border-accent bg-accent text-white'
-                : 'border-[#cfa96e] bg-[#fff9ee] text-[#6f4e22] hover:bg-[#f9efe0]'
-            }`}
-          >
-            <Upload className="h-3.5 w-3.5 shrink-0" />
-            <span>Upload Photos to Zayaan Gallery</span>
-          </button>
         </div>
       </section>
 
@@ -1405,75 +1468,81 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       ) : (
         <div className="space-y-3.5">
 
-          {pageGroups.map((group) => {
-            const firstPhoto = group.photos[0];
-            const isExactDay = group.datePrecision === 'day';
-            const zayaanAge =
-              isExactDay && firstPhoto
-                ? formatZayaanAgeOnDate(firstPhoto.capturedAt)
-                : null;
-            const daySource = firstPhoto?.dateSource ?? 'drive';
+          {(() => {
+            let renderedTileCount = 0;
+            return pageGroups.map((group) => {
+              const firstPhoto = group.photos[0];
+              const isExactDay = group.datePrecision === 'day';
+              const zayaanAge =
+                isExactDay && firstPhoto
+                  ? formatZayaanAgeOnDate(firstPhoto.capturedAt)
+                  : null;
+              const daySource = firstPhoto?.dateSource ?? 'drive';
 
-            return (
-              <section key={group.dayKey} className="space-y-2">
-                {/* Clean, warm timeline day header (no folder names) */}
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-line/80 bg-surface/90 px-2.5 py-2 shadow-[0_1px_4px_-2px_rgba(18,24,24,0.12)] sm:px-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent-soft text-accent"
-                    >
-                      <Calendar className="h-4 w-4" strokeWidth={2} />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <h3 className="truncate text-[13px] font-bold tracking-tight text-ink">
-                          {group.dateLabel}
-                        </h3>
-                        {zayaanAge && (
-                          <span className="shrink-0 rounded-md bg-[#fdf3e3] px-1.5 py-0.5 text-[10px] font-semibold text-[#8a5724] tabular-nums">
-                            {zayaanAge}
+              return (
+                <section key={group.dayKey} className="space-y-2">
+                  {/* Clean, warm timeline day header (no folder names) */}
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-line/80 bg-surface/90 px-2.5 py-2 shadow-[0_1px_4px_-2px_rgba(18,24,24,0.12)] sm:px-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent-soft text-accent"
+                      >
+                        <Calendar className="h-4 w-4" strokeWidth={2} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="truncate text-[13px] font-bold tracking-tight text-ink">
+                            {group.dateLabel}
+                          </h3>
+                          {zayaanAge && (
+                            <span className="shrink-0 rounded-md bg-[#fdf3e3] px-1.5 py-0.5 text-[10px] font-semibold text-[#8a5724] tabular-nums">
+                              {zayaanAge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
+                          {isExactDay && (
+                            <span className="inline-flex items-center gap-1 font-medium text-accent">
+                              <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
+                              {group.relativeLabel}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded border px-1.5 py-px text-[9.5px] font-medium leading-tight ${DATE_SOURCE_STYLES[daySource]}`}
+                          >
+                            {DATE_SOURCE_LABELS[daySource]}
                           </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
-                        {isExactDay && (
-                          <span className="inline-flex items-center gap-1 font-medium text-accent">
-                            <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
-                            {group.relativeLabel}
-                          </span>
-                        )}
-                        <span
-                          className={`rounded border px-1.5 py-px text-[9.5px] font-medium leading-tight ${DATE_SOURCE_STYLES[daySource]}`}
-                        >
-                          {DATE_SOURCE_LABELS[daySource]}
-                        </span>
+                        </div>
                       </div>
                     </div>
+
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink tabular-nums">
+                      <Images className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />
+                      <span>{group.photos.length}</span>
+                    </span>
                   </div>
 
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink tabular-nums">
-                    <Images className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />
-                    <span>{group.photos.length}</span>
-                  </span>
-                </div>
-
-                <div className={gridClass}>
-                  {group.photos.map((photo) => {
-                    const globalIdx = photoIndexMap.get(photo.file.id) ?? 0;
-                    return (
-                      <GalleryTile
-                        key={photo.file.id}
-                        photo={photo}
-                        density={density}
-                        onClick={() => setLightboxIndex(globalIdx)}
-                      />
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
+                  <div className={gridClass}>
+                    {group.photos.map((photo) => {
+                      const globalIdx = photoIndexMap.get(photo.file.id) ?? 0;
+                      const isPriority = renderedTileCount < PRIORITY_THUMB_COUNT;
+                      renderedTileCount += 1;
+                      return (
+                        <GalleryTile
+                          key={photo.file.id}
+                          photo={photo}
+                          density={density}
+                          priority={isPriority}
+                          onClick={() => setLightboxIndex(globalIdx)}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            });
+          })()}
 
           {/* Fixed 50-per-page Pagination Controls */}
           {totalPages > 1 && renderPagination('Gallery pages bottom')}
