@@ -1,6 +1,7 @@
 import {
   CalendarDays,
   CheckSquare,
+  ChevronRight,
   Files,
   GitFork,
   Images,
@@ -130,37 +131,42 @@ export function HomeDashboard({
 
           <section
             aria-label="Quick menus"
-            className="rounded-2xl border border-line bg-[#f4fbf7] p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+            className="divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_2px_10px_-5px_rgba(0,122,85,0.14)]"
           >
-            <div className="grid grid-cols-2 gap-2">
-              {menuItems.map(({id, label, icon: Icon, onClick, active}) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={onClick}
-                  aria-pressed={id === 'tree' ? active : undefined}
-                  className={`group flex min-h-[54px] items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-all duration-150 active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent sm:min-h-[56px] sm:px-3 ${
+            {menuItems.map(({id, label, icon: Icon, onClick, active}) => (
+              <button
+                key={id}
+                type="button"
+                onClick={onClick}
+                aria-pressed={id === 'tree' ? active : undefined}
+                className={`group flex min-h-[44px] w-full items-center gap-2.5 px-3 py-1.5 text-left transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                  active
+                    ? 'bg-accent text-white'
+                    : 'text-ink hover:bg-[#f4fbf7] active:bg-accent-soft/60'
+                }`}
+              >
+                <span
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-transform duration-150 group-hover:scale-105 ${
                     active
-                      ? 'border-accent bg-accent text-white shadow-[0_6px_14px_-6px_rgba(0,122,85,0.45)]'
-                      : 'border-line bg-surface text-ink shadow-[0_2px_6px_-3px_rgba(0,122,85,0.14)] hover:border-accent/45 hover:bg-[#fbfffd]'
+                      ? 'border-white/25 bg-white/15 text-white'
+                      : 'border-line bg-accent-soft text-accent'
                   }`}
+                  aria-hidden="true"
                 >
-                  <span
-                    className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-transform duration-150 group-hover:scale-105 ${
-                      active
-                        ? 'border-white/25 bg-white/15 text-white'
-                        : 'border-line bg-accent-soft text-accent'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
-                  </span>
-                  <span className="min-w-0 flex-1 text-[13px] font-semibold leading-tight tracking-tight sm:text-[13.5px]">
-                    {label}
-                  </span>
-                </button>
-              ))}
-            </div>
+                  <Icon className="h-4 w-4" strokeWidth={2} />
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight tracking-tight">
+                  {label}
+                </span>
+                <ChevronRight
+                  className={`h-4 w-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 ${
+                    active ? 'rotate-90 text-white/90' : 'text-ink-soft group-hover:text-accent'
+                  }`}
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
+              </button>
+            ))}
           </section>
 
           {showTree && (

@@ -7,7 +7,6 @@ import {
   ChevronRight,
   Database,
   Files,
-  Globe,
   Images,
   LayoutGrid,
   MapPin,
@@ -28,7 +27,6 @@ import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import type {AllowedUser, EventItem, FamilyMember, FamilyState, NavTab, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {AppDownloadCard, AppUpdateCard} from './ApkFeaturesSection';
-import {AppsScriptCard} from './AppsScriptCard';
 import {Avatar} from './Avatar';
 import {CloudSyncCard} from './CloudSyncCard';
 import {FamilyTree} from './FamilyTree';
@@ -543,168 +541,154 @@ export function MoreView({
     milestoneCount > 0 ||
     state.members.some((m) => Boolean(m.note));
 
-  const links: Array<{
-    id: QuickModule;
+  const primaryItems: Array<{
+    id: string;
     label: string;
     desc: string;
+    badge?: number;
     icon: typeof MoonStar;
+    onClick: () => void;
+    tone?: 'warm';
   }> = [
     {
-      id: 'milestones',
-      label: 'Milestones & Health',
-      desc:
-        milestoneCount > 0
-          ? `${milestoneCount} record${milestoneCount === 1 ? '' : 's'} tracked`
-          : 'Vaccines, growth, doctor visits & firsts',
-      icon: Baby,
+      id: 'gallery',
+      label: 'Zayaan Gallery',
+      desc: 'Photo timeline across folders',
+      icon: Images,
+      onClick: onOpenZayaanGallery,
+      tone: 'warm',
     },
-    {id: 'prayer', label: 'Prayer Times', desc: 'Daily schedule & next prayer', icon: MoonStar},
+    {
+      id: 'drive',
+      label: 'Documents',
+      desc: 'PDFs, records & shared files',
+      icon: Files,
+      onClick: onOpenDrive,
+    },
+    {
+      id: 'family',
+      label: 'Family',
+      desc: 'Members, notes & family tree',
+      badge: state.members.length > 0 ? state.members.length : undefined,
+      icon: Users,
+      onClick: () => onSelectTab('family'),
+    },
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      desc: pendingTasksCount > 0 ? 'Track pending family tasks' : 'All tasks completed',
+      badge: pendingTasksCount > 0 ? pendingTasksCount : undefined,
+      icon: CheckSquare,
+      onClick: () => onSelectTab('tasks'),
+    },
+    {
+      id: 'calendar',
+      label: 'Calendar',
+      desc: 'Upcoming dates & schedule',
+      badge: state.events.length > 0 ? state.events.length : undefined,
+      icon: CalendarDays,
+      onClick: () => onSelectTab('calendar'),
+    },
+    {
+      id: 'milestones',
+      label: 'Milestones',
+      desc: 'Vaccines, growth & firsts',
+      badge: milestoneCount > 0 ? milestoneCount : undefined,
+      icon: Baby,
+      onClick: () => onOpenModule('milestones'),
+    },
+    {
+      id: 'prayer',
+      label: 'Prayer Times',
+      desc: 'Daily schedule & next prayer',
+      icon: MoonStar,
+      onClick: () => onOpenModule('prayer'),
+    },
     {
       id: 'events',
       label: 'Events',
-      desc:
-        state.events.length > 0
-          ? `${state.events.length} scheduled`
-          : 'Schedule & manage events',
+      desc: 'Gatherings & appointments',
+      badge: state.events.length > 0 ? state.events.length : undefined,
       icon: CalendarHeart,
+      onClick: () => onOpenModule('events'),
     },
     {
       id: 'shopping',
-      label: 'Shopping List',
-      desc: shoppingLeft > 0 ? `${shoppingLeft} items left to buy` : 'Add groceries & items',
+      label: 'Shopping',
+      desc: shoppingLeft > 0 ? 'Items left to buy' : 'Groceries & household list',
+      badge: shoppingLeft > 0 ? shoppingLeft : undefined,
       icon: ShoppingBasket,
+      onClick: () => onOpenModule('shopping'),
     },
     {
       id: 'announcements',
       label: 'Family Notes',
-      desc:
-        state.announcements.length > 0
-          ? `${state.announcements.length} saved notes`
-          : 'Post reminders & notes',
+      desc: 'Reminders & shared updates',
+      badge: state.announcements.length > 0 ? state.announcements.length : undefined,
       icon: Megaphone,
+      onClick: () => onOpenModule('announcements'),
     },
   ];
 
   return (
-    <div className="space-y-3">
-      <section className="rounded-2xl border border-line bg-surface overflow-hidden shadow-2xs">
-        <div className="flex items-center gap-2 border-b border-line-subtle bg-canvas/45 px-3.5 py-2.5">
-          <LayoutGrid className="h-3.5 w-3.5 text-accent" />
-          <h2 className="text-xs font-semibold text-ink">Quick Menu</h2>
+    <div className="mx-auto max-w-[460px] space-y-3">
+      <section className="overflow-hidden rounded-[20px] border border-line border-t-[4px] border-t-accent bg-surface shadow-[0_8px_24px_-12px_rgba(0,122,85,0.2)]">
+        <div className="flex items-center justify-between gap-2 border-b border-line-subtle px-3.5 py-2.5">
+          <span className="inline-flex items-center gap-2">
+            <LayoutGrid className="h-4 w-4 text-accent" strokeWidth={2.2} />
+            <h2 className="font-display text-[14px] font-bold tracking-tight text-ink">
+              Menu
+            </h2>
+          </span>
+          <span className="text-[11px] font-medium text-ink-soft tabular-nums">
+            {primaryItems.length} shortcuts
+          </span>
         </div>
-        <ul className="divide-y divide-line-subtle">
-          <li>
-            <button
-              type="button"
-              onClick={onOpenDrive}
-              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
-            >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
-                <Files className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Documents</div>
-                <div className="text-xs text-ink-muted">
-                  PDFs, records &amp; shared files
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-            </button>
-          </li>
-          <li>
-            <button
-              type="button"
-              onClick={onOpenZayaanGallery}
-              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
-            >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#dfd0bb] bg-[#f1e8dc] text-[#6f4e22]">
-                <Images className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Zayaan Gallery</div>
-                <div className="text-xs text-ink-muted">
-                  Habibullah Zayaan’s timeline across all folders
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-            </button>
-          </li>
-          <li>
-            <button
-              type="button"
-              onClick={() => onSelectTab('family')}
-              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
-            >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
-                <Users className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Family</div>
-                <div className="text-xs text-ink-muted">
-                  {state.members.length} members &amp; family tree
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-            </button>
-          </li>
-          <li>
-            <button
-              type="button"
-              onClick={() => onSelectTab('tasks')}
-              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
-            >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
-                <CheckSquare className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Tasks</div>
-                <div className="text-xs text-ink-muted">
-                  {pendingTasksCount > 0 ? `${pendingTasksCount} pending tasks` : 'All tasks completed'}
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-            </button>
-          </li>
-          <li>
-            <button
-              type="button"
-              onClick={() => onSelectTab('calendar')}
-              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
-            >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
-                <CalendarDays className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Calendar</div>
-                <div className="text-xs text-ink-muted">
-                  {state.events.length > 0 ? `${state.events.length} scheduled events` : 'Family calendar & dates'}
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-            </button>
-          </li>
-          {links.map(({id, label, desc, icon: Icon}) => (
-            <li key={id}>
+
+        <div className="p-2.5">
+          <div className="divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface">
+            {primaryItems.map(({id, label, desc, badge, icon: Icon, onClick, tone}) => (
               <button
+                key={id}
                 type="button"
-                onClick={() => onOpenModule(id)}
-                className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+                onClick={onClick}
+                className="group flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-left text-ink transition-colors duration-150 hover:bg-[#f4fbf7] active:bg-accent-soft/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
               >
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
-                  <Icon className="h-4 w-4" />
+                <span
+                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-transform duration-150 group-hover:scale-105 ${
+                    tone === 'warm'
+                      ? 'border-[#e4d2b4] bg-[#fdf4e6] text-[#8a5724]'
+                      : 'border-line bg-accent-soft text-accent'
+                  }`}
+                  aria-hidden="true"
+                >
+                  <Icon className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-semibold text-ink">{label}</div>
-                  <div className="text-xs text-ink-muted">{desc}</div>
+                  <div className="truncate text-[13px] font-semibold leading-tight tracking-tight text-ink">
+                    {label}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] leading-tight text-ink-muted">
+                    {desc}
+                  </div>
                 </div>
-                <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+                {typeof badge === 'number' && (
+                  <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent tabular-nums">
+                    {badge}
+                  </span>
+                )}
+                <ChevronRight
+                  className="h-4 w-4 shrink-0 text-ink-soft transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-accent"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
               </button>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </div>
+        </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5 shadow-2xs">
+      <section className="rounded-2xl border border-line bg-surface p-3 space-y-2 shadow-[0_3px_12px_-6px_rgba(0,122,85,0.14)]">
         <div className="flex items-center gap-2">
           <Smartphone className="h-3.5 w-3.5 text-accent" />
           <h2 className="text-xs font-semibold text-ink">Android App</h2>
@@ -712,25 +696,17 @@ export function MoreView({
         {isApk ? <AppUpdateCard appUpdate={appUpdate} /> : <AppDownloadCard />}
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5 shadow-2xs">
-        <div className="flex items-center gap-2">
-          <Globe className="h-3.5 w-3.5 text-accent" />
-          <h2 className="text-xs font-semibold text-ink">Free Access (Apps Script)</h2>
-        </div>
-        <AppsScriptCard />
-      </section>
-
-      <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5 shadow-2xs">
+      <section className="rounded-2xl border border-line bg-surface p-3 space-y-2 shadow-[0_3px_12px_-6px_rgba(0,122,85,0.14)]">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-2">
             <Database className="h-3.5 w-3.5 text-accent" />
-            <h2 className="text-xs font-semibold text-ink">Storage &amp; Connection</h2>
+            <h2 className="text-xs font-semibold text-ink">Cloud Sync &amp; Data</h2>
           </span>
-          <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-accent-soft/60 px-2 py-0.5 text-[11px] font-semibold text-accent">
             {isOnline ? (
-              <Wifi className="h-3.5 w-3.5 text-accent" />
+              <Wifi className="h-3 w-3 text-accent" />
             ) : (
-              <WifiOff className="h-3.5 w-3.5 text-ink-muted" />
+              <WifiOff className="h-3 w-3 text-ink-muted" />
             )}
             {isOnline ? 'Online' : 'Offline'}
           </span>
@@ -747,12 +723,8 @@ export function MoreView({
           onAddAccess={onAddAccess}
           onRemoveAccess={onRemoveAccess}
         />
-        <p className="text-xs text-ink-muted">
-          Tasks, events, shopping items, family notes, and milestones save on this device and sync
-          to your <span className="font-medium text-ink">Family_Dashboard</span> Google Sheet.
-        </p>
         {hasSavedItems && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 pt-0.5">
             <button
               type="button"
               onClick={() => {
@@ -763,20 +735,20 @@ export function MoreView({
                 onClearAllData();
                 setConfirmClear(false);
               }}
-              className={`flex flex-1 min-h-[42px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+              className={`flex flex-1 min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                 confirmClear
                   ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
                   : 'border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink'
               }`}
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>{confirmClear ? 'Tap again to clear all saved items' : 'Clear saved data'}</span>
+              <span>{confirmClear ? 'Tap again to clear all' : 'Clear saved data'}</span>
             </button>
             {confirmClear && (
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="min-h-[42px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink cursor-pointer"
+                className="min-h-[38px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink cursor-pointer"
               >
                 Cancel
               </button>
