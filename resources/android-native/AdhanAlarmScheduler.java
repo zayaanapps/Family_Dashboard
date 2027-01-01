@@ -6,17 +6,21 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.PowerManager;
+import java.io.File;
 import java.util.Calendar;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Persists and schedules daily prayer Adhan alarms using Android AlarmManager.
+ * Persists and schedules daily prayer Adhan alarms using Android AlarmManager.setAlarmClock
+ * so alarms fire reliably on time even after long screen-off / deep Doze mode.
  */
 public final class AdhanAlarmScheduler {
   private static final String PREFS_NAME = "family_adhan_alarms";
   private static final String KEY_ALARMS_JSON = "alarms_json";
   private static final String KEY_AUDIO_URL = "audio_url";
+  private static final String KEY_LOCAL_AUDIO_PATH = "local_audio_path";
 
   public static final String DEFAULT_ADHAN_URL = "https://www.islamcan.com/audio/adhan/azan1.mp3";
 
@@ -49,11 +53,38 @@ public final class AdhanAlarmScheduler {
     return am != null && am.canScheduleExactAlarms();
   }
 
-  public static void saveConfig(Context context, String alarmsJson, String audioUrl) {
+  public static boolean isIgnoringBatteryOptimizations(Context context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      return true;
+    }
+    PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+    return pm != null && pm.isIgnoringBatteryOptimizations(context.getPackageName());
+  }
+
+  public static File getAudioDir(Context context) {
+    File dir = new File(context.getFilesDir(), "adhan");
+    if (!dir.exists()) {
+      dir.mkdirs();
+    }
+    return dir;
+  }
+
+  public static File getTrackFile(Context context, String trackId) {
+    String safe = trackId == null ? "track" : trackId.replaceAll("[^a-zA-Z0-9_-]", "_");
+    return new File(getAudioDir(context), safe + ".mp3");
+  }
+
+  public static void saveConfig(
+      Context context,
+      String alarmsJson,
+      String audioUrl,
+      String localAudioPath
+  ) {
     SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     prefs.edit()
         .putString(KEY_ALARMS_JSON, alarmsJson != null ? alarmsJson : "[]")
         .putString(KEY_AUDIO_URL, (audioUrl != null && !audioUrl.isEmpty()) ? audioUrl : DEFAULT_ADHAN_URL)
+        .putString(KEY_LOCAL_AUDIO_PATH, localAudioPath != null ? localAudioPath : "")
         .apply();
   }
 
@@ -63,8 +94,25 @@ public final class AdhanAlarmScheduler {
     return (url != null && !url.isEmpty()) ? url : DEFAULT_ADHAN_URL;
   }
 
-  public static int syncAlarms(Context context, String alarmsJson, String audioUrl) {
-    saveConfig(context, alarmsJson, audioUrl);
+  public static String getLocalAudioPath(Context context) {
+    SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    String path = prefs.getString(KEY_LOCAL_AUDIO_PATH, "");
+    if (path != null && !path.isEmpty()) {
+      File f = new File(path);
+      if (f.exists() && f.length() > 10_240L) {
+        return path;
+      }
+    }
+    return "";
+  }
+
+  public static int syncAlarms(
+      Context context,
+      String alarmsJson,
+      String audioUrl,
+      String localAudioPath
+  ) {
+    saveConfig(context, alarmsJson, audioUrl, localAudioPath);
     return rescheduleSavedAlarms(context);
   }
 
@@ -89,6 +137,7 @@ public final class AdhanAlarmScheduler {
     SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     String raw = prefs.getString(KEY_ALARMS_JSON, "[]");
     String audioUrl = getAudioUrl(context);
+    String localPath = getLocalAudioPath(context);
     int scheduled = 0;
     try {
       JSONArray arr = new JSONArray(raw);
@@ -100,7 +149,7 @@ public final class AdhanAlarmScheduler {
         int hour = item.optInt("hour", -1);
         int minute = item.optInt("minute", -1);
         if (id.isEmpty() || hour < 0 || hour > 23 || minute < 0 || minute > 59) continue;
-        scheduleSingleAlarm(context, id, name, hour, minute, audioUrl, false);
+        scheduleSingleAlarm(context, id, name, hour, minute, audioUrl, localPath, false);
         scheduled++;
       }
     } catch (Exception ignored) {
@@ -115,9 +164,10 @@ public final class AdhanAlarmScheduler {
       String name,
       int hour,
       int minute,
-      String audioUrl
+      String audioUrl,
+      String localPath
   ) {
-    scheduleSingleAlarm(context, id, name, hour, minute, audioUrl, true);
+    scheduleSingleAlarm(context, id, name, hour, minute, audioUrl, localPath, true);
   }
 
   private static void scheduleSingleAlarm(
@@ -127,6 +177,7 @@ public final class AdhanAlarmScheduler {
       int hour,
       int minute,
       String audioUrl,
+      String localPath,
       boolean forceTomorrow
   ) {
     AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
@@ -142,6 +193,8 @@ public final class AdhanAlarmScheduler {
       cal.add(Calendar.DAY_OF_YEAR, 1);
     }
 
+    int reqCode = requestCodeForId(id);
+
     Intent intent = new Intent(context, AdhanAlarmReceiver.class);
     intent.setAction(AdhanAlarmReceiver.ACTION_TRIGGER_ADHAN);
     intent.putExtra("prayer_id", id);
@@ -149,18 +202,30 @@ public final class AdhanAlarmScheduler {
     intent.putExtra("hour", hour);
     intent.putExtra("minute", minute);
     intent.putExtra("audio_url", (audioUrl != null && !audioUrl.isEmpty()) ? audioUrl : DEFAULT_ADHAN_URL);
+    intent.putExtra("local_path", localPath != null ? localPath : "");
 
     PendingIntent pi = PendingIntent.getBroadcast(
         context,
-        requestCodeForId(id),
+        reqCode,
         intent,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+    );
+
+    Intent showIntent = new Intent(context, MainActivity.class);
+    showIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    PendingIntent showPi = PendingIntent.getActivity(
+        context,
+        reqCode + 20,
+        showIntent,
         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
     );
 
     long triggerAt = cal.getTimeInMillis();
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && canScheduleExactAlarms(context)) {
-        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+      if (canScheduleExactAlarms(context)) {
+        // setAlarmClock wakes the device out of deep Doze strictly on time like the system Clock app.
+        AlarmManager.AlarmClockInfo info = new AlarmManager.AlarmClockInfo(triggerAt, showPi);
+        am.setAlarmClock(info, pi);
       } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
       } else {

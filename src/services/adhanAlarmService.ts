@@ -162,6 +162,28 @@ export function formatTime24h(hour: number, minute: number): string {
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 
+export function getNextPrayerFromAlarms(
+  alarms: AdhanAlarmItem[],
+  now: Date = new Date(),
+): {prayer: AdhanAlarmItem; remaining: string} {
+  const ordered = [...alarms].sort((a, b) => a.hour * 60 + a.minute - (b.hour * 60 + b.minute));
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  for (const prayer of ordered) {
+    const pMinutes = prayer.hour * 60 + prayer.minute;
+    if (pMinutes > nowMinutes) {
+      const diff = pMinutes - nowMinutes;
+      const h = Math.floor(diff / 60);
+      const m = diff % 60;
+      return {prayer, remaining: h > 0 ? `in ${h}h ${m}m` : `in ${m}m`};
+    }
+  }
+  const first = ordered[0];
+  const diff = 24 * 60 - nowMinutes + (first.hour * 60 + first.minute);
+  const h = Math.floor(diff / 60);
+  const m = diff % 60;
+  return {prayer: first, remaining: `in ${h}h ${m}m`};
+}
+
 export function parseTime24h(value: string): {hour: number; minute: number} | null {
   const match = value.trim().match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return null;
@@ -224,13 +246,51 @@ export async function fetchBangladeshPrayerTimes(
   };
 }
 
+export interface DownloadedAdhanFile {
+  localPath: string;
+  sizeBytes: number;
+}
+
 interface NativeAdhanAlarmPlugin {
-  syncAlarms(options: {alarmsJson: string; audioUrl: string}): Promise<{scheduled?: number}>;
+  syncAlarms(options: {
+    alarmsJson: string;
+    audioUrl: string;
+    localAudioPath?: string;
+  }): Promise<{scheduled?: number}>;
   cancelAllAlarms(): Promise<void>;
-  playPreview(options: {url: string}): Promise<void>;
+  playPreview(options: {url: string; localAudioPath?: string}): Promise<void>;
   stopPreview(): Promise<void>;
   canScheduleExactAlarms?(): Promise<{allowed?: boolean}>;
   openExactAlarmSettings?(): Promise<void>;
+  isIgnoringBatteryOptimizations?(): Promise<{allowed?: boolean}>;
+  requestIgnoreBatteryOptimizations?(): Promise<void>;
+  getDownloadedAdhanAudio?(): Promise<{files?: Record<string, DownloadedAdhanFile>}>;
+  downloadAdhanAudio?(options: {
+    trackId: string;
+    url: string;
+  }): Promise<{trackId: string; localPath: string; sizeBytes: number}>;
+  deleteDownloadedAdhanAudio?(options: {trackId: string}): Promise<void>;
+}
+
+const LOCAL_PATHS_KEY = 'family_adhan_local_paths_v1';
+
+export function getCachedLocalAudioPaths(): Record<string, DownloadedAdhanFile> {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PATHS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, DownloadedAdhanFile>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedLocalAudioPaths(files: Record<string, DownloadedAdhanFile>): void {
+  try {
+    window.localStorage.setItem(LOCAL_PATHS_KEY, JSON.stringify(files));
+  } catch {
+    // Ignore storage quota errors.
+  }
 }
 
 export function getNativeAdhanAlarmPlugin(): NativeAdhanAlarmPlugin | null {
@@ -254,8 +314,32 @@ export function getNativeAdhanAlarmPlugin(): NativeAdhanAlarmPlugin | null {
   return null;
 }
 
+export function formatBytesCompact(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export async function refreshDownloadedAdhanAudio(): Promise<Record<string, DownloadedAdhanFile>> {
+  const plugin = getNativeAdhanAlarmPlugin();
+  if (!plugin || typeof plugin.getDownloadedAdhanAudio !== 'function') {
+    return {};
+  }
+  try {
+    const res = await plugin.getDownloadedAdhanAudio();
+    const files = res?.files && typeof res.files === 'object' ? res.files : {};
+    saveCachedLocalAudioPaths(files);
+    return files;
+  } catch {
+    return getCachedLocalAudioPaths();
+  }
+}
+
 export async function syncNativeAdhanAlarms(
   settings: AdhanAlarmSettings,
+  downloadedOverride?: Record<string, DownloadedAdhanFile>,
 ): Promise<{nativeSynced: boolean; scheduledCount: number}> {
   const plugin = getNativeAdhanAlarmPlugin();
   const audioUrl = resolveAdhanAudioUrl(settings);
@@ -263,9 +347,12 @@ export async function syncNativeAdhanAlarms(
   if (!plugin) {
     return {nativeSynced: false, scheduledCount: enabledCount};
   }
+  const files = downloadedOverride ?? getCachedLocalAudioPaths();
+  const localAudioPath = files[settings.selectedTrackId]?.localPath || '';
   const res = await plugin.syncAlarms({
     alarmsJson: JSON.stringify(settings.alarms),
     audioUrl,
+    localAudioPath,
   });
   return {
     nativeSynced: true,

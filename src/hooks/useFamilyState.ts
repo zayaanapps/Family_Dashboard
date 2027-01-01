@@ -14,6 +14,7 @@ import type {
   MilestoneCategory,
   MilestoneItem,
   QuickModule,
+  TaskItem,
 } from '../types';
 import {checkAndSendFamilyReminders} from '../utils/apkReminders';
 import {setActiveAppsScriptEmail} from '../utils/appsScriptConfig';
@@ -346,9 +347,23 @@ export function useFamilyState(userEmail?: string | null) {
     });
   };
 
-  const addTask = (title: string, assigneeId?: string, dueLabel = 'Today') => {
+  const addTask = (
+    title: string,
+    assigneeId?: string,
+    dueLabel = '',
+    extra?: {
+      notes?: string;
+      dueDateIso?: string;
+      dueTime?: string;
+      starred?: boolean;
+      listName?: string;
+    },
+  ) => {
     const trimmed = title.trim();
     if (!trimmed) return;
+    const resolvedDueLabel =
+      dueLabel.trim() ||
+      (extra?.dueDateIso ? computeEventTiming(extra.dueDateIso).dayLabel : '');
     mutateAndSync((prev) => {
       const owner = assigneeId ?? prev.activeMemberId;
       return {
@@ -358,14 +373,106 @@ export function useFamilyState(userEmail?: string | null) {
             id: `t-${Date.now()}`,
             title: trimmed,
             assigneeId: owner,
-            dueLabel: dueLabel.trim() || 'Today',
+            dueLabel: resolvedDueLabel,
             completed: false,
+            notes: extra?.notes?.trim() || undefined,
+            dueDateIso: extra?.dueDateIso || undefined,
+            dueTime: extra?.dueTime || undefined,
+            starred: extra?.starred || undefined,
+            listName: extra?.listName?.trim() || undefined,
+            subtasks: [],
           },
           ...prev.tasks,
         ],
         activity: appendActivity(prev, 'added task', trimmed, 'tasks'),
       };
     });
+  };
+
+  const updateTask = (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        const nextDueDateIso = patch.dueDateIso !== undefined ? patch.dueDateIso : t.dueDateIso;
+        const nextDueLabel =
+          patch.dueLabel !== undefined
+            ? patch.dueLabel
+            : patch.dueDateIso !== undefined
+              ? nextDueDateIso
+                ? computeEventTiming(nextDueDateIso).dayLabel
+                : ''
+              : t.dueLabel;
+        return {
+          ...t,
+          ...patch,
+          dueDateIso: nextDueDateIso || undefined,
+          dueLabel: nextDueLabel,
+        };
+      }),
+    }));
+  };
+
+  const toggleTaskStar = (taskId: string) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId ? {...t, starred: !t.starred} : t,
+      ),
+    }));
+  };
+
+  const addTaskSubtask = (taskId: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    mutateAndSync((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              subtasks: [
+                ...(t.subtasks ?? []),
+                {
+                  id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                  title: trimmed,
+                  completed: false,
+                },
+              ],
+            }
+          : t,
+      ),
+    }));
+  };
+
+  const toggleTaskSubtask = (taskId: string, subtaskId: string) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              subtasks: (t.subtasks ?? []).map((st) =>
+                st.id === subtaskId ? {...st, completed: !st.completed} : st,
+              ),
+            }
+          : t,
+      ),
+    }));
+  };
+
+  const deleteTaskSubtask = (taskId: string, subtaskId: string) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              subtasks: (t.subtasks ?? []).filter((st) => st.id !== subtaskId),
+            }
+          : t,
+      ),
+    }));
   };
 
   const deleteTask = (taskId: string) => {
@@ -596,6 +703,11 @@ export function useFamilyState(userEmail?: string | null) {
     state,
     toggleTask,
     addTask,
+    updateTask,
+    toggleTaskStar,
+    addTaskSubtask,
+    toggleTaskSubtask,
+    deleteTaskSubtask,
     deleteTask,
     clearCompletedTasks,
     toggleShopping,

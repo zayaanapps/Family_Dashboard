@@ -2,7 +2,6 @@ export type NavTab = 'home' | 'family' | 'tasks' | 'calendar' | 'more';
 
 export type QuickModule =
   | 'prayer'
-  | 'adhan'
   | 'tasks'
   | 'calendar'
   | 'events'
@@ -45,12 +44,24 @@ export interface FamilyMember {
   note: string;
 }
 
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+}
+
 export interface TaskItem {
   id: string;
   title: string;
   assigneeId: string;
   dueLabel: string;
   completed: boolean;
+  notes?: string;
+  dueDateIso?: string;
+  dueTime?: string;
+  starred?: boolean;
+  listName?: string;
+  subtasks?: TaskSubtask[];
 }
 
 export interface EventItem {

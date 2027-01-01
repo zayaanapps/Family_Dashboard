@@ -1,16 +1,20 @@
 import {
   AlertCircle,
+  BatteryCharging,
   Bell,
   BellOff,
   Check,
   CheckCircle2,
   Clock,
+  Download,
   MapPin,
+  MoonStar,
   Pencil,
   Play,
   RefreshCw,
   RotateCcw,
   Square,
+  Trash2,
   Volume2,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
@@ -20,28 +24,60 @@ import {
   BANGLADESH_CITIES,
   createDefaultAdhanSettings,
   fetchBangladeshPrayerTimes,
+  formatBytesCompact,
   formatTime12h,
   formatTime24h,
+  getCachedLocalAudioPaths,
   getNativeAdhanAlarmPlugin,
+  getNextPrayerFromAlarms,
   loadAdhanSettings,
   parseTime24h,
+  refreshDownloadedAdhanAudio,
   resolveAdhanAudioUrl,
   runAutoUpdateIfDue,
   saveAdhanSettings,
+  saveCachedLocalAudioPaths,
   syncNativeAdhanAlarms,
   type AdhanAlarmItem,
   type AdhanAlarmSettings,
   type AutoUpdateIntervalHours,
+  type DownloadedAdhanFile,
 } from '../services/adhanAlarmService';
+import {isNativeAndroidApk} from '../utils/platform';
 
-export function AdhanAlarmView() {
+interface AdhanAlarmViewProps {
+  now?: Date;
+  onSettingsChange?: (settings: AdhanAlarmSettings) => void;
+}
+
+export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
+  const isApk = isNativeAndroidApk();
   const [settings, setSettings] = useState<AdhanAlarmSettings>(() => loadAdhanSettings());
   const [editingId, setEditingId] = useState<AdhanAlarmItem['id'] | null>(null);
   const [isFetching, setIsFetching] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [exactAlarmAllowed, setExactAlarmAllowed] = useState<boolean>(true);
+  const [exactAlarmJustGranted, setExactAlarmJustGranted] = useState<boolean>(false);
+  const [batteryUnrestricted, setBatteryUnrestricted] = useState<boolean>(true);
+  const [batteryJustGranted, setBatteryJustGranted] = useState<boolean>(false);
+  const [downloadedFiles, setDownloadedFiles] = useState<Record<string, DownloadedAdhanFile>>(() =>
+    getCachedLocalAudioPaths(),
+  );
+  const [isDownloadingAudio, setIsDownloadingAudio] = useState(false);
   const [notice, setNotice] = useState<{type: 'ok' | 'error'; text: string} | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const settingsRef = useRef(settings);
+  const wasBlockedRef = useRef(false);
+  const wasBatteryBlockedRef = useRef(false);
+  const onSettingsChangeRef = useRef(onSettingsChange);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  useEffect(() => {
+    onSettingsChangeRef.current = onSettingsChange;
+  }, [onSettingsChange]);
 
   const stopPreviewAudio = () => {
     const plugin = getNativeAdhanAlarmPlugin();
@@ -57,26 +93,97 @@ export function AdhanAlarmView() {
   };
 
   useEffect(() => {
+    let active = true;
     const plugin = getNativeAdhanAlarmPlugin();
-    if (plugin && typeof plugin.canScheduleExactAlarms === 'function') {
-      void plugin
-        .canScheduleExactAlarms()
-        .then((res) => setExactAlarmAllowed(res?.allowed !== false))
-        .catch(() => {});
+
+    const checkPermissions = () => {
+      if (!isApk || !plugin) {
+        return;
+      }
+      if (typeof plugin.canScheduleExactAlarms === 'function') {
+        void plugin
+          .canScheduleExactAlarms()
+          .then((res) => {
+            if (!active) return;
+            const allowed = res?.allowed !== false;
+            if (allowed && wasBlockedRef.current) {
+              wasBlockedRef.current = false;
+              setExactAlarmAllowed(true);
+              setExactAlarmJustGranted(true);
+              void syncNativeAdhanAlarms(settingsRef.current).catch(() => {});
+            } else {
+              wasBlockedRef.current = !allowed;
+              setExactAlarmAllowed(allowed);
+            }
+          })
+          .catch(() => {});
+      }
+      if (typeof plugin.isIgnoringBatteryOptimizations === 'function') {
+        void plugin
+          .isIgnoringBatteryOptimizations()
+          .then((res) => {
+            if (!active) return;
+            const allowed = res?.allowed !== false;
+            if (allowed && wasBatteryBlockedRef.current) {
+              wasBatteryBlockedRef.current = false;
+              setBatteryUnrestricted(true);
+              setBatteryJustGranted(true);
+            } else {
+              wasBatteryBlockedRef.current = !allowed;
+              setBatteryUnrestricted(allowed);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    checkPermissions();
+    if (isApk) {
+      void refreshDownloadedAdhanAudio().then((files) => {
+        if (active) setDownloadedFiles(files);
+      });
     }
+
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') {
+        checkPermissions();
+      }
+    };
+    const onFocus = () => checkPermissions();
+
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onFocus);
+
+    const pollTimer = window.setInterval(() => {
+      if (
+        (wasBlockedRef.current || wasBatteryBlockedRef.current) &&
+        document.visibilityState === 'visible'
+      ) {
+        checkPermissions();
+      }
+    }, 1000);
+
     void runAutoUpdateIfDue().then((updated) => {
-      if (updated) {
+      if (active && updated) {
         setSettings(updated);
+        onSettingsChangeRef.current?.(updated);
         setNotice({
           type: 'ok',
           text: `Auto-updated ${updated.city} times (${updated.lastFetchedDate ?? 'today'}).`,
         });
       }
     });
+
     return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onFocus);
       stopPreviewAudio();
     };
-  }, []);
+  }, [isApk]);
 
   const persistAndSync = async (
     next: AdhanAlarmSettings,
@@ -84,6 +191,7 @@ export function AdhanAlarmView() {
   ) => {
     setSettings(next);
     saveAdhanSettings(next);
+    onSettingsChange?.(next);
     try {
       const result = await syncNativeAdhanAlarms(next);
       if (statusMessage) {
@@ -121,7 +229,10 @@ export function AdhanAlarmView() {
         a.id === id ? {...a, hour: parsed.hour, minute: parsed.minute} : a,
       ),
     };
-    void persistAndSync(next, `Updated ${settings.alarms.find((a) => a.id === id)?.name} to ${formatTime12h(parsed.hour, parsed.minute)}.`);
+    void persistAndSync(
+      next,
+      `Updated ${settings.alarms.find((a) => a.id === id)?.name} to ${formatTime12h(parsed.hour, parsed.minute)}.`,
+    );
   };
 
   const handleFetchLiveTimes = async () => {
@@ -156,6 +267,8 @@ export function AdhanAlarmView() {
       ...defaults,
       selectedTrackId: settings.selectedTrackId,
       customUrl: settings.customUrl,
+      autoUpdateEnabled: settings.autoUpdateEnabled,
+      autoUpdateIntervalHours: settings.autoUpdateIntervalHours,
       alarms: defaults.alarms.map((def) => {
         const current = settings.alarms.find((a) => a.id === def.id);
         return {...def, enabled: current ? current.enabled : def.enabled};
@@ -188,7 +301,8 @@ export function AdhanAlarmView() {
     if (plugin) {
       try {
         setIsPlaying(true);
-        await plugin.playPreview({url});
+        const localAudioPath = downloadedFiles[settings.selectedTrackId]?.localPath || '';
+        await plugin.playPreview({url, localAudioPath});
         return;
       } catch {
         setIsPlaying(false);
@@ -215,16 +329,95 @@ export function AdhanAlarmView() {
   };
 
   const handleOpenExactAlarmSettings = () => {
+    wasBlockedRef.current = true;
     const plugin = getNativeAdhanAlarmPlugin();
     if (plugin && typeof plugin.openExactAlarmSettings === 'function') {
       void plugin.openExactAlarmSettings().catch(() => {});
     }
   };
 
+  const handleRequestBatteryUnrestricted = () => {
+    wasBatteryBlockedRef.current = true;
+    const plugin = getNativeAdhanAlarmPlugin();
+    if (plugin && typeof plugin.requestIgnoreBatteryOptimizations === 'function') {
+      void plugin.requestIgnoreBatteryOptimizations().catch(() => {});
+    }
+  };
+
+  const handleDownloadSelectedAudio = async () => {
+    const plugin = getNativeAdhanAlarmPlugin();
+    if (!plugin || typeof plugin.downloadAdhanAudio !== 'function') {
+      setNotice({type: 'error', text: 'Update to the latest APK to download offline Adhan audio.'});
+      return;
+    }
+    const url = resolveAdhanAudioUrl(settings);
+    const trackId = settings.selectedTrackId;
+    setIsDownloadingAudio(true);
+    setNotice(null);
+    try {
+      const saved = await plugin.downloadAdhanAudio({trackId, url});
+      const updatedFiles: Record<string, DownloadedAdhanFile> = {
+        ...downloadedFiles,
+        [trackId]: {localPath: saved.localPath, sizeBytes: saved.sizeBytes},
+      };
+      setDownloadedFiles(updatedFiles);
+      saveCachedLocalAudioPaths(updatedFiles);
+      await syncNativeAdhanAlarms(settings, updatedFiles);
+      setNotice({
+        type: 'ok',
+        text: `Adhan saved offline (${formatBytesCompact(saved.sizeBytes)}). Works without internet.`,
+      });
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to download Adhan audio.',
+      });
+    } finally {
+      setIsDownloadingAudio(false);
+    }
+  };
+
+  const handleRemoveDownloadedAudio = async () => {
+    const plugin = getNativeAdhanAlarmPlugin();
+    const trackId = settings.selectedTrackId;
+    if (plugin && typeof plugin.deleteDownloadedAdhanAudio === 'function') {
+      void plugin.deleteDownloadedAdhanAudio({trackId}).catch(() => {});
+    }
+    const nextFiles = {...downloadedFiles};
+    delete nextFiles[trackId];
+    setDownloadedFiles(nextFiles);
+    saveCachedLocalAudioPaths(nextFiles);
+    await syncNativeAdhanAlarms(settings, nextFiles);
+    setNotice({type: 'ok', text: 'Removed offline copy. Will stream when online.'});
+  };
+
   const activeCount = settings.alarms.filter((a) => a.enabled).length;
+  const nextPrayer = getNextPrayerFromAlarms(settings.alarms, now);
+  const currentDownloaded = downloadedFiles[settings.selectedTrackId] ?? null;
 
   return (
     <div className="space-y-3">
+      {/* Next prayer summary */}
+      <div className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-accent-soft px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white">
+            <MoonStar className="h-4 w-4" strokeWidth={2.2} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-accent">Next prayer</div>
+            <div className="truncate text-[13.5px] font-bold leading-tight text-ink">
+              {nextPrayer.prayer.name} ·{' '}
+              <span className="tabular-nums">
+                {formatTime12h(nextPrayer.prayer.hour, nextPrayer.prayer.minute)}
+              </span>
+            </div>
+          </div>
+        </div>
+        <span className="shrink-0 text-xs font-semibold text-accent tabular-nums">
+          {nextPrayer.remaining}
+        </span>
+      </div>
+
       {/* Bangladesh city & live sync */}
       <div className="rounded-2xl border border-line bg-[#f4fbf7] p-2.5 space-y-2">
         <div className="flex items-center gap-2">
@@ -240,6 +433,7 @@ export function AdhanAlarmView() {
                 const next = {...settings, city: e.target.value};
                 setSettings(next);
                 saveAdhanSettings(next);
+                onSettingsChange?.(next);
               }}
               className="h-9 w-full rounded-xl border border-line bg-surface pl-8 pr-6 text-xs font-semibold text-ink focus:border-accent focus:outline-none cursor-pointer"
             >
@@ -278,7 +472,7 @@ export function AdhanAlarmView() {
         </div>
       </div>
 
-      {!exactAlarmAllowed && (
+      {isApk && !exactAlarmAllowed && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e8d1a8] bg-[#fdf6e7] px-3 py-2 text-[11px] text-[#7a4b1c]">
           <span>Allow exact alarms so Adhan rings on time.</span>
           <button
@@ -291,30 +485,87 @@ export function AdhanAlarmView() {
         </div>
       )}
 
-      {/* Daily prayer alarm rows with inline edit & toggle */}
+      {isApk && exactAlarmAllowed && exactAlarmJustGranted && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft px-3 py-2 text-[11px] font-medium text-accent"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>Exact alarms enabled — Adhan will ring on time.</span>
+        </div>
+      )}
+
+      {isApk && !batteryUnrestricted && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e8d1a8] bg-[#fdf6e7] px-3 py-2 text-[11px] text-[#7a4b1c]">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <BatteryCharging className="h-3.5 w-3.5 shrink-0" />
+            <span>Set battery to Unrestricted so alarm works after long screen-off.</span>
+          </span>
+          <button
+            type="button"
+            onClick={handleRequestBatteryUnrestricted}
+            className="shrink-0 rounded-lg border border-[#d6b375] bg-white px-2 py-1 font-semibold text-[#7a4b1c] cursor-pointer"
+          >
+            Allow
+          </button>
+        </div>
+      )}
+
+      {isApk && batteryUnrestricted && batteryJustGranted && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft px-3 py-2 text-[11px] font-medium text-accent"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>Unrestricted battery allowed — alarm stays active when screen is off.</span>
+        </div>
+      )}
+
+      {/* Daily prayer rows with next indicator, inline edit & APK-only alarm toggle */}
       <div className="divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface">
         {settings.alarms.map((alarm) => {
           const isEditing = editingId === alarm.id;
+          const isNext = alarm.id === nextPrayer.prayer.id;
           return (
-            <div key={alarm.id} className="px-3 py-2.5">
+            <div
+              key={alarm.id}
+              className={`px-3 py-2.5 ${isNext ? 'bg-[#f4fbf7]' : ''}`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
-                      alarm.enabled
-                        ? 'border-line bg-accent-soft text-accent'
-                        : 'border-line-subtle bg-canvas text-ink-soft'
-                    }`}
-                  >
-                    {alarm.enabled ? (
-                      <Bell className="h-4 w-4" strokeWidth={2.2} />
-                    ) : (
-                      <BellOff className="h-4 w-4" strokeWidth={2} />
-                    )}
-                  </span>
+                  {isApk ? (
+                    <span
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
+                        alarm.enabled
+                          ? 'border-line bg-accent-soft text-accent'
+                          : 'border-line-subtle bg-canvas text-ink-soft'
+                      }`}
+                    >
+                      {alarm.enabled ? (
+                        <Bell className="h-4 w-4" strokeWidth={2.2} />
+                      ) : (
+                        <BellOff className="h-4 w-4" strokeWidth={2} />
+                      )}
+                    </span>
+                  ) : (
+                    <span
+                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
+                        isNext
+                          ? 'border-accent/40 bg-accent-soft text-accent'
+                          : 'border-line-subtle bg-canvas text-ink-soft'
+                      }`}
+                    >
+                      <MoonStar className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                  )}
                   <div className="min-w-0">
-                    <div className="text-[13.5px] font-bold leading-tight text-ink">
-                      {alarm.name}
+                    <div className="flex items-center gap-1.5 text-[13.5px] font-bold leading-tight text-ink">
+                      <span>{alarm.name}</span>
+                      {isNext && (
+                        <span className="text-[10.5px] font-semibold text-accent">
+                          · Next
+                        </span>
+                      )}
                     </div>
                     <div className="mt-0.5 text-[11.5px] font-medium text-accent tabular-nums">
                       {formatTime12h(alarm.hour, alarm.minute)}
@@ -335,38 +586,40 @@ export function AdhanAlarmView() {
                   >
                     {isEditing ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
                   </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={alarm.enabled}
-                    aria-label={`Toggle ${alarm.name} alarm`}
-                    onClick={() => handleToggleAlarm(alarm.id)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                      alarm.enabled
-                        ? 'border-accent bg-accent'
-                        : 'border-line bg-surface-muted'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                        alarm.enabled ? 'translate-x-5.5' : 'translate-x-1'
+                  {isApk && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={alarm.enabled}
+                      aria-label={`Toggle ${alarm.name} alarm`}
+                      onClick={() => handleToggleAlarm(alarm.id)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                        alarm.enabled
+                          ? 'border-accent bg-accent'
+                          : 'border-line bg-surface-muted'
                       }`}
-                    />
-                  </button>
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          alarm.enabled ? 'translate-x-5.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  )}
                 </div>
               </div>
 
               {isEditing && (
-                <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-[#f4fbf7] px-2.5 py-2">
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-surface px-2.5 py-2">
                   <span className="text-[11px] font-medium text-ink-muted">
-                    Set {alarm.name} alarm time
+                    Set {alarm.name} {isApk ? 'alarm time' : 'time'}
                   </span>
                   <input
                     type="time"
                     value={formatTime24h(alarm.hour, alarm.minute)}
                     onChange={(e) => handleEditTime(alarm.id, e.target.value)}
                     aria-label={`${alarm.name} time`}
-                    className="h-8 rounded-lg border border-line bg-surface px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none tabular-nums"
+                    className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none tabular-nums"
                   />
                 </div>
               )}
@@ -375,64 +628,109 @@ export function AdhanAlarmView() {
         })}
       </div>
 
-      {/* Linked Adhan Audio selector + test playback */}
-      <div className="rounded-2xl border border-line bg-surface p-3 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
-            <Volume2 className="h-3.5 w-3.5 text-accent" />
-            Adhan Sound
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleTogglePreview()}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-              isPlaying
-                ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
-                : 'border-line bg-accent-soft text-accent hover:border-accent/45'
-            }`}
+      {/* Linked Adhan Audio selector + test playback (APK-only alarm audio) */}
+      {isApk ? (
+        <div className="rounded-2xl border border-line bg-surface p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+              <Volume2 className="h-3.5 w-3.5 text-accent" />
+              Adhan Sound
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleTogglePreview()}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                isPlaying
+                  ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+                  : 'border-line bg-accent-soft text-accent hover:border-accent/45'
+              }`}
+            >
+              {isPlaying ? (
+                <>
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>Test Adhan</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <select
+            aria-label="Select Adhan audio"
+            value={settings.selectedTrackId}
+            onChange={(e) => handleTrackChange(e.target.value)}
+            className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none cursor-pointer"
           >
-            {isPlaying ? (
+            {ADHAN_TRACKS.map((track) => (
+              <option key={track.id} value={track.id}>
+                {track.label}
+              </option>
+            ))}
+          </select>
+
+          {settings.selectedTrackId === 'custom' && (
+            <input
+              type="url"
+              defaultValue={settings.customUrl}
+              onBlur={(e) => handleCustomUrlSave(e.target.value)}
+              placeholder="https://example.com/adhan.mp3"
+              aria-label="Custom Adhan MP3 URL"
+              className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+            />
+          )}
+
+          {/* Offline download row */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-[#f4fbf7] px-2.5 py-2">
+            {currentDownloaded ? (
               <>
-                <Square className="h-3 w-3 fill-current" />
-                <span>Stop</span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-accent">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    Saved offline ({formatBytesCompact(currentDownloaded.sizeBytes)})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveDownloadedAudio()}
+                  aria-label="Remove offline Adhan audio"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-medium text-ink-muted hover:text-[#9b3d2b] cursor-pointer"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Remove</span>
+                </button>
               </>
             ) : (
               <>
-                <Play className="h-3 w-3 fill-current" />
-                <span>Test Adhan</span>
+                <span className="text-[11px] text-ink-muted">
+                  Save for offline ringing
+                </span>
+                <button
+                  type="button"
+                  disabled={isDownloadingAudio}
+                  onClick={() => void handleDownloadSelectedAudio()}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-55 cursor-pointer"
+                >
+                  <Download className={`h-3 w-3 ${isDownloadingAudio ? 'animate-pulse' : ''}`} />
+                  <span>{isDownloadingAudio ? 'Saving…' : 'Download'}</span>
+                </button>
               </>
             )}
-          </button>
+          </div>
+
+          <p className="text-[11px] text-ink-soft">
+            {activeCount} of {settings.alarms.length} daily alarms active. Uses Clock-style alarm wake-up, offline MP3 if saved, or device alarm fallback.
+          </p>
         </div>
-
-        <select
-          aria-label="Select Adhan audio"
-          value={settings.selectedTrackId}
-          onChange={(e) => handleTrackChange(e.target.value)}
-          className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none cursor-pointer"
-        >
-          {ADHAN_TRACKS.map((track) => (
-            <option key={track.id} value={track.id}>
-              {track.label}
-            </option>
-          ))}
-        </select>
-
-        {settings.selectedTrackId === 'custom' && (
-          <input
-            type="url"
-            defaultValue={settings.customUrl}
-            onBlur={(e) => handleCustomUrlSave(e.target.value)}
-            placeholder="https://example.com/adhan.mp3"
-            aria-label="Custom Adhan MP3 URL"
-            className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-          />
-        )}
-
-        <p className="text-[11px] text-ink-soft">
-          {activeCount} of {settings.alarms.length} daily alarms active. Uses internet MP3 with device alarm fallback if offline.
-        </p>
-      </div>
+      ) : (
+        <div className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5 text-[11px] text-ink-muted">
+          <Bell className="h-3.5 w-3.5 shrink-0 text-accent" />
+          <span>Daily Adhan alarms &amp; audio ringing run in the Android APK.</span>
+        </div>
+      )}
 
       {/* Regular auto-update menu */}
       <div className="rounded-2xl border border-line bg-surface p-3 space-y-2.5">

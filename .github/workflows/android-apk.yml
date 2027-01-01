@@ -129,6 +129,7 @@ jobs:
           cp -f resources/android-native/AppUpdateCheckService.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeFileActionsPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/AdhanAlarmScheduler.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/AdhanPlaybackService.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/AdhanAlarmReceiver.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeAdhanAlarmPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
@@ -149,7 +150,7 @@ jobs:
               g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.android.gms:play-services-auth:21.2.0'\''");
             }
             fs.writeFileSync(gradlePath, g);
-            // Add required APK permissions (notifications + boot check + self-install + legacy storage + alarms + share queries)
+            // Add required APK permissions (notifications + boot check + self-install + legacy storage + alarms + foreground playback + battery + share queries)
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let m = fs.readFileSync(manifestPath, "utf8");
             const perms = [];
@@ -164,6 +165,18 @@ jobs:
             }
             if (!m.includes("WAKE_LOCK")) {
               perms.push("    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />");
+            }
+            if (!m.includes("FOREGROUND_SERVICE\"")) {
+              perms.push("    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />");
+            }
+            if (!m.includes("FOREGROUND_SERVICE_MEDIA_PLAYBACK")) {
+              perms.push("    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\" />");
+            }
+            if (!m.includes("USE_FULL_SCREEN_INTENT")) {
+              perms.push("    <uses-permission android:name=\"android.permission.USE_FULL_SCREEN_INTENT\" />");
+            }
+            if (!m.includes("REQUEST_IGNORE_BATTERY_OPTIMIZATIONS")) {
+              perms.push("    <uses-permission android:name=\"android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS\" />");
             }
             if (!m.includes("REQUEST_INSTALL_PACKAGES")) {
               perms.push("    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />");
@@ -181,8 +194,12 @@ jobs:
               const serviceEntry = "        <service\n            android:name=\".AppUpdateCheckService\"\n            android:permission=\"android.permission.BIND_JOB_SERVICE\"\n            android:exported=\"false\" />\n    </application>";
               m = m.replace("</application>", serviceEntry);
             }
+            if (!m.includes("AdhanPlaybackService")) {
+              const adhanServiceEntry = "        <service\n            android:name=\".AdhanPlaybackService\"\n            android:exported=\"false\"\n            android:foregroundServiceType=\"mediaPlayback\" />\n    </application>";
+              m = m.replace("</application>", adhanServiceEntry);
+            }
             if (!m.includes("AdhanAlarmReceiver")) {
-              const receiverEntry = "        <receiver\n            android:name=\".AdhanAlarmReceiver\"\n            android:exported=\"false\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.BOOT_COMPLETED\" />\n                <action android:name=\"android.intent.action.TIME_SET\" />\n                <action android:name=\"android.intent.action.TIMEZONE_CHANGED\" />\n                <action android:name=\"com.zayaanapps.familydashboard.ACTION_TRIGGER_ADHAN\" />\n                <action android:name=\"com.zayaanapps.familydashboard.ACTION_STOP_ADHAN\" />\n            </intent-filter>\n        </receiver>\n    </application>";
+              const receiverEntry = "        <receiver\n            android:name=\".AdhanAlarmReceiver\"\n            android:exported=\"false\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.BOOT_COMPLETED\" />\n                <action android:name=\"android.intent.action.TIME_SET\" />\n                <action android:name=\"android.intent.action.TIMEZONE_CHANGED\" />\n                <action android:name=\"android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED\" />\n                <action android:name=\"com.zayaanapps.familydashboard.ACTION_TRIGGER_ADHAN\" />\n                <action android:name=\"com.zayaanapps.familydashboard.ACTION_STOP_ADHAN\" />\n            </intent-filter>\n        </receiver>\n    </application>";
               m = m.replace("</application>", receiverEntry);
             }
             if (!m.includes("android.intent.action.SEND")) {

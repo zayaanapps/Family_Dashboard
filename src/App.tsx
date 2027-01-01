@@ -17,17 +17,22 @@ import {BottomSheet} from './components/BottomSheet';
 import {DriveBrowser} from './components/DriveBrowser';
 import {ExitConfirmSheet} from './components/ExitConfirmSheet';
 import {GoogleSignInButton} from './components/GoogleSignInButton';
+import {GoogleTasksView} from './components/GoogleTasksView';
 import {HomeDashboard} from './components/HomeDashboard';
 import {MilestonesSheetView} from './components/MilestonesSheetView';
 import {OfflineIndicator} from './components/OfflineIndicator';
-import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
+import {CalendarView, FamilyView, MoreView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
 import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGallery';
-import {getNextPrayer, PRAYER_TIMES} from './data/seed';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
 import {useGoogleAuth} from './hooks/useGoogleAuth';
-import {runAutoUpdateIfDue} from './services/adhanAlarmService';
+import {
+  getNextPrayerFromAlarms,
+  loadAdhanSettings,
+  runAutoUpdateIfDue,
+  type AdhanAlarmSettings,
+} from './services/adhanAlarmService';
 import {
   formatGoogleSignInError,
   googleSignIn,
@@ -63,6 +68,11 @@ export default function App() {
     state,
     toggleTask,
     addTask,
+    updateTask,
+    toggleTaskStar,
+    addTaskSubtask,
+    toggleTaskSubtask,
+    deleteTaskSubtask,
     deleteTask,
     clearCompletedTasks,
     toggleShopping,
@@ -115,6 +125,7 @@ export default function App() {
   const [memberNoteDraft, setMemberNoteDraft] = useState('');
   const [authSessionVersion, setAuthSessionVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
+  const [adhanSettings, setAdhanSettings] = useState<AdhanAlarmSettings>(() => loadAdhanSettings());
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
@@ -122,9 +133,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!isApk) return;
     const syncIfDue = () => {
-      void runAutoUpdateIfDue().catch(() => {});
+      void runAutoUpdateIfDue()
+        .then((updated) => {
+          if (updated) setAdhanSettings(updated);
+        })
+        .catch(() => {});
     };
     syncIfDue();
     const onVisible = () => {
@@ -134,7 +148,7 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [isApk]);
+  }, []);
 
   useEffect(() => {
     setMemberNoteDraft(selectedMember?.note ?? '');
@@ -266,7 +280,7 @@ export default function App() {
     state.members.find((m) => m.id === state.activeMemberId) ?? state.members[0];
   const pendingCount = state.tasks.filter((t) => !t.completed).length;
   const memberMap = new Map(state.members.map((m) => [m.id, m]));
-  const nextPrayer = getNextPrayer(now);
+  const nextPrayer = getNextPrayerFromAlarms(adhanSettings.alarms, now);
 
   const handleShoppingSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -457,10 +471,15 @@ export default function App() {
                 <FamilyView state={state} onSelectMember={setSelectedMember} />
               )}
               {activeTab === 'tasks' && (
-                <TasksView
+                <GoogleTasksView
                   state={state}
                   onToggleTask={handleToggleTask}
                   onAddTask={addTask}
+                  onUpdateTask={updateTask}
+                  onToggleStar={toggleTaskStar}
+                  onAddSubtask={addTaskSubtask}
+                  onToggleSubtask={toggleTaskSubtask}
+                  onDeleteSubtask={deleteTaskSubtask}
                   onDeleteTask={deleteTask}
                   onClearCompleted={clearCompletedTasks}
                 />
@@ -526,51 +545,15 @@ export default function App() {
         />
       </BottomSheet>
 
-      {/* Prayer sheet */}
+      {/* Unified Prayer & Adhan sheet */}
       <BottomSheet
         open={openModule === 'prayer'}
-        title="Prayer Times"
+        title="Prayer & Adhan"
         subtitle={`Next: ${nextPrayer.prayer.name} ${nextPrayer.remaining}`}
         onClose={() => setOpenModule(null)}
       >
-        <ul className="divide-y divide-line-subtle">
-          {PRAYER_TIMES.map((p) => {
-            const isNext = p.id === nextPrayer.prayer.id;
-            return (
-              <li
-                key={p.id}
-                className="flex min-h-[46px] items-center justify-between gap-3 py-2"
-              >
-                <span className={`text-sm ${isNext ? 'font-semibold text-accent' : 'text-ink'}`}>
-                  {p.name}
-                  {isNext && (
-                    <span className="ml-2 text-[11px] font-medium text-accent/80">Next</span>
-                  )}
-                </span>
-                <span
-                  className={`text-sm tabular-nums ${
-                    isNext ? 'font-semibold text-accent' : 'text-ink-muted'
-                  }`}
-                >
-                  {p.time}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+        <AdhanAlarmView now={now} onSettingsChange={setAdhanSettings} />
       </BottomSheet>
-
-      {/* APK-only Adhan Alarm sheet */}
-      {isApk && (
-        <BottomSheet
-          open={openModule === 'adhan'}
-          title="Adhan Alarm"
-          subtitle="Bangladesh prayer times & daily Adhan"
-          onClose={() => setOpenModule(null)}
-        >
-          <AdhanAlarmView />
-        </BottomSheet>
-      )}
 
       {/* Events quick sheet with add & delete */}
       <BottomSheet

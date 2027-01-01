@@ -1,6 +1,5 @@
 import {
   Baby,
-  BellRing,
   CalendarDays,
   CalendarHeart,
   Check,
@@ -600,22 +599,13 @@ export function MoreView({
     },
     {
       id: 'prayer',
-      label: 'Prayer Times',
-      desc: 'Daily schedule & next prayer',
+      label: 'Prayer & Adhan',
+      desc: isApk
+        ? 'Bangladesh times, alarms & auto-update'
+        : 'Bangladesh times, sync & auto-update',
       icon: MoonStar,
       onClick: () => onOpenModule('prayer'),
     },
-    ...(isApk
-      ? [
-          {
-            id: 'adhan',
-            label: 'Adhan Alarm',
-            desc: 'Bangladesh prayer alarms & Adhan',
-            icon: BellRing,
-            onClick: () => onOpenModule('adhan'),
-          },
-        ]
-      : []),
     {
       id: 'events',
       label: 'Events',
