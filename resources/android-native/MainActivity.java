@@ -43,6 +43,7 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(NativeGoogleAuthPlugin.class);
     registerPlugin(NativeAppUpdaterPlugin.class);
     registerPlugin(NativeFileActionsPlugin.class);
+    registerPlugin(NativeAdhanAlarmPlugin.class);
     super.onCreate(savedInstanceState);
 
     configureSystemBars();

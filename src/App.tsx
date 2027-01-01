@@ -8,6 +8,7 @@ import {
   User,
 } from 'lucide-react';
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
+import {AdhanAlarmView} from './components/AdhanAlarmView';
 import {AndroidApkBanner} from './components/AndroidApkBanner';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
@@ -26,6 +27,7 @@ import {getNextPrayer, PRAYER_TIMES} from './data/seed';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
 import {useGoogleAuth} from './hooks/useGoogleAuth';
+import {runAutoUpdateIfDue} from './services/adhanAlarmService';
 import {
   formatGoogleSignInError,
   googleSignIn,
@@ -118,6 +120,21 @@ export default function App() {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!isApk) return;
+    const syncIfDue = () => {
+      void runAutoUpdateIfDue().catch(() => {});
+    };
+    syncIfDue();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncIfDue();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [isApk]);
 
   useEffect(() => {
     setMemberNoteDraft(selectedMember?.note ?? '');
@@ -542,6 +559,18 @@ export default function App() {
           })}
         </ul>
       </BottomSheet>
+
+      {/* APK-only Adhan Alarm sheet */}
+      {isApk && (
+        <BottomSheet
+          open={openModule === 'adhan'}
+          title="Adhan Alarm"
+          subtitle="Bangladesh prayer times & daily Adhan"
+          onClose={() => setOpenModule(null)}
+        >
+          <AdhanAlarmView />
+        </BottomSheet>
+      )}
 
       {/* Events quick sheet with add & delete */}
       <BottomSheet

@@ -1,10 +1,10 @@
 import type {FamilyState, PrayerTime} from '../types';
 
 export const PRAYER_TIMES: PrayerTime[] = [
-  {id: 'fajr', name: 'Fajr', time: '5:34 AM', hour: 5, minute: 34},
-  {id: 'dhuhr', name: 'Dhuhr', time: '12:18 PM', hour: 12, minute: 18},
-  {id: 'asr', name: 'Asr', time: '3:02 PM', hour: 15, minute: 2},
-  {id: 'maghrib', name: 'Maghrib', time: '5:19 PM', hour: 17, minute: 19},
+  {id: 'fajr', name: 'Fajr', time: '5:20 AM', hour: 5, minute: 20},
+  {id: 'dhuhr', name: 'Dhuhr', time: '12:02 PM', hour: 12, minute: 2},
+  {id: 'asr', name: 'Asr', time: '3:47 PM', hour: 15, minute: 47},
+  {id: 'maghrib', name: 'Maghrib', time: '5:24 PM', hour: 17, minute: 24},
   {id: 'isha', name: 'Isha', time: '6:44 PM', hour: 18, minute: 44},
 ];
 

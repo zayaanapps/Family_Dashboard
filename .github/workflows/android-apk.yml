@@ -128,6 +128,9 @@ jobs:
           cp -f resources/android-native/AppUpdateNotifier.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/AppUpdateCheckService.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeFileActionsPlugin.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/AdhanAlarmScheduler.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/AdhanAlarmReceiver.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/NativeAdhanAlarmPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
           # Bundle the original-quality home photo directly inside the APK so it loads instantly offline.
           mkdir -p android/app/src/main/assets
@@ -146,7 +149,7 @@ jobs:
               g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.android.gms:play-services-auth:21.2.0'\''");
             }
             fs.writeFileSync(gradlePath, g);
-            // Add required APK permissions (notifications + boot check + self-install + legacy storage + share queries)
+            // Add required APK permissions (notifications + boot check + self-install + legacy storage + alarms + share queries)
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
             let m = fs.readFileSync(manifestPath, "utf8");
             const perms = [];
@@ -155,6 +158,12 @@ jobs:
             }
             if (!m.includes("RECEIVE_BOOT_COMPLETED")) {
               perms.push("    <uses-permission android:name=\"android.permission.RECEIVE_BOOT_COMPLETED\" />");
+            }
+            if (!m.includes("SCHEDULE_EXACT_ALARM")) {
+              perms.push("    <uses-permission android:name=\"android.permission.SCHEDULE_EXACT_ALARM\" />");
+            }
+            if (!m.includes("WAKE_LOCK")) {
+              perms.push("    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />");
             }
             if (!m.includes("REQUEST_INSTALL_PACKAGES")) {
               perms.push("    <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />");
@@ -171,6 +180,10 @@ jobs:
             if (!m.includes("AppUpdateCheckService")) {
               const serviceEntry = "        <service\n            android:name=\".AppUpdateCheckService\"\n            android:permission=\"android.permission.BIND_JOB_SERVICE\"\n            android:exported=\"false\" />\n    </application>";
               m = m.replace("</application>", serviceEntry);
+            }
+            if (!m.includes("AdhanAlarmReceiver")) {
+              const receiverEntry = "        <receiver\n            android:name=\".AdhanAlarmReceiver\"\n            android:exported=\"false\">\n            <intent-filter>\n                <action android:name=\"android.intent.action.BOOT_COMPLETED\" />\n                <action android:name=\"android.intent.action.TIME_SET\" />\n                <action android:name=\"android.intent.action.TIMEZONE_CHANGED\" />\n                <action android:name=\"com.zayaanapps.familydashboard.ACTION_TRIGGER_ADHAN\" />\n                <action android:name=\"com.zayaanapps.familydashboard.ACTION_STOP_ADHAN\" />\n            </intent-filter>\n        </receiver>\n    </application>";
+              m = m.replace("</application>", receiverEntry);
             }
             if (!m.includes("android.intent.action.SEND")) {
               const sendIntentQuery = "        <intent>\n            <action android:name=\"android.intent.action.SEND\" />\n            <data android:mimeType=\"*/*\" />\n        </intent>";
