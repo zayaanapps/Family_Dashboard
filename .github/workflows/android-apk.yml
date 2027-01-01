@@ -2,11 +2,21 @@ name: Build Android APK & Release
 
 on:
   push:
+    branches: [main]
+    paths:
+      - 'resources/android-native/**'
+      - 'resources/android-res/**'
+      - 'public/assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png'
+      - '.github/workflows/android-apk.yml'
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: false
 
 jobs:
   build-apk:
