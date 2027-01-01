@@ -1,14 +1,9 @@
 {
   "tagName": "v1.0.28",
-  "version": "1.0.28",
   "name": "Zayaan v1.0.28",
-  "body": "refactor(android): rebrand app name from Family Dashboard to Zayaan",
-  "notes": [
-    "refactor(android): rebrand app name from Family Dashboard to Zayaan",
-    "Package ID: com.zayaanapps.familydashboard"
-  ],
-  "publishedAt": "2027-01-01T17:49:06.145Z",
+  "body": "Installable Android APK built automatically on **2027-01-01 17:47 UTC**.\n\n- Latest change: refactor(android): rebrand app name from Family Dashboard to Zayaan\n- Package ID: `com.zayaanapps.familydashboard`\n- Signing: Signed Release (`27:50:9D:2A:EC:F7:19:6A:C2:87:39:12:20:01:39:10:17:10:CE:6D`)\n- Download `Family-Dashboard.apk` below to install or update.\n",
+  "publishedAt": "2027-01-01T17:49:05Z",
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.28",
   "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.28/Family-Dashboard.apk",
-  "apkSizeBytes": 13637200,
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.28"
+  "apkSizeBytes": 13637200
 }
