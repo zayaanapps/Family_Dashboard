@@ -99,7 +99,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     Map<String, String> headers = new HashMap<>();
-    headers.put("Cache-Control", "public, max-age=31536000, immutable");
+    headers.put("Cache-Control", "no-store, no-cache, must-revalidate");
     headers.put("Access-Control-Allow-Origin", "*");
     return new WebResourceResponse("image/png", null, 200, "OK", headers, stream);
   }
@@ -119,17 +119,21 @@ public class MainActivity extends BridgeActivity {
   }
 
   private void clearCacheOnlyOnAppUpgrade(WebView webView) {
+    // Temporary real-time testing mode: always clear WebView cache so live web changes appear immediately.
+    try {
+      webView.clearCache(true);
+    } catch (Exception ignored) {
+      // Ignore cache clear failures.
+    }
     try {
       PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
       String currentVersion = info != null && info.versionName != null ? info.versionName : "";
       SharedPreferences prefs = getSharedPreferences("family_dashboard_cache_meta", MODE_PRIVATE);
-      String lastVersion = prefs.getString("last_cached_version", "");
-      if (!currentVersion.isEmpty() && !currentVersion.equals(lastVersion)) {
-        webView.clearCache(true);
+      if (!currentVersion.isEmpty()) {
         prefs.edit().putString("last_cached_version", currentVersion).apply();
       }
     } catch (PackageManager.NameNotFoundException ignored) {
-      // Keep existing cache if version lookup fails.
+      // Keep running if version lookup fails.
     }
   }
 
@@ -139,7 +143,7 @@ public class MainActivity extends BridgeActivity {
     webView.setHorizontalScrollBarEnabled(false);
 
     WebSettings settings = webView.getSettings();
-    settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+    settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
     settings.setDomStorageEnabled(true);
     settings.setDatabaseEnabled(true);
     settings.setSupportZoom(false);

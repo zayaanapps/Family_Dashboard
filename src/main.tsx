@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-// Clean up any legacy service workers so the APK always loads fresh updates.
+// Clean up any legacy service workers and CacheStorage entries so the APK always loads fresh updates.
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker
     .getRegistrations()
@@ -16,6 +16,73 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     .catch(() => {
       // Ignore.
     });
+}
+
+if (typeof window !== 'undefined' && 'caches' in window) {
+  caches
+    .keys()
+    .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+    .catch(() => {
+      // Ignore.
+    });
+}
+
+// Temporary real-time check: detect newly deployed builds immediately even on existing APKs.
+if (typeof window !== 'undefined' && import.meta.env.PROD) {
+  const FRESH_RELOAD_KEY = '__family_dashboard_fresh_entry__';
+  const CHECK_COOLDOWN_MS = 10_000;
+  let lastCheckAt = 0;
+
+  const extractModuleScript = (html: string): string | null => {
+    const match = html.match(/<script[^>]*type=["']module["'][^>]*src=["']([^"']+)["']/i);
+    return match ? match[1].split('?')[0].split('/').pop() || null : null;
+  };
+
+  const getActiveModuleScript = (): string | null => {
+    const script = document.querySelector('script[type="module"][src]');
+    const src = script?.getAttribute('src');
+    return src ? src.split('?')[0].split('/').pop() || null : null;
+  };
+
+  const checkForFreshBuild = async () => {
+    const now = Date.now();
+    if (now - lastCheckAt < CHECK_COOLDOWN_MS) return;
+    lastCheckAt = now;
+
+    const currentEntry = getActiveModuleScript();
+    if (!currentEntry) return;
+
+    try {
+      const checkUrl = new URL(window.location.href);
+      checkUrl.searchParams.set('__nc', String(now));
+      const res = await fetch(checkUrl.toString(), {cache: 'no-store'});
+      if (!res.ok) return;
+      const html = await res.text();
+      const remoteEntry = extractModuleScript(html);
+      if (!remoteEntry || remoteEntry === currentEntry) return;
+
+      if (window.sessionStorage.getItem(FRESH_RELOAD_KEY) === remoteEntry) {
+        return;
+      }
+      window.sessionStorage.setItem(FRESH_RELOAD_KEY, remoteEntry);
+
+      const reloadUrl = new URL(window.location.href);
+      reloadUrl.searchParams.set('_r', String(now));
+      window.location.replace(reloadUrl.toString());
+    } catch {
+      // Stay on current page if offline.
+    }
+  };
+
+  void checkForFreshBuild();
+  window.addEventListener('focus', () => {
+    void checkForFreshBuild();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void checkForFreshBuild();
+    }
+  });
 }
 
 interface ErrorBoundaryState {

@@ -325,20 +325,13 @@ export async function clearPersistentGalleryCache(): Promise<void> {
 }
 
 /**
- * Ensures the homepage portrait is stored in CacheStorage so web visitors
- * don't re-download it across visits. Inside the native Android APK,
- * MainActivity intercepts and serves it directly from bundled APK assets.
+ * Temporary real-time testing mode: skip CacheStorage persistence for the homepage portrait
+ * so asset changes take effect immediately without stale cache hits.
  */
-export async function warmHomePhotoCache(photoUrl: string): Promise<void> {
-  if (!photoUrl || typeof caches === 'undefined') return;
+export async function warmHomePhotoCache(_photoUrl: string): Promise<void> {
+  if (typeof caches === 'undefined') return;
   try {
-    const cache = await caches.open(HOME_CACHE_NAME);
-    const existing = await cache.match(photoUrl);
-    if (existing) return;
-    const response = await fetch(photoUrl, {cache: 'force-cache'});
-    if (response.ok) {
-      await cache.put(photoUrl, response.clone());
-    }
+    await caches.delete(HOME_CACHE_NAME);
   } catch {
     // Ignore CacheStorage errors (e.g. private browsing).
   }
