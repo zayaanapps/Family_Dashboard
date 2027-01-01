@@ -26,6 +26,7 @@ import {
   getSharpThumbnailUrl,
   type DriveFileItem,
 } from '../services/driveService';
+import {useBackHandler} from '../utils/backNavigation';
 
 interface OriginalImageModalProps {
   token: string;
@@ -117,6 +118,11 @@ export function OriginalImageModal({
     setZoom(1);
     setPan({x: 0, y: 0});
   };
+
+  useBackHandler(true, () => {
+    onClose();
+    return true;
+  });
 
   // Prevent background page scrolling while viewing full-screen.
   useEffect(() => {

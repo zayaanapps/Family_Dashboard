@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 import type {FamilyState, NavTab} from '../types';
+import {useBackHandler} from '../utils/backNavigation';
 import {calculateCalendarAge} from '../utils/photoTimeline';
 import {FamilyTree} from './FamilyTree';
 
@@ -35,6 +36,11 @@ export function HomeDashboard({
 }: HomeDashboardProps) {
   const {years, months, days} = calculateCalendarAge(BIRTH_DATE, now);
   const [showTree, setShowTree] = useState(false);
+
+  useBackHandler(showTree, () => {
+    setShowTree(false);
+    return true;
+  });
 
   const menuItems = [
     {

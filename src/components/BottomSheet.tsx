@@ -1,5 +1,6 @@
 import {X} from 'lucide-react';
 import {useEffect, type ReactNode} from 'react';
+import {useBackHandler} from '../utils/backNavigation';
 
 interface BottomSheetProps {
   open: boolean;
@@ -10,6 +11,11 @@ interface BottomSheetProps {
 }
 
 export function BottomSheet({open, title, subtitle, onClose, children}: BottomSheetProps) {
+  useBackHandler(open, () => {
+    onClose();
+    return true;
+  });
+
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {

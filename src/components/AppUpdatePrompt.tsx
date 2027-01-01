@@ -1,6 +1,7 @@
 import {ArrowRight, Download, Loader2, Sparkles, X} from 'lucide-react';
 import {useEffect} from 'react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
+import {useBackHandler} from '../utils/backNavigation';
 import {formatApkSize} from '../utils/platform';
 
 interface AppUpdatePromptProps {
@@ -21,6 +22,13 @@ export function AppUpdatePrompt({update}: AppUpdatePromptProps) {
     dismissPrompt,
     skipVersion,
   } = update;
+  useBackHandler(Boolean(showPrompt && release), () => {
+    if (!isDownloading) {
+      dismissPrompt();
+    }
+    return true;
+  });
+
   useEffect(() => {
     if (!showPrompt || !release) return;
     const onKeyDown = (e: KeyboardEvent) => {

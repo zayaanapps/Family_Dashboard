@@ -1,5 +1,6 @@
 import {Download, Smartphone, X} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {useBackHandler} from '../utils/backNavigation';
 import {
   APK_LATEST_RELEASE_URL,
   formatApkSize,
@@ -150,6 +151,11 @@ export function AndroidApkBanner() {
     }
     exitTimerRef.current = window.setTimeout(() => setVisible(false), 240);
   }, [apkInfo.tagName]);
+
+  useBackHandler(Boolean(isAndroidWeb && visible), () => {
+    handleDismiss();
+    return true;
+  });
 
   useEffect(() => {
     if (!visible) return;

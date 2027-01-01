@@ -5,8 +5,10 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.Window;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -27,7 +29,10 @@ public class MainActivity extends BridgeActivity {
   private static final String BUNDLED_HOME_PHOTO_FALLBACK =
       "public/assets/aistudio/" + HOME_PHOTO_FILENAME;
 
+  private static final long BACK_DEBOUNCE_MS = 180L;
+
   private AlertDialog exitDialog;
+  private long lastBackHandledMs = 0L;
 
   @Override
   public void onCreate(Bundle savedInstanceState) {
@@ -42,6 +47,7 @@ public class MainActivity extends BridgeActivity {
       // Clear stale WebView HTTP cache on launch without touching localStorage user data.
       webView.clearCache(true);
       configureWebView(webView);
+      webView.addJavascriptInterface(new AppControlBridge(), "AndroidAppControl");
       installBundledHomePhotoInterceptor();
     }
 
@@ -120,6 +126,12 @@ public class MainActivity extends BridgeActivity {
   }
 
   private void handleBackNavigation() {
+    long now = SystemClock.elapsedRealtime();
+    if (now - lastBackHandledMs < BACK_DEBOUNCE_MS) {
+      return;
+    }
+    lastBackHandledMs = now;
+
     if (this.bridge == null || this.bridge.getWebView() == null) {
       showExitConfirmation();
       return;
@@ -139,14 +151,19 @@ public class MainActivity extends BridgeActivity {
   private void showExitConfirmation() {
     if (isFinishing() || isDestroyed()) return;
     if (exitDialog != null && exitDialog.isShowing()) {
+      exitDialog.dismiss();
       return;
     }
 
     exitDialog = new AlertDialog.Builder(this)
-        .setTitle("Exit Zayaan's Dashboard?")
-        .setMessage("Are you sure you want to close the app?")
-        .setNegativeButton("Stay", (dialog, which) -> dialog.dismiss())
-        .setPositiveButton("Exit", (dialog, which) -> {
+        .setTitle("Close Zayaan's Dashboard?")
+        .setMessage("Minimize to keep your place ready, or exit completely.")
+        .setPositiveButton("Stay", (dialog, which) -> dialog.dismiss())
+        .setNeutralButton("Minimize", (dialog, which) -> {
+          dialog.dismiss();
+          moveTaskToBack(true);
+        })
+        .setNegativeButton("Close App", (dialog, which) -> {
           dialog.dismiss();
           finish();
         })
@@ -156,11 +173,40 @@ public class MainActivity extends BridgeActivity {
   }
 
   @Override
+  public void onResume() {
+    super.onResume();
+    if (exitDialog != null && exitDialog.isShowing()) {
+      exitDialog.dismiss();
+      exitDialog = null;
+    }
+  }
+
+  @Override
   public void onDestroy() {
     if (exitDialog != null && exitDialog.isShowing()) {
       exitDialog.dismiss();
     }
     exitDialog = null;
     super.onDestroy();
+  }
+
+  private final class AppControlBridge {
+    @JavascriptInterface
+    public void minimizeApp() {
+      runOnUiThread(() -> {
+        if (!isFinishing() && !isDestroyed()) {
+          moveTaskToBack(true);
+        }
+      });
+    }
+
+    @JavascriptInterface
+    public void exitApp() {
+      runOnUiThread(() -> {
+        if (!isFinishing() && !isDestroyed()) {
+          finish();
+        }
+      });
+    }
   }
 }

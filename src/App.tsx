@@ -7,13 +7,14 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
-import {useEffect, useState, type FormEvent} from 'react';
+import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
 import {AndroidApkBanner} from './components/AndroidApkBanner';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
 import {DriveBrowser} from './components/DriveBrowser';
+import {ExitConfirmSheet} from './components/ExitConfirmSheet';
 import {GoogleSignInButton} from './components/GoogleSignInButton';
 import {HomeDashboard} from './components/HomeDashboard';
 import {OfflineIndicator} from './components/OfflineIndicator';
@@ -30,6 +31,11 @@ import {
   googleSignOut,
 } from './services/googleAuth';
 import type {FamilyMember, NavTab, QuickModule} from './types';
+import {
+  dispatchBackNavigation,
+  exitNativeApp,
+  minimizeNativeApp,
+} from './utils/backNavigation';
 import {isNativeAndroidApk} from './utils/platform';
 
 declare global {
@@ -75,10 +81,13 @@ export default function App() {
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [showProfileSheet, setShowProfileSheet] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [isGoogleLoggingIn, setIsGoogleLoggingIn] = useState(false);
   const [isGoogleLoggingOut, setIsGoogleLoggingOut] = useState(false);
   const [googleAuthNotice, setGoogleAuthNotice] = useState<string | null>(null);
   const [profilePhotoError, setProfilePhotoError] = useState(false);
+  const tabHistoryRef = useRef<NavTab[]>([]);
+  const webGuardActiveRef = useRef(false);
 
   const [shoppingDraft, setShoppingDraft] = useState('');
   const [shoppingQty, setShoppingQty] = useState('');
@@ -141,35 +150,87 @@ export default function App() {
     return source.slice(0, 2).toUpperCase();
   })();
 
-  // Native Android back-button handler: close overlays first, step back to Home, then let Android ask to exit.
-  useEffect(() => {
-    window.__handleAndroidBack = () => {
-      if (document.querySelector('[role="dialog"]')) {
-        window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}));
-        return true;
-      }
-      if (selectedMember) {
-        setSelectedMember(null);
-        return true;
-      }
-      if (openModule) {
-        setOpenModule(null);
+  // Unified back step: LIFO overlays/folders first, then Drive/Gallery, then tab history, then Home.
+  const handleBackStep = useCallback(
+    (promptOnHome: boolean): boolean => {
+      if (dispatchBackNavigation()) {
         return true;
       }
       if (driveSection !== 'none') {
         setDriveSection('none');
         return true;
       }
+      while (tabHistoryRef.current.length > 0) {
+        const previousTab = tabHistoryRef.current.pop();
+        if (previousTab && previousTab !== activeTab) {
+          setActiveTab(previousTab);
+          window.scrollTo({top: 0, behavior: 'auto'});
+          return true;
+        }
+      }
       if (activeTab !== 'home') {
         setActiveTab('home');
+        window.scrollTo({top: 0, behavior: 'auto'});
+        return true;
+      }
+      if (promptOnHome) {
+        setShowExitConfirm(true);
         return true;
       }
       return false;
-    };
+    },
+    [driveSection, activeTab],
+  );
+
+  // Native Android hardware / gesture back button handler.
+  useEffect(() => {
+    window.__handleAndroidBack = () => handleBackStep(true);
     return () => {
       delete window.__handleAndroidBack;
     };
-  }, [selectedMember, openModule, driveSection, activeTab]);
+  }, [handleBackStep]);
+
+  // Smooth browser / mobile Chrome swipe-back handling on web (non-APK).
+  const hasOverlayOrSubpage =
+    driveSection !== 'none' ||
+    activeTab !== 'home' ||
+    openModule !== null ||
+    selectedMember !== null ||
+    showProfileSheet ||
+    showLogoutConfirm ||
+    showExitConfirm;
+
+  const [backPopTick, setBackPopTick] = useState(0);
+
+  useEffect(() => {
+    if (isApk) return;
+    if (hasOverlayOrSubpage && !webGuardActiveRef.current) {
+      window.history.pushState({zayaanGuard: true}, '');
+      webGuardActiveRef.current = true;
+    }
+  }, [
+    isApk,
+    hasOverlayOrSubpage,
+    activeTab,
+    driveSection,
+    openModule,
+    selectedMember,
+    showProfileSheet,
+    showLogoutConfirm,
+    showExitConfirm,
+    backPopTick,
+  ]);
+
+  useEffect(() => {
+    if (isApk) return;
+    const onPopState = () => {
+      webGuardActiveRef.current = false;
+      handleBackStep(false);
+      setBackPopTick((c) => c + 1);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isApk, handleBackStep]);
 
   const activeMember =
     state.members.find((m) => m.id === state.activeMemberId) ?? state.members[0];
@@ -215,6 +276,15 @@ export default function App() {
   };
 
   const handleSelectTab = (tab: NavTab) => {
+    if (driveSection === 'none' && tab !== activeTab) {
+      const history = tabHistoryRef.current;
+      if (history[history.length - 1] !== activeTab) {
+        history.push(activeTab);
+        if (history.length > 8) {
+          history.shift();
+        }
+      }
+    }
     setDriveSection('none');
     setActiveTab(tab);
   };
@@ -236,6 +306,7 @@ export default function App() {
   };
 
   const goHome = () => {
+    tabHistoryRef.current = [];
     setDriveSection('none');
     setActiveTab('home');
     window.scrollTo({top: 0, behavior: 'smooth'});
@@ -972,6 +1043,23 @@ export default function App() {
 
       {/* First-visit APK download prompt shown only on Android web browsers */}
       {!isApk && <AndroidApkBanner />}
+
+      {/* Smooth in-app exit confirmation sheet (Stay / Minimize / Close App) */}
+      <ExitConfirmSheet
+        open={showExitConfirm}
+        canMinimize={isApk}
+        onStay={() => setShowExitConfirm(false)}
+        onMinimize={() => {
+          setShowExitConfirm(false);
+          minimizeNativeApp();
+        }}
+        onExit={() => {
+          setShowExitConfirm(false);
+          if (!exitNativeApp()) {
+            window.close();
+          }
+        }}
+      />
     </div>
   );
 }

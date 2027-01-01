@@ -43,6 +43,7 @@ import {
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../services/googleAuth';
+import {useBackHandler} from '../utils/backNavigation';
 import {isNativeAndroidApk} from '../utils/platform';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
@@ -266,6 +267,19 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
       revokePreviewUrl();
     };
   }, [revokePreviewUrl]);
+
+  useBackHandler(breadcrumbs.length > 1, () => {
+    setSearch('');
+    setFilter('all');
+    setBreadcrumbs((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+    return true;
+  });
+
+  useBackHandler(Boolean(preview), () => {
+    revokePreviewUrl();
+    setPreview(null);
+    return true;
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
