@@ -1265,7 +1265,13 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             </div>
 
             {/* Viewer body */}
-            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#e8eceb]">
+            <div
+              className={`relative flex min-h-0 flex-1 bg-[#e8eceb] ${
+                preview.url && preview.mime === 'application/pdf'
+                  ? 'overflow-hidden'
+                  : 'items-center justify-center overflow-auto'
+              }`}
+            >
               {preview.loading ? (
                 <div className="text-center">
                   <Loader2 className="mx-auto h-6 w-6 animate-spin text-accent" />
