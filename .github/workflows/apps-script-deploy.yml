@@ -67,8 +67,10 @@ jobs:
               let data = null;
               try { data = text ? JSON.parse(text) : {}; } catch {}
               if (!res.ok) {
+                const errCode = typeof data?.error === "string" ? data.error : "";
                 const msg = data?.error?.message || data?.error_description || text || `HTTP ${res.status}`;
-                const err = new Error(`${url} -> ${res.status}: ${msg}`);
+                const detail = errCode ? `${errCode} - ${msg}` : msg;
+                const err = new Error(`${url} -> ${res.status}: ${detail}`);
                 err.status = res.status;
                 throw err;
               }
@@ -77,17 +79,24 @@ jobs:
 
             async function run() {
               const scriptId = process.env.APPS_SCRIPT_ID.trim();
+              const clientId = process.env.CLIENT_ID.trim();
+              const clientSecret = process.env.CLIENT_SECRET.trim();
+              const refreshToken = process.env.REFRESH_TOKEN.trim();
               const targetDeploymentId = (process.env.DEPLOYMENT_ID || "").trim();
               const desc = (process.env.COMMIT_MSG || "Auto deploy from GitHub")
                 .replace(/[\r\n]+/g, " ")
                 .trim()
                 .slice(0, 120);
 
+              if (!clientId.endsWith(".apps.googleusercontent.com")) {
+                throw new Error("APPS_SCRIPT_CLIENT_ID must end with .apps.googleusercontent.com.");
+              }
+
               // 1. Exchange OAuth refresh token for access token
               const tokenBody = new URLSearchParams({
-                client_id: process.env.CLIENT_ID.trim(),
-                client_secret: process.env.CLIENT_SECRET.trim(),
-                refresh_token: process.env.REFRESH_TOKEN.trim(),
+                client_id: clientId,
+                client_secret: clientSecret,
+                refresh_token: refreshToken,
                 grant_type: "refresh_token",
               });
               const tokenData = await jsonFetch("https://oauth2.googleapis.com/token", {
