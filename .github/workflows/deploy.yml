@@ -38,6 +38,8 @@ jobs:
         run: npm run lint
 
       - name: Build production web bundle
+        env:
+          VITE_APPS_SCRIPT_DRIVE_URL: ${{ vars.VITE_APPS_SCRIPT_DRIVE_URL }}
         run: |
           REPO_NAME="${GITHUB_REPOSITORY#*/}"
           BASE_PATH="/${REPO_NAME}/"

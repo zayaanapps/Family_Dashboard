@@ -29,14 +29,18 @@ import {
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  APPS_SCRIPT_TOKEN,
   canPreviewInline,
   DEFAULT_DRIVE_FOLDER_ID,
   downloadDriveFile,
   DriveApiError,
+  fetchAppsScriptThumbnailUrl,
   fetchDriveFileBlob,
   formatFileSize,
   getFolderName,
   getSharpThumbnailUrl,
+  isAppsScriptThumbLink,
+  isAppsScriptToken,
   listFolderContents,
   type DriveFileCategory,
   type DriveFileItem,
@@ -47,6 +51,7 @@ import {
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../services/googleAuth';
+import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {useBackHandler} from '../utils/backNavigation';
 import {
   isFilePrintable,
@@ -184,9 +189,32 @@ interface DriveThumbnailProps {
 
 function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProps) {
   const [thumbMode, setThumbMode] = useState<'sharp' | 'raw' | 'failed'>('sharp');
+  const [scriptThumbUrl, setScriptThumbUrl] = useState<string | null>(null);
+  const isScriptThumb = isAppsScriptThumbLink(src);
   const sharpSrc = getSharpThumbnailUrl(src, 480);
-  const activeSrc =
-    thumbMode === 'sharp' ? sharpSrc || src : thumbMode === 'raw' ? src : undefined;
+  const activeSrc = isScriptThumb
+    ? scriptThumbUrl || undefined
+    : thumbMode === 'sharp'
+      ? sharpSrc || src
+      : thumbMode === 'raw'
+        ? src
+        : undefined;
+
+  useEffect(() => {
+    let active = true;
+    if (!isScriptThumb || !src) {
+      setScriptThumbUrl(null);
+      return;
+    }
+    void fetchAppsScriptThumbnailUrl(src, variant === 'grid' ? 360 : 160).then((url) => {
+      if (active) {
+        setScriptThumbUrl(url);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isScriptThumb, src, variant]);
 
   if (activeSrc) {
     return (
@@ -201,7 +229,7 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
             : 'h-full w-full object-cover'
         }
         onError={() => {
-          if (thumbMode === 'sharp' && src && src !== sharpSrc) {
+          if (thumbMode === 'sharp' && src && src !== sharpSrc && !isScriptThumb) {
             setThumbMode('raw');
           } else {
             setThumbMode('failed');
@@ -320,10 +348,16 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
         setIsCheckingAuth(false);
       },
       () => {
-        setUser(null);
-        setToken(null);
-        setFiles([]);
-        setNeedsAuth(true);
+        if (getAppsScriptDriveUrl()) {
+          setUser(null);
+          setToken(APPS_SCRIPT_TOKEN);
+          setNeedsAuth(false);
+        } else {
+          setUser(null);
+          setToken(null);
+          setFiles([]);
+          setNeedsAuth(true);
+        }
         setIsCheckingAuth(false);
       },
     );
@@ -367,14 +401,16 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           );
         }
       } catch (err) {
-        if (err instanceof DriveApiError && err.status === 401) {
+        if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
           clearAccessToken();
           setToken(null);
           setNeedsAuth(true);
           setAuthNotice('Your Google Drive session expired. Please sign in again.');
         } else if (err instanceof DriveApiError && err.status === 403) {
           setLoadError(
-            'Access denied. Sign in again and make sure the Google Drive permission box is checked, and that this account can view the folder.',
+            isAppsScriptToken(activeToken)
+              ? err.message
+              : 'Access denied. Sign in again and make sure the Google Drive permission box is checked, and that this account can view the folder.',
           );
         } else {
           setLoadError(

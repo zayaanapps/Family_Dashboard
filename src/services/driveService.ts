@@ -1,4 +1,11 @@
+import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+
 export const DEFAULT_DRIVE_FOLDER_ID = '1dY90BSO3f6pma6mN6-wQGjymOJieJU0m';
+export const APPS_SCRIPT_TOKEN = '__apps_script__';
+
+export function isAppsScriptToken(token: string | null | undefined): boolean {
+  return token === APPS_SCRIPT_TOKEN;
+}
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const ZAYAAN_FOLDER_STORAGE_KEY = 'zayaan_gallery_folder_v1';
@@ -106,7 +113,7 @@ export function formatFileSize(bytes?: string): string {
 }
 
 export function getSharpThumbnailUrl(thumbnailLink?: string, size = 480): string | undefined {
-  if (!thumbnailLink) return undefined;
+  if (!thumbnailLink || thumbnailLink.startsWith('apps-script://')) return undefined;
   if (thumbnailLink.includes('googleusercontent.com')) {
     if (/=s\d+(-[a-z0-9-]+)?$/i.test(thumbnailLink)) {
       return thumbnailLink.replace(/=s\d+(-[a-z0-9-]+)?$/i, `=s${size}`);
@@ -116,6 +123,116 @@ export function getSharpThumbnailUrl(thumbnailLink?: string, size = 480): string
     }
   }
   return thumbnailLink;
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], {type: mimeType || 'application/octet-stream'});
+}
+
+async function callAppsScript<T extends {ok?: boolean; error?: string}>(
+  params: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const baseUrl = getAppsScriptDriveUrl();
+  if (!baseUrl) {
+    throw new DriveApiError('Free access Apps Script URL is not configured yet.', 401);
+  }
+
+  const url = new URL(baseUrl);
+  for (const [k, v] of Object.entries(params)) {
+    url.searchParams.set(k, v);
+  }
+
+  const res = await fetch(url.toString(), {method: 'GET', signal});
+  if (!res.ok) {
+    throw new DriveApiError(`Apps Script request failed (${res.status}).`, res.status);
+  }
+  const data = (await res.json()) as T;
+  if (!data?.ok) {
+    throw new DriveApiError(data?.error || 'Apps Script returned an error.', 403);
+  }
+  return data;
+}
+
+const MAX_CONCURRENT_SCRIPT_THUMBS = 4;
+let activeScriptThumbRequests = 0;
+const thumbQueue: Array<() => void> = [];
+const scriptThumbUrlCache = new Map<string, string>();
+const scriptThumbPending = new Map<string, Promise<string | null>>();
+
+function acquireThumbSlot(): Promise<void> {
+  if (activeScriptThumbRequests < MAX_CONCURRENT_SCRIPT_THUMBS) {
+    activeScriptThumbRequests += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    thumbQueue.push(() => {
+      activeScriptThumbRequests += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseThumbSlot(): void {
+  activeScriptThumbRequests = Math.max(0, activeScriptThumbRequests - 1);
+  const next = thumbQueue.shift();
+  if (next) next();
+}
+
+export function isAppsScriptThumbLink(src?: string): boolean {
+  return Boolean(src && src.startsWith('apps-script://thumb/'));
+}
+
+export async function fetchAppsScriptThumbnailUrl(
+  thumbLink: string,
+  size = 360,
+): Promise<string | null> {
+  if (!isAppsScriptThumbLink(thumbLink)) return null;
+  const fileId = thumbLink.slice('apps-script://thumb/'.length).trim();
+  if (!fileId) return null;
+
+  const bucketSize = size <= 200 ? 200 : size <= 360 ? 360 : 520;
+  const cacheKey = `${fileId}:${bucketSize}`;
+  const cached = scriptThumbUrlCache.get(cacheKey);
+  if (cached) return cached;
+
+  const inflight = scriptThumbPending.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<string | null> => {
+    await acquireThumbSlot();
+    try {
+      const data = await callAppsScript<{
+        ok?: boolean;
+        error?: string;
+        mimeType?: string;
+        base64?: string;
+      }>({
+        action: 'thumb',
+        id: fileId,
+        sz: String(bucketSize),
+      });
+      if (!data.base64) return null;
+      const blob = base64ToBlob(data.base64, data.mimeType || 'image/jpeg');
+      const objectUrl = URL.createObjectURL(blob);
+      scriptThumbUrlCache.set(cacheKey, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      releaseThumbSlot();
+      scriptThumbPending.delete(cacheKey);
+    }
+  })();
+
+  scriptThumbPending.set(cacheKey, task);
+  return task;
 }
 
 function getExportConfig(mimeType: string): {mime: string; ext: string} | null {
@@ -162,6 +279,14 @@ async function parseDriveError(res: Response): Promise<DriveApiError> {
 }
 
 export async function getFolderName(token: string, folderId: string): Promise<string> {
+  if (isAppsScriptToken(token)) {
+    const data = await callAppsScript<{ok?: boolean; error?: string; name?: string}>({
+      action: 'meta',
+      folderId,
+    });
+    return data.name || 'Documents';
+  }
+
   const params = new URLSearchParams({
     fields: 'id,name',
     supportsAllDrives: 'true',
@@ -181,6 +306,28 @@ export async function listFolderContents(
   folderId: string,
   signal?: AbortSignal,
 ): Promise<DriveFileItem[]> {
+  if (isAppsScriptToken(token)) {
+    const data = await callAppsScript<{
+      ok?: boolean;
+      error?: string;
+      items?: Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        size?: string;
+        createdTime?: string;
+        modifiedTime?: string;
+        webViewLink?: string;
+        thumbnailLink?: string;
+      }>;
+    }>({action: 'list', folderId}, signal);
+
+    return (data.items ?? []).map((item) => ({
+      ...item,
+      category: getFileCategory(item.mimeType),
+    }));
+  }
+
   const escapedId = folderId.replace(/'/g, "\\'");
   const q = `'${escapedId}' in parents and trashed = false`;
   const allFiles: DriveFileItem[] = [];
@@ -463,6 +610,27 @@ export async function fetchDriveFileBlob(
   file: DriveFileItem,
   signal?: AbortSignal,
 ): Promise<{blob: Blob; downloadName: string; previewMime: string}> {
+  if (isAppsScriptToken(token)) {
+    const data = await callAppsScript<{
+      ok?: boolean;
+      error?: string;
+      fileName?: string;
+      mimeType?: string;
+      base64?: string;
+    }>({action: 'file', id: file.id}, signal);
+
+    if (!data.base64) {
+      throw new DriveApiError('File data was empty.', 500);
+    }
+    const previewMime = data.mimeType || file.mimeType;
+    const blob = base64ToBlob(data.base64, previewMime);
+    return {
+      blob,
+      downloadName: data.fileName || file.name,
+      previewMime,
+    };
+  }
+
   const exportConfig = getExportConfig(file.mimeType);
   const url = exportConfig
     ? `${DRIVE_API_BASE}/files/${encodeURIComponent(file.id)}/export?mimeType=${encodeURIComponent(exportConfig.mime)}`

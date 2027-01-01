@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Database,
   Files,
+  Globe,
   Images,
   LayoutGrid,
   MapPin,
@@ -23,6 +24,7 @@ import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import type {EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {AppDownloadCard, AppUpdateCard} from './ApkFeaturesSection';
+import {AppsScriptCard} from './AppsScriptCard';
 import {Avatar} from './Avatar';
 import {FamilyTree} from './FamilyTree';
 
@@ -615,6 +617,14 @@ export function MoreView({
           <h2 className="text-xs font-semibold text-ink">Android App</h2>
         </div>
         {isApk ? <AppUpdateCard appUpdate={appUpdate} /> : <AppDownloadCard />}
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5 shadow-2xs">
+        <div className="flex items-center gap-2">
+          <Globe className="h-3.5 w-3.5 text-accent" />
+          <h2 className="text-xs font-semibold text-ink">Free Access (Apps Script)</h2>
+        </div>
+        <AppsScriptCard />
       </section>
 
       <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5 shadow-2xs">

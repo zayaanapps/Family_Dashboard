@@ -1,0 +1,98 @@
+name: Deploy Google Apps Script Web App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps-script/**'
+      - '.github/workflows/apps-script-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-apps-script:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify required GitHub secrets
+        env:
+          CLASP_RC_JSON: ${{ secrets.CLASP_RC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          if [ -z "$CLASP_RC_JSON" ] || [ -z "$APPS_SCRIPT_ID" ]; then
+            echo "::error::Missing required GitHub Secrets: CLASP_RC_JSON and APPS_SCRIPT_ID. Add them in GitHub Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install Google Apps Script CLI (clasp)
+        run: npm install -g @google/clasp@2.4.2
+
+      - name: Configure clasp credentials and project link
+        working-directory: apps-script
+        env:
+          CLASP_RC_JSON: ${{ secrets.CLASP_RC_JSON }}
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+        run: |
+          printf '%s' "$CLASP_RC_JSON" > "$HOME/.clasprc.json"
+          chmod 600 "$HOME/.clasprc.json"
+          node -e '
+            const fs = require("fs");
+            const scriptId = (process.env.APPS_SCRIPT_ID || "").trim();
+            fs.writeFileSync(".clasp.json", JSON.stringify({ scriptId, rootDir: "." }, null, 2));
+          '
+
+      - name: Push Apps Script files and update Web App deployment
+        working-directory: apps-script
+        env:
+          DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID || vars.APPS_SCRIPT_DEPLOYMENT_ID }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          clasp push --force
+
+          DESC=$(printf '%s' "${COMMIT_MSG:-Auto deploy from GitHub}" | tr '\r\n' ' ' | cut -c1-120)
+          TARGET_DEPLOYMENT_ID=$(printf '%s' "$DEPLOYMENT_ID" | tr -d '[:space:]')
+
+          if [ -z "$TARGET_DEPLOYMENT_ID" ]; then
+            # Reuse an existing versioned Web App deployment if present so the /exec URL stays stable.
+            TARGET_DEPLOYMENT_ID=$(clasp deployments | grep -E '^\- AKfycb' | grep -v '@HEAD' | tail -n 1 | awk '{print $2}')
+          fi
+
+          if [ -n "$TARGET_DEPLOYMENT_ID" ]; then
+            echo "Updating existing deployment $TARGET_DEPLOYMENT_ID..."
+            DEPLOY_OUT=$(clasp deploy -i "$TARGET_DEPLOYMENT_ID" -d "$DESC")
+          else
+            echo "Creating initial Web App deployment..."
+            DEPLOY_OUT=$(clasp deploy -d "$DESC")
+          fi
+          echo "$DEPLOY_OUT"
+
+          FINAL_ID=$(printf '%s' "$DEPLOY_OUT" | grep -oE 'AKfycb[A-Za-z0-9_-]+' | head -n 1)
+          if [ -z "$FINAL_ID" ]; then
+            FINAL_ID="$TARGET_DEPLOYMENT_ID"
+          fi
+
+          {
+            echo "### Google Apps Script Deployed"
+            if [ -n "$FINAL_ID" ]; then
+              echo "- Deployment ID: \`$FINAL_ID\`"
+              echo "- Live Web App URL: \`https://script.google.com/macros/s/$FINAL_ID/exec\`"
+              echo ""
+              echo "Save \`$FINAL_ID\` as \`APPS_SCRIPT_DEPLOYMENT_ID\` (GitHub Variable or Secret) so future pushes always keep this same \`/exec\` URL, and save the Web App URL as \`VITE_APPS_SCRIPT_DRIVE_URL\` in Repository Variables."
+            else
+              echo "Deployment finished. Run \`clasp deployments\` or check script.google.com for your Web App URL."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean temporary clasp credentials
+        if: always()
+        run: |
+          rm -f "$HOME/.clasprc.json" apps-script/.clasp.json

@@ -23,9 +23,11 @@ import {
 import {
   downloadDriveFile,
   DriveApiError,
+  fetchAppsScriptThumbnailUrl,
   fetchDriveFileBlob,
   formatFileSize,
   getSharpThumbnailUrl,
+  isAppsScriptThumbLink,
   type DriveFileItem,
 } from '../services/driveService';
 import {useBackHandler} from '../utils/backNavigation';
@@ -107,8 +109,28 @@ export function OriginalImageModal({
   const tapTimerRef = useRef<number | null>(null);
   const lastTapRef = useRef(0);
 
-  const quickPreviewThumb = getSharpThumbnailUrl(file.thumbnailLink, 280) || file.thumbnailLink;
-  const fallbackThumb = getSharpThumbnailUrl(file.thumbnailLink, 1600);
+  const isScriptThumb = isAppsScriptThumbLink(file.thumbnailLink);
+  const [resolvedScriptThumb, setResolvedScriptThumb] = useState<string | null>(null);
+  const quickPreviewThumb = isScriptThumb
+    ? resolvedScriptThumb || undefined
+    : getSharpThumbnailUrl(file.thumbnailLink, 280) || file.thumbnailLink;
+  const fallbackThumb = isScriptThumb
+    ? resolvedScriptThumb || undefined
+    : getSharpThumbnailUrl(file.thumbnailLink, 1600);
+
+  useEffect(() => {
+    let active = true;
+    setResolvedScriptThumb(null);
+    if (!isScriptThumb || !file.thumbnailLink) return;
+    void fetchAppsScriptThumbnailUrl(file.thumbnailLink, 360).then((url) => {
+      if (active && url) {
+        setResolvedScriptThumb(url);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [file.thumbnailLink, isScriptThumb]);
 
   const clampPan = (x: number, y: number, scale: number) => {
     if (scale <= 1) return {x: 0, y: 0};

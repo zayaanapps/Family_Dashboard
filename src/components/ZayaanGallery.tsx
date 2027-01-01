@@ -13,11 +13,15 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  APPS_SCRIPT_TOKEN,
   crawlFolderPhotosRecursively,
   DEFAULT_DRIVE_FOLDER_ID,
   discoverFolderChoices,
   DriveApiError,
+  fetchAppsScriptThumbnailUrl,
   getSharpThumbnailUrl,
+  isAppsScriptThumbLink,
+  isAppsScriptToken,
   loadSavedZayaanFolder,
   saveZayaanFolder,
   type CrawlProgress,
@@ -29,6 +33,7 @@ import {
   googleSignIn,
   initGoogleAuth,
 } from '../services/googleAuth';
+import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {
   buildTimelinePhotos,
   calculateCalendarAge,
@@ -85,12 +90,36 @@ interface GalleryTileProps {
 function GalleryTile({photo, density, onClick}: GalleryTileProps) {
   const [thumbMode, setThumbMode] = useState<'low' | 'raw' | 'failed'>('low');
   const [isLoaded, setIsLoaded] = useState(false);
+  const [scriptThumbUrl, setScriptThumbUrl] = useState<string | null>(null);
   // Load lightweight low-res thumbnails in the grid so pages open fast; tapping opens original quality.
   const targetThumbSize = density === 'cozy' ? 280 : density === 'balanced' ? 200 : 140;
+  const isScriptThumb = isAppsScriptThumbLink(photo.file.thumbnailLink);
   const lowUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
-  const rawUrl = photo.file.thumbnailLink;
-  const activeSrc =
-    thumbMode === 'low' ? lowUrl || rawUrl : thumbMode === 'raw' ? rawUrl : undefined;
+  const rawUrl = isScriptThumb ? undefined : photo.file.thumbnailLink;
+  const activeSrc = isScriptThumb
+    ? scriptThumbUrl || undefined
+    : thumbMode === 'low'
+      ? lowUrl || rawUrl
+      : thumbMode === 'raw'
+        ? rawUrl
+        : undefined;
+
+  useEffect(() => {
+    let active = true;
+    if (!isScriptThumb || !photo.file.thumbnailLink) {
+      setScriptThumbUrl(null);
+      return;
+    }
+    void fetchAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize).then((url) => {
+      if (active) {
+        setScriptThumbUrl(url);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isScriptThumb, photo.file.thumbnailLink, targetThumbSize]);
+
   const isCompact = density === 'compact';
   const isCozy = density === 'cozy';
   const ageOnDate =
@@ -210,8 +239,13 @@ export function ZayaanGallery() {
         setIsCheckingAuth(false);
       },
       () => {
-        setToken(null);
-        setNeedsAuth(true);
+        if (getAppsScriptDriveUrl()) {
+          setToken(APPS_SCRIPT_TOKEN);
+          setNeedsAuth(false);
+        } else {
+          setToken(null);
+          setNeedsAuth(true);
+        }
         setIsCheckingAuth(false);
       },
     );
@@ -266,7 +300,7 @@ export function ZayaanGallery() {
         setRawPhotos(result.photos);
       } catch (err) {
         if (controller.signal.aborted) return;
-        if (err instanceof DriveApiError && err.status === 401) {
+        if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
           clearAccessToken();
           setToken(null);
           setNeedsAuth(true);
