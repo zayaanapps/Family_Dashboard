@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Database,
   Files,
-  FolderSync,
   Globe,
   Images,
   LayoutGrid,
@@ -491,7 +490,6 @@ interface MoreViewProps {
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
   onOpenZayaanGallery: () => void;
-  onOpenRearrangePhotos: () => void;
   onClearAllData: () => void;
   appUpdate: AppUpdateState;
   syncStatus: CloudSyncStatus;
@@ -511,7 +509,6 @@ export function MoreView({
   onOpenModule,
   onOpenDrive,
   onOpenZayaanGallery,
-  onOpenRearrangePhotos,
   onClearAllData,
   appUpdate,
   syncStatus,
@@ -621,24 +618,6 @@ export function MoreView({
                 <div className="text-sm font-semibold text-ink">Zayaan Gallery</div>
                 <div className="text-xs text-ink-muted">
                   Habibullah Zayaan’s timeline across all folders
-                </div>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
-            </button>
-          </li>
-          <li>
-            <button
-              type="button"
-              onClick={onOpenRearrangePhotos}
-              className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
-            >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent-soft text-accent">
-                <FolderSync className="h-4 w-4" />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Rearrange Zayaan Photos</div>
-                <div className="text-xs text-ink-muted">
-                  Sort old photos into Picture › YYYY › MMM-YY › DD-MMM-YY
                 </div>
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />

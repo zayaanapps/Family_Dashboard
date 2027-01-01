@@ -1263,10 +1263,11 @@ function movePhotoFromTempToPicture(createdFile, pictureFolder, resolvedDate) {
   var destFolder = getOrCreateChildFolder(monthFolder, ddMmmYy);
 
   createdFile.moveTo(destFolder);
+  var picLabel = pictureFolder ? pictureFolder.getName() || 'Picture' : 'Picture';
 
   return {
     destFolder: destFolder,
-    folderPath: 'Picture › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy,
+    folderPath: picLabel + ' › ' + yyyy + ' › ' + mmmYy + ' › ' + ddMmmYy,
   };
 }
 

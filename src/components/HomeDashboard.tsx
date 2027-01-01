@@ -4,7 +4,6 @@ import {
   CalendarDays,
   CheckSquare,
   Files,
-  FolderSync,
   GitFork,
   Hourglass,
   Images,
@@ -28,7 +27,6 @@ interface HomeDashboardProps {
   onSelectTab: (tab: NavTab) => void;
   onOpenDrive: () => void;
   onOpenZayaanGallery: () => void;
-  onOpenRearrangePhotos: () => void;
 }
 
 export function HomeDashboard({
@@ -37,7 +35,6 @@ export function HomeDashboard({
   onSelectTab,
   onOpenDrive,
   onOpenZayaanGallery,
-  onOpenRearrangePhotos,
 }: HomeDashboardProps) {
   const {years, months, days} = calculateCalendarAge(BIRTH_DATE, now);
   const [showTree, setShowTree] = useState(false);
@@ -173,27 +170,6 @@ export function HomeDashboard({
             </span>
           </button>
         ))}
-
-        <button
-          type="button"
-          onClick={onOpenRearrangePhotos}
-          className="col-span-2 group flex min-h-[50px] items-center gap-2.5 rounded-2xl border border-[#cfa96e] border-b-[3px] border-b-[#b88f50] bg-gradient-to-b from-[#fffdf8] to-[#f8efe0] px-3.5 py-2 text-left text-[#6f4e22] shadow-[0_2px_6px_-2px_rgba(18,24,24,0.08)] transition-all duration-100 hover:-translate-y-0.5 active:translate-y-[2px] active:border-b active:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-          <span
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#d4a24c]/40 bg-[#fdf3e3] text-[#8a5724]"
-            aria-hidden="true"
-          >
-            <FolderSync className="h-[18px] w-[18px]" strokeWidth={2} />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-semibold leading-tight tracking-tight">
-              Rearrange Old Zayaan Photos
-            </span>
-            <span className="block truncate text-[11px] font-normal text-[#8a5724]/85">
-              Sort existing photos into Picture › YYYY › MMM-YY › DD-MMM-YY
-            </span>
-          </span>
-        </button>
       </section>
     </div>
   );

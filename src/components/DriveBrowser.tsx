@@ -14,7 +14,6 @@ import {
   Files,
   Folder,
   FolderOpen,
-  FolderSync,
   Images,
   LayoutGrid,
   List,
@@ -266,13 +265,11 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
 
 interface DriveBrowserProps {
   onOpenZayaanGallery?: () => void;
-  onOpenRearrangePhotos?: () => void;
   userEmail?: string | null;
 }
 
 export function DriveBrowser({
   onOpenZayaanGallery,
-  onOpenRearrangePhotos,
   userEmail,
 }: DriveBrowserProps = {}) {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -969,18 +966,6 @@ export function DriveBrowser({
               >
                 <Images className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Gallery</span>
-              </button>
-            )}
-            {onOpenRearrangePhotos && (
-              <button
-                type="button"
-                onClick={onOpenRearrangePhotos}
-                aria-label="Rearrange Zayaan photos"
-                title="Rearrange old photos"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#c4d0ce] border-b-2 border-b-[#aabbb8] bg-surface px-2 text-[11px] font-semibold text-accent transition-colors hover:border-accent/50 cursor-pointer"
-              >
-                <FolderSync className="h-3.5 w-3.5" />
-                <span>Sort</span>
               </button>
             )}
             <button
