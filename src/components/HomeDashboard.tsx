@@ -3,8 +3,8 @@ import {
   Cake,
   CalendarDays,
   CheckSquare,
+  Files,
   GitFork,
-  HardDrive,
   Hourglass,
   Images,
   LayoutGrid,
@@ -51,8 +51,8 @@ export function HomeDashboard({
     },
     {
       id: 'drive',
-      label: 'Family Drive',
-      icon: HardDrive,
+      label: 'Documents',
+      icon: Files,
       onClick: onOpenDrive,
     },
     {

@@ -932,7 +932,7 @@ export default function App() {
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-ink">Not signed in</p>
                     <p className="text-xs text-ink-muted">
-                      Login with Google to open Family Drive and Zayaan Photo Gallery.
+                      Login with Google to open Documents and Zayaan Photo Gallery.
                     </p>
                   </div>
                 </div>
@@ -1014,7 +1014,7 @@ export default function App() {
         <div className="space-y-4">
           <p className="text-xs leading-relaxed text-ink-muted">
             Are you sure you want to log out of Google? You will need to sign in again
-            to access Family Drive files and Zayaan Photo Gallery.
+            to access Documents and Zayaan Photo Gallery.
           </p>
           <div className="grid grid-cols-2 gap-2.5">
             <button

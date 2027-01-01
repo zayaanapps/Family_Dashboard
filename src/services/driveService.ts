@@ -301,7 +301,7 @@ export async function discoverFolderChoices(
   signal?: AbortSignal,
 ): Promise<{bestMatch: FolderChoice | null; folders: FolderChoice[]; rootName: string}> {
   const [rootName, topItems] = await Promise.all([
-    getFolderName(token, rootFolderId).catch(() => 'Family Drive'),
+    getFolderName(token, rootFolderId).catch(() => 'Documents'),
     listFolderContents(token, rootFolderId, signal),
   ]);
 

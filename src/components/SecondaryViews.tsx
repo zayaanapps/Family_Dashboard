@@ -2,7 +2,7 @@ import {
   CalendarHeart,
   Check,
   ChevronRight,
-  HardDrive,
+  Files,
   Images,
   MapPin,
   Megaphone,
@@ -554,13 +554,13 @@ export function MoreView({
               onClick={onOpenDrive}
               className="flex w-full min-h-[54px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
             >
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                <HardDrive className="h-4 w-4" />
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-accent/20 bg-accent-soft text-accent">
+                <Files className="h-4 w-4" />
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-ink">Family Drive</div>
+                <div className="text-sm font-semibold text-ink">Documents</div>
                 <div className="text-xs text-ink-muted">
-                  Original quality PDFs, photos &amp; shared files
+                  PDFs, records &amp; shared files
                 </div>
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
