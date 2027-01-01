@@ -2,35 +2,13 @@ import {Download, Smartphone, X} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useBackHandler} from '../utils/backNavigation';
 import {
-  APK_LATEST_RELEASE_URL,
-  formatApkSize,
-  isAndroidWebBrowser,
-} from '../utils/platform';
+  DEFAULT_APK_INFO,
+  fetchLatestApkInfo,
+  type LatestApkInfo,
+} from '../utils/latestApk';
+import {formatApkSize, isAndroidWebBrowser} from '../utils/platform';
 
 const DISMISSED_KEY = 'zayaan_android_apk_prompt_dismissed';
-
-interface LatestApkInfo {
-  tagName: string;
-  version: string;
-  downloadUrl: string;
-  apkSizeBytes: number;
-}
-
-function isSafeGithubUrl(url: unknown): url is string {
-  if (typeof url !== 'string') return false;
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === 'https:' &&
-      (parsed.hostname === 'github.com' ||
-        parsed.hostname === 'objects.githubusercontent.com' ||
-        parsed.hostname.endsWith('.github.com') ||
-        parsed.hostname.endsWith('.githubusercontent.com'))
-    );
-  } catch {
-    return false;
-  }
-}
 
 function readDismissed(): {tag: string; at: number} | null {
   try {
@@ -58,12 +36,7 @@ export function AndroidApkBanner() {
   const isAndroidWeb = isAndroidWebBrowser();
   const [visible, setVisible] = useState(false);
   const [shown, setShown] = useState(false);
-  const [apkInfo, setApkInfo] = useState<LatestApkInfo>({
-    tagName: '',
-    version: '',
-    downloadUrl: APK_LATEST_RELEASE_URL,
-    apkSizeBytes: 0,
-  });
+  const [apkInfo, setApkInfo] = useState<LatestApkInfo>(DEFAULT_APK_INFO);
   const exitTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -79,41 +52,7 @@ export function AndroidApkBanner() {
 
     let active = true;
     const load = async () => {
-      let resolved: LatestApkInfo = {
-        tagName: '',
-        version: '',
-        downloadUrl: APK_LATEST_RELEASE_URL,
-        apkSizeBytes: 0,
-      };
-
-      try {
-        const res = await fetch(`${import.meta.env.BASE_URL}latest-apk.json?t=${Date.now()}`, {
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            tagName?: unknown;
-            downloadUrl?: unknown;
-            htmlUrl?: unknown;
-            apkSizeBytes?: unknown;
-          };
-          const tag = typeof data.tagName === 'string' ? data.tagName.trim() : '';
-          const version = tag.match(/(\d+(?:\.\d+)*)/)?.[1] ?? tag;
-          const url = isSafeGithubUrl(data.downloadUrl)
-            ? data.downloadUrl
-            : isSafeGithubUrl(data.htmlUrl)
-              ? data.htmlUrl
-              : APK_LATEST_RELEASE_URL;
-          resolved = {
-            tagName: tag,
-            version,
-            downloadUrl: url,
-            apkSizeBytes: typeof data.apkSizeBytes === 'number' ? data.apkSizeBytes : 0,
-          };
-        }
-      } catch {
-        // Keep safe fallback link to the latest release page.
-      }
+      const resolved = await fetchLatestApkInfo();
 
       if (!active) return;
 

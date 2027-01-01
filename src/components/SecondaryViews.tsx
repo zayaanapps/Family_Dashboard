@@ -19,7 +19,7 @@ import {computeEventTiming} from '../hooks/useFamilyState';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import type {EventItem, FamilyMember, FamilyState, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
-import {AppUpdateCard} from './ApkFeaturesSection';
+import {AppDownloadCard, AppUpdateCard} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
 import {FamilyTree} from './FamilyTree';
 
@@ -605,11 +605,12 @@ export function MoreView({
         </ul>
       </section>
 
-      {isApk && (
-        <section className="rounded-2xl border border-line bg-surface p-3.5">
-          <AppUpdateCard appUpdate={appUpdate} />
-        </section>
-      )}
+      <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold text-ink">Android App</h2>
+        </div>
+        {isApk ? <AppUpdateCard appUpdate={appUpdate} /> : <AppDownloadCard />}
+      </section>
 
       <section className="rounded-2xl border border-line bg-surface p-3.5 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
