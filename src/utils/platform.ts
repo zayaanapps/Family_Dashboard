@@ -7,7 +7,7 @@ export const APK_LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GITHUB
 export const LIVE_WEB_APP_URL =
   'https://zayaanapps.github.io/Family_Dashboard/';
 
-export const APK_VERSION_LABEL = '1.0.0';
+export const APK_VERSION_LABEL = '1.0.24';
 
 /**
  * Returns true when running inside the Capacitor Android WebView APK.

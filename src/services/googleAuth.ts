@@ -16,6 +16,12 @@ export interface GoogleAccountProfile {
   photoURL: string | null;
 }
 
+export interface GoogleAuthSnapshot {
+  isChecking: boolean;
+  user: GoogleAccountProfile | null;
+  token: string | null;
+}
+
 interface NativeGoogleAuthResult {
   email?: string;
   displayName?: string;
@@ -63,7 +69,26 @@ provider.setCustomParameters({
 
 let isSigningIn = false;
 // Keep OAuth access token strictly in memory — never persist in localStorage/sessionStorage.
-let cachedAccessToken: string | null = null;
+let authSnapshot: GoogleAuthSnapshot = {
+  isChecking: true,
+  user: null,
+  token: null,
+};
+
+type SnapshotListener = (snapshot: GoogleAuthSnapshot) => void;
+const listeners = new Set<SnapshotListener>();
+let runtimeInitialized = false;
+
+function notifyListeners() {
+  for (const listener of listeners) {
+    listener(authSnapshot);
+  }
+}
+
+function setAuthSnapshot(next: GoogleAuthSnapshot) {
+  authSnapshot = next;
+  notifyListeners();
+}
 
 function toProfileFromUser(user: User): GoogleAccountProfile {
   return {
@@ -73,54 +98,80 @@ function toProfileFromUser(user: User): GoogleAccountProfile {
   };
 }
 
-export function initGoogleAuth(
-  onAuthSuccess?: (user: GoogleAccountProfile, token: string) => void,
-  onAuthFailure?: () => void,
-) {
+function ensureRuntimeInitialized() {
+  if (runtimeInitialized) return;
+  runtimeInitialized = true;
+
   const nativePlugin = getNativeGoogleAuthPlugin();
   if (nativePlugin) {
-    let active = true;
     const restore = async () => {
       try {
         if (!nativePlugin.getLastAccount) {
-          if (active) onAuthFailure?.();
+          setAuthSnapshot({isChecking: false, user: null, token: null});
           return;
         }
         const res = await nativePlugin.getLastAccount();
-        if (!active) return;
         if (res?.accessToken) {
-          cachedAccessToken = res.accessToken;
-          onAuthSuccess?.(
-            {
+          setAuthSnapshot({
+            isChecking: false,
+            user: {
               email: res.email || null,
               displayName: res.displayName || null,
               photoURL: res.photoUrl || null,
             },
-            res.accessToken,
-          );
+            token: res.accessToken,
+          });
         } else {
-          onAuthFailure?.();
+          setAuthSnapshot({isChecking: false, user: null, token: null});
         }
       } catch {
-        if (active) onAuthFailure?.();
+        setAuthSnapshot({isChecking: false, user: null, token: null});
       }
     };
     void restore();
-    return () => {
-      active = false;
-    };
+    return;
   }
 
-  return onAuthStateChanged(auth, (user: User | null) => {
+  onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(toProfileFromUser(user), cachedAccessToken);
+      if (authSnapshot.token) {
+        setAuthSnapshot({
+          isChecking: false,
+          user: toProfileFromUser(user),
+          token: authSnapshot.token,
+        });
       } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.();
+        setAuthSnapshot({isChecking: false, user: null, token: null});
       }
+    } else if (!isSigningIn) {
+      setAuthSnapshot({isChecking: false, user: null, token: null});
+    }
+  });
+}
+
+export function getGoogleAuthSnapshot(): GoogleAuthSnapshot {
+  ensureRuntimeInitialized();
+  return authSnapshot;
+}
+
+export function subscribeGoogleAuth(listener: SnapshotListener): () => void {
+  ensureRuntimeInitialized();
+  listeners.add(listener);
+  listener(authSnapshot);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function initGoogleAuth(
+  onAuthSuccess?: (user: GoogleAccountProfile, token: string) => void,
+  onAuthFailure?: () => void,
+) {
+  return subscribeGoogleAuth((snap) => {
+    if (snap.isChecking) return;
+    if (snap.user && snap.token) {
+      onAuthSuccess?.(snap.user, snap.token);
     } else {
-      cachedAccessToken = null;
       onAuthFailure?.();
     }
   });
@@ -138,14 +189,19 @@ export async function googleSignIn(): Promise<{
       if (!res?.accessToken) {
         throw new Error('Could not obtain a Google Drive access token.');
       }
-      cachedAccessToken = res.accessToken;
+      const user: GoogleAccountProfile = {
+        email: res.email || null,
+        displayName: res.displayName || null,
+        photoURL: res.photoUrl || null,
+      };
+      setAuthSnapshot({
+        isChecking: false,
+        user,
+        token: res.accessToken,
+      });
       return {
-        user: {
-          email: res.email || null,
-          displayName: res.displayName || null,
-          photoURL: res.photoUrl || null,
-        },
-        accessToken: cachedAccessToken,
+        user,
+        accessToken: res.accessToken,
       };
     } finally {
       isSigningIn = false;
@@ -159,10 +215,15 @@ export async function googleSignIn(): Promise<{
     if (!credential?.accessToken) {
       throw new Error('Could not obtain a Google Drive access token.');
     }
-    cachedAccessToken = credential.accessToken;
+    const user = toProfileFromUser(result.user);
+    setAuthSnapshot({
+      isChecking: false,
+      user,
+      token: credential.accessToken,
+    });
     return {
-      user: toProfileFromUser(result.user),
-      accessToken: cachedAccessToken,
+      user,
+      accessToken: credential.accessToken,
     };
   } finally {
     isSigningIn = false;
@@ -170,19 +231,55 @@ export async function googleSignIn(): Promise<{
 }
 
 export function getAccessToken(): string | null {
-  return cachedAccessToken;
+  return authSnapshot.token;
 }
 
 export function clearAccessToken(): void {
-  cachedAccessToken = null;
+  setAuthSnapshot({
+    isChecking: false,
+    user: null,
+    token: null,
+  });
 }
 
 export async function googleSignOut(): Promise<void> {
-  cachedAccessToken = null;
   const nativePlugin = getNativeGoogleAuthPlugin();
-  if (nativePlugin) {
-    await nativePlugin.signOut();
-    return;
+  try {
+    if (nativePlugin) {
+      await nativePlugin.signOut();
+    } else {
+      await auth.signOut();
+    }
+  } finally {
+    setAuthSnapshot({
+      isChecking: false,
+      user: null,
+      token: null,
+    });
   }
-  await auth.signOut();
+}
+
+export function formatGoogleSignInError(err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as {code: unknown}).code)
+      : '';
+  const message = err instanceof Error ? err.message : '';
+
+  if (code === 'DEVELOPER_ERROR') {
+    return 'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → family-dashboard-a11bb → Project settings.';
+  }
+  if (code === 'SIGN_IN_CANCELLED') {
+    return 'Sign-in was cancelled.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `Add "${window.location.hostname}" under Firebase Console → family-dashboard-a11bb → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Enable Google under Firebase Console → family-dashboard-a11bb → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up was blocked. Allow pop-ups for this site and try again.';
+  }
+  return message || 'Sign-in was cancelled or blocked. Please try again.';
 }

@@ -23,7 +23,7 @@ export function BottomNav({activeTab, pendingCount, onSelect}: BottomNavProps) {
   return (
     <nav
       aria-label="Primary navigation"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 backdrop-blur-md pb-safe lg:left-56"
+      className="mx-auto mt-2 mb-3 w-[calc(100%-1.5rem)] max-w-2xl rounded-2xl border border-line bg-surface px-1 pb-safe lg:hidden"
     >
       <div className="mx-auto grid h-[52px] max-w-2xl grid-cols-5 items-center px-1">
         {NAV_ITEMS.map(({id, label, icon: Icon}) => {

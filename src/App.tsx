@@ -1,11 +1,11 @@
 import {
-  ArrowLeft,
   Check,
   Images,
   LogOut,
   MapPin,
   Plus,
   Trash2,
+  User,
 } from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
@@ -13,6 +13,7 @@ import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
 import {DriveBrowser} from './components/DriveBrowser';
+import {GoogleSignInButton} from './components/GoogleSignInButton';
 import {HomeDashboard} from './components/HomeDashboard';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {CalendarView, FamilyView, MoreView, TasksView} from './components/SecondaryViews';
@@ -21,22 +22,14 @@ import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGaller
 import {getNextPrayer, PRAYER_TIMES} from './data/seed';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
+import {useGoogleAuth} from './hooks/useGoogleAuth';
 import {
-  getAccessToken,
+  formatGoogleSignInError,
+  googleSignIn,
   googleSignOut,
-  initGoogleAuth,
-  type GoogleAccountProfile,
 } from './services/googleAuth';
 import type {FamilyMember, NavTab, QuickModule} from './types';
 import {isNativeAndroidApk} from './utils/platform';
-
-const TAB_TITLES: Record<NavTab, string> = {
-  home: "Zayaan's Dashboard",
-  family: 'Family',
-  tasks: 'Tasks',
-  calendar: 'Calendar',
-  more: 'More',
-};
 
 declare global {
   interface Window {
@@ -73,11 +66,18 @@ export default function App() {
 
   const isApk = isNativeAndroidApk();
   const appUpdate = useAppUpdate();
+  const googleAuth = useGoogleAuth();
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [driveSection, setDriveSection] = useState<'none' | 'drive' | 'gallery'>('none');
   const [openModule, setOpenModule] = useState<QuickModule | null>(null);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
+  const [showProfileSheet, setShowProfileSheet] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [isGoogleLoggingIn, setIsGoogleLoggingIn] = useState(false);
+  const [isGoogleLoggingOut, setIsGoogleLoggingOut] = useState(false);
+  const [googleAuthNotice, setGoogleAuthNotice] = useState<string | null>(null);
+  const [profilePhotoError, setProfilePhotoError] = useState(false);
 
   const [shoppingDraft, setShoppingDraft] = useState('');
   const [shoppingQty, setShoppingQty] = useState('');
@@ -88,8 +88,6 @@ export default function App() {
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
   const [memberNoteDraft, setMemberNoteDraft] = useState('');
-  const [googleUser, setGoogleUser] = useState<GoogleAccountProfile | null>(null);
-  const [isGoogleSignedIn, setIsGoogleSignedIn] = useState(false);
   const [authSessionVersion, setAuthSessionVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
 
@@ -99,34 +97,48 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = initGoogleAuth(
-      (signedInUser) => {
-        setGoogleUser(signedInUser);
-        setIsGoogleSignedIn(true);
-      },
-      () => {
-        setGoogleUser(null);
-        setIsGoogleSignedIn(false);
-      },
-    );
-    return unsubscribe;
-  }, []);
-
-  useEffect(() => {
     setMemberNoteDraft(selectedMember?.note ?? '');
-    if (selectedMember) {
-      setIsGoogleSignedIn(Boolean(getAccessToken()));
-    }
   }, [selectedMember]);
 
-  const handleProfileLogout = async () => {
-    clearSessionGalleryCache();
-    await googleSignOut();
-    setGoogleUser(null);
-    setIsGoogleSignedIn(false);
-    setAuthSessionVersion((v) => v + 1);
-    setSelectedMember(null);
+  useEffect(() => {
+    setProfilePhotoError(false);
+  }, [googleAuth.user?.photoURL]);
+
+  const handleHeaderGoogleLogin = async () => {
+    setIsGoogleLoggingIn(true);
+    setGoogleAuthNotice(null);
+    try {
+      await googleSignIn();
+    } catch (err) {
+      setGoogleAuthNotice(formatGoogleSignInError(err));
+    } finally {
+      setIsGoogleLoggingIn(false);
+    }
   };
+
+  const handleConfirmLogout = async () => {
+    setIsGoogleLoggingOut(true);
+    try {
+      clearSessionGalleryCache();
+      await googleSignOut();
+      setGoogleAuthNotice(null);
+      setAuthSessionVersion((v) => v + 1);
+      setShowLogoutConfirm(false);
+      setShowProfileSheet(false);
+      setSelectedMember(null);
+    } finally {
+      setIsGoogleLoggingOut(false);
+    }
+  };
+
+  const googleInitials = (() => {
+    const source = googleAuth.user?.displayName || googleAuth.user?.email || 'G';
+    const parts = source.trim().split(/[\s.@_-]+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    return source.slice(0, 2).toUpperCase();
+  })();
 
   // Native Android back-button handler: close overlays first, step back to Home, then let Android ask to exit.
   useEffect(() => {
@@ -222,14 +234,11 @@ export default function App() {
     setDriveSection('gallery');
   };
 
-  const pageTitle =
-    driveSection === 'drive'
-      ? 'Family Drive'
-      : driveSection === 'gallery'
-        ? 'Zayaan Gallery'
-        : activeTab === 'home'
-          ? state.familyName
-          : TAB_TITLES[activeTab];
+  const goHome = () => {
+    setDriveSection('none');
+    setActiveTab('home');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
 
   const sortedEvents = state.events
     .map((ev) => ({
@@ -250,46 +259,76 @@ export default function App() {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Compact sticky top header (identical across every page) */}
+        {/* Only sticky element: compact top header (always keeps homepage look & returns home) */}
         <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur-md pt-safe">
           <div className="mx-auto flex h-12 max-w-5xl items-center justify-between gap-3 px-3 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {driveSection !== 'none' ? (
-                <button
-                  type="button"
-                  onClick={() => setDriveSection('none')}
-                  aria-label="Back to dashboard"
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                </button>
-              ) : (
-                <img
-                  src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
-                  alt=""
-                  className="h-7 w-7 shrink-0 rounded-lg lg:hidden"
-                  referrerPolicy="no-referrer"
-                />
-              )}
+            <button
+              type="button"
+              onClick={goHome}
+              aria-label={`${state.familyName} — Return to homepage`}
+              className="flex min-w-0 items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition-opacity hover:opacity-80 active:opacity-75 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <img
+                src={`${import.meta.env.BASE_URL}pwa-192x192.png`}
+                alt=""
+                className="h-7 w-7 shrink-0 rounded-lg lg:hidden"
+                referrerPolicy="no-referrer"
+              />
               <span className="truncate font-display text-[15px] font-semibold tracking-tight text-ink">
-                {pageTitle}
+                {state.familyName}
               </span>
-            </div>
+            </button>
 
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setSelectedMember(activeMember)}
-                aria-label={`Open profile for ${activeMember.name}`}
-                className="inline-flex h-10 min-w-[40px] items-center justify-center rounded-full transition-transform active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                onClick={() => {
+                  setGoogleAuthNotice(null);
+                  setShowProfileSheet(true);
+                }}
+                aria-label={
+                  googleAuth.isSignedIn
+                    ? `Google profile: ${googleAuth.user?.displayName || googleAuth.user?.email || 'Signed in'}`
+                    : 'Profile & Login with Google'
+                }
+                title={
+                  googleAuth.isSignedIn
+                    ? googleAuth.user?.email || 'Google Account'
+                    : 'Login with Google'
+                }
+                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full transition-transform active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <Avatar member={activeMember} size="sm" />
+                {googleAuth.isSignedIn ? (
+                  <>
+                    {googleAuth.user?.photoURL && !profilePhotoError ? (
+                      <img
+                        src={googleAuth.user.photoURL}
+                        alt={googleAuth.user.displayName || 'Profile'}
+                        onError={() => setProfilePhotoError(true)}
+                        referrerPolicy="no-referrer"
+                        className="h-8 w-8 rounded-full border border-line object-cover"
+                      />
+                    ) : (
+                      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-accent/35 bg-accent-soft text-[11px] font-semibold text-accent">
+                        {googleInitials}
+                      </span>
+                    )}
+                    <span
+                      className="absolute right-1 bottom-1 h-2.5 w-2.5 rounded-full bg-[#287a46] ring-2 ring-surface"
+                      aria-hidden="true"
+                    />
+                  </>
+                ) : (
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface-muted text-ink-muted transition-colors hover:border-accent/45 hover:text-ink">
+                    <User className="h-4 w-4" strokeWidth={2} />
+                  </span>
+                )}
               </button>
             </div>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-[calc(68px+env(safe-area-inset-bottom,0px))] sm:px-5 lg:pt-4">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 pt-2.5 pb-3 sm:px-5 lg:pt-4">
           {driveSection === 'drive' ? (
             <DriveBrowser key={authSessionVersion} onOpenZayaanGallery={openZayaanGallery} />
           ) : driveSection === 'gallery' ? (
@@ -734,16 +773,16 @@ export default function App() {
               )}
             </div>
 
-            {selectedMember.id === state.activeMemberId && isGoogleSignedIn && (
+            {selectedMember.id === state.activeMemberId && googleAuth.isSignedIn && (
               <div className="border-t border-line-subtle pt-3 space-y-2">
-                {googleUser?.email && (
+                {googleAuth.user?.email && (
                   <p className="truncate text-center text-[11px] text-ink-soft">
-                    Signed in as {googleUser.email}
+                    Signed in as {googleAuth.user.email}
                   </p>
                 )}
                 <button
                   type="button"
-                  onClick={() => void handleProfileLogout()}
+                  onClick={() => setShowLogoutConfirm(true)}
                   className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#e7c4bc] bg-[#fdf2f0] px-4 py-2 text-sm font-semibold text-[#9b3d2b] transition-colors hover:bg-[#fae4e0] cursor-pointer"
                 >
                   <LogOut className="h-4 w-4" />
@@ -753,6 +792,178 @@ export default function App() {
             )}
           </div>
         )}
+      </BottomSheet>
+
+      {/* Top-right Profile & Google Account Sheet */}
+      <BottomSheet
+        open={showProfileSheet}
+        title="Profile"
+        subtitle={
+          googleAuth.isSignedIn
+            ? googleAuth.user?.email || 'Google account connected'
+            : 'Google Account'
+        }
+        onClose={() => setShowProfileSheet(false)}
+      >
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-line bg-canvas/70 p-3.5">
+            {googleAuth.isSignedIn ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-3">
+                  {googleAuth.user?.photoURL && !profilePhotoError ? (
+                    <img
+                      src={googleAuth.user.photoURL}
+                      alt={googleAuth.user.displayName || 'Google Profile'}
+                      onError={() => setProfilePhotoError(true)}
+                      referrerPolicy="no-referrer"
+                      className="h-11 w-11 shrink-0 rounded-full border border-line object-cover"
+                    />
+                  ) : (
+                    <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-accent/35 bg-accent-soft text-sm font-semibold text-accent">
+                      {googleInitials}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-ink">
+                      {googleAuth.user?.displayName || 'Google Account'}
+                    </p>
+                    {googleAuth.user?.email && (
+                      <p className="truncate text-xs text-ink-muted">
+                        {googleAuth.user.email}
+                      </p>
+                    )}
+                    <p className="mt-0.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-[#287a46]">
+                      <span
+                        className="h-1.5 w-1.5 rounded-full bg-[#287a46]"
+                        aria-hidden="true"
+                      />
+                      Connected to Google Drive
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowLogoutConfirm(true)}
+                  className="flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#e7c4bc] bg-[#fdf2f0] px-4 py-2 text-xs font-semibold text-[#9b3d2b] transition-colors hover:bg-[#fae4e0] cursor-pointer"
+                >
+                  <LogOut className="h-4 w-4" />
+                  <span>Logout</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3 text-center">
+                <div className="flex items-center gap-3 text-left">
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-muted">
+                    <User className="h-5 w-5" strokeWidth={1.9} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-ink">Not signed in</p>
+                    <p className="text-xs text-ink-muted">
+                      Login with Google to open Family Drive and Zayaan Photo Gallery.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex justify-center">
+                  <GoogleSignInButton
+                    onClick={() => void handleHeaderGoogleLogin()}
+                    disabled={isGoogleLoggingIn || googleAuth.isChecking}
+                    label={
+                      googleAuth.isChecking
+                        ? 'Checking account…'
+                        : isGoogleLoggingIn
+                          ? 'Connecting…'
+                          : 'Login with Google'
+                    }
+                  />
+                </div>
+
+                {googleAuthNotice && (
+                  <p className="text-xs text-[#9b3d2b]" role="alert">
+                    {googleAuthNotice}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-line-subtle pt-3">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-semibold text-ink-muted">
+                Active Family Profile
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileSheet(false);
+                  setSelectedMember(activeMember);
+                }}
+                className="text-xs font-medium text-accent hover:underline cursor-pointer"
+              >
+                Details &amp; notes
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {state.members.map((member) => {
+                const isActive = member.id === activeMember.id;
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    onClick={() => setActiveMember(member.id)}
+                    className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2 text-center transition-colors cursor-pointer ${
+                      isActive
+                        ? 'border-accent bg-accent-soft/60 text-accent'
+                        : 'border-line bg-canvas/50 text-ink-muted hover:bg-surface-muted'
+                    }`}
+                  >
+                    <Avatar member={member} size="sm" active={isActive} />
+                    <span className="w-full truncate text-[11px] font-medium">
+                      {member.name}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Logout Confirmation Sheet */}
+      <BottomSheet
+        open={showLogoutConfirm}
+        title="Confirm Logout"
+        subtitle={googleAuth.user?.email || 'Google Account'}
+        onClose={() => {
+          if (!isGoogleLoggingOut) setShowLogoutConfirm(false);
+        }}
+      >
+        <div className="space-y-4">
+          <p className="text-xs leading-relaxed text-ink-muted">
+            Are you sure you want to log out of Google? You will need to sign in again
+            to access Family Drive files and Zayaan Photo Gallery.
+          </p>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={isGoogleLoggingOut}
+              onClick={() => setShowLogoutConfirm(false)}
+              className="min-h-[44px] rounded-xl border border-line bg-canvas px-4 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-50 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isGoogleLoggingOut}
+              onClick={() => void handleConfirmLogout()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#9b3d2b] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#843122] disabled:opacity-60 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{isGoogleLoggingOut ? 'Logging out…' : 'Yes, logout'}</span>
+            </button>
+          </div>
+        </div>
       </BottomSheet>
 
       {/* Self-update prompt shown only inside Android APK */}

@@ -9,7 +9,7 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="fixed bottom-[calc(64px+env(safe-area-inset-bottom,0px))] left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-ink px-3.5 py-2 text-xs font-medium text-white shadow-md lg:left-auto lg:right-4 lg:translate-x-0"
+      className="fixed bottom-4 pb-safe left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-ink px-3.5 py-2 text-xs font-medium text-white shadow-md lg:left-auto lg:right-4 lg:translate-x-0"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
       <span className="whitespace-nowrap">Offline mode · Using saved data</span>
