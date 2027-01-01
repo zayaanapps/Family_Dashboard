@@ -1,9 +1,14 @@
 {
-  "tagName": "v1.0.30",
-  "name": "Zayaan v1.0.30",
-  "body": "Installable Android APK built automatically on **2027-01-01 22:35 UTC**.\n\n- Latest change: feat(adhan): add native Android Adhan alarm and prayer times module\n- Package ID: `com.zayaanapps.familydashboard`\n- Signing: Signed Release (`27:50:9D:2A:EC:F7:19:6A:C2:87:39:12:20:01:39:10:17:10:CE:6D`)\n- Download `Family-Dashboard.apk` below to install or update.\n",
-  "publishedAt": "2027-01-01T22:36:53Z",
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.30",
-  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.30/Family-Dashboard.apk",
-  "apkSizeBytes": 15093055
+  "tagName": "v1.0.31",
+  "version": "1.0.31",
+  "name": "Zayaan v1.0.31",
+  "body": "feat: integrate Google Tasks view and enhance Adhan alarm services",
+  "notes": [
+    "feat: integrate Google Tasks view and enhance Adhan alarm services",
+    "Package ID: com.zayaanapps.familydashboard"
+  ],
+  "publishedAt": "2027-01-01T22:49:38.720Z",
+  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.31/Family-Dashboard.apk",
+  "apkSizeBytes": 15102878,
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.31"
 }
