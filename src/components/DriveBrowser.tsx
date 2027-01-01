@@ -86,72 +86,72 @@ function getFileVisual(category: DriveFileCategory) {
       return {
         Icon: Folder,
         badge: 'DIR',
-        tileClass: 'bg-[#fdf3e3] text-[#b46a14]',
-        surfaceClass: 'bg-[#fdf6ea]',
+        tileClass: 'bg-[#fdf3e3] text-[#b46a14] border-[#ebd5b3]',
+        surfaceClass: 'bg-gradient-to-br from-[#fffaf0] to-[#f9ebd2]',
         label: 'Folder',
       };
     case 'pdf':
       return {
         Icon: FileText,
         badge: 'PDF',
-        tileClass: 'bg-[#fcecef] text-[#be2c4a]',
-        surfaceClass: 'bg-[#fdf2f4]',
+        tileClass: 'bg-[#fcecef] text-[#be2c4a] border-[#f2c8d1]',
+        surfaceClass: 'bg-gradient-to-br from-[#fff7f8] to-[#fbe7eb]',
         label: 'PDF',
       };
     case 'image':
       return {
         Icon: FileImage,
         badge: 'IMG',
-        tileClass: 'bg-[#eaf5ec] text-[#287a46]',
-        surfaceClass: 'bg-[#f1f9f3]',
+        tileClass: 'bg-[#eaf5ec] text-[#287a46] border-[#c4e3cb]',
+        surfaceClass: 'bg-gradient-to-br from-[#f6fcf7] to-[#e6f5ea]',
         label: 'Image',
       };
     case 'video':
       return {
         Icon: FileVideo,
         badge: 'VID',
-        tileClass: 'bg-[#e8f1fb] text-[#2060a8]',
-        surfaceClass: 'bg-[#f0f6fd]',
+        tileClass: 'bg-[#e8f1fb] text-[#2060a8] border-[#c5dbf3]',
+        surfaceClass: 'bg-gradient-to-br from-[#f4f9ff] to-[#e4effc]',
         label: 'Video',
       };
     case 'audio':
       return {
         Icon: FileAudio,
         badge: 'AUD',
-        tileClass: 'bg-[#e6f5f3] text-[#0f766e]',
-        surfaceClass: 'bg-[#eef8f6]',
+        tileClass: 'bg-[#e6f5f3] text-[#0f766e] border-[#bde2dd]',
+        surfaceClass: 'bg-gradient-to-br from-[#f3fbfa] to-[#e1f4f1]',
         label: 'Audio',
       };
     case 'sheet':
       return {
         Icon: FileSpreadsheet,
         badge: 'XLS',
-        tileClass: 'bg-[#e8f5ec] text-[#1f6e43]',
-        surfaceClass: 'bg-[#f0f8f3]',
+        tileClass: 'bg-[#e8f5ec] text-[#1f6e43] border-[#c2e2cc]',
+        surfaceClass: 'bg-gradient-to-br from-[#f4fbf6] to-[#e3f3e8]',
         label: 'Sheet',
       };
     case 'slide':
       return {
         Icon: Presentation,
         badge: 'PPT',
-        tileClass: 'bg-[#fef2e6] text-[#c05e12]',
-        surfaceClass: 'bg-[#fef7ef]',
+        tileClass: 'bg-[#fef2e6] text-[#c05e12] border-[#f4d4b8]',
+        surfaceClass: 'bg-gradient-to-br from-[#fff9f2] to-[#fdecd9]',
         label: 'Slides',
       };
     case 'doc':
       return {
         Icon: FileText,
         badge: 'DOC',
-        tileClass: 'bg-[#eaf0fb] text-[#2a54a6]',
-        surfaceClass: 'bg-[#f2f6fd]',
+        tileClass: 'bg-[#eaf0fb] text-[#2a54a6] border-[#c7d6f3]',
+        surfaceClass: 'bg-gradient-to-br from-[#f5f8ff] to-[#e5edfc]',
         label: 'Document',
       };
     default:
       return {
         Icon: File,
         badge: 'FILE',
-        tileClass: 'bg-[#eef1f2] text-[#4c5b63]',
-        surfaceClass: 'bg-[#f4f6f7]',
+        tileClass: 'bg-[#eef1f2] text-[#4c5b63] border-[#d7dde0]',
+        surfaceClass: 'bg-gradient-to-br from-[#f8f9fa] to-[#ebeff0]',
         label: 'File',
       };
   }
@@ -197,14 +197,14 @@ function DriveThumbnail({src, alt, Icon, tileClass, variant}: DriveThumbnailProp
   if (variant === 'grid') {
     return (
       <span
-        className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl shadow-xs ${tileClass}`}
+        className={`inline-flex h-11 w-11 items-center justify-center rounded-xl border shadow-xs transition-transform duration-150 group-hover:scale-105 ${tileClass}`}
       >
-        <Icon className="h-6 w-6" strokeWidth={1.9} />
+        <Icon className="h-5 w-5" strokeWidth={1.9} />
       </span>
     );
   }
 
-  return <Icon className="h-5 w-5" strokeWidth={1.9} />;
+  return <Icon className="h-4 w-4" strokeWidth={1.9} />;
 }
 
 interface DriveBrowserProps {
@@ -562,10 +562,25 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
   if (needsAuth) {
     return (
       <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xs">
-        <div className="bg-gradient-to-b from-accent-soft/45 to-surface px-5 py-6 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-accent/25 bg-surface text-accent shadow-2xs">
-            <Files className="h-5 w-5" strokeWidth={1.9} />
+        <div className="bg-gradient-to-br from-[#e6f3f1] via-surface to-[#fcf6eb] px-5 py-7 text-center">
+          <div className="relative mx-auto flex h-14 w-24 items-center justify-center">
+            <span
+              className="absolute left-1 inline-flex h-9 w-9 -rotate-12 items-center justify-center rounded-xl border border-[#ebd5b3] bg-[#fdf3e3] text-[#b46a14] shadow-2xs"
+              aria-hidden="true"
+            >
+              <Folder className="h-4 w-4" strokeWidth={1.9} />
+            </span>
+            <span
+              className="absolute right-1 inline-flex h-9 w-9 rotate-12 items-center justify-center rounded-xl border border-[#f2c8d1] bg-[#fcecef] text-[#be2c4a] shadow-2xs"
+              aria-hidden="true"
+            >
+              <FileText className="h-4 w-4" strokeWidth={1.9} />
+            </span>
+            <span className="relative z-10 inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-accent/25 border-b-2 border-b-accent/35 bg-gradient-to-b from-[#f1faf8] to-[#dfefec] text-accent shadow-sm">
+              <Files className="h-6 w-6" strokeWidth={1.9} />
+            </span>
           </div>
+
           <h2 className="mt-3 font-display text-base font-bold tracking-tight text-ink">
             Documents
           </h2>
@@ -573,7 +588,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
             Sign in with Google to view PDFs, records, photos, and shared files in one place.
           </p>
 
-          <div className="mt-3.5 inline-flex flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-canvas/70 px-3 py-1.5 text-[11px] font-medium text-ink-muted">
+          <div className="mt-3.5 inline-flex flex-wrap items-center justify-center gap-2 rounded-xl border border-line bg-surface/85 px-3 py-1.5 text-[11px] font-medium text-ink-muted shadow-2xs">
             <span className="inline-flex items-center gap-1">
               <FileText className="h-3.5 w-3.5 text-[#be2c4a]" />
               PDFs
@@ -630,14 +645,23 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
     counts.media > 0 ? `${counts.media} media` : null,
   ].filter(Boolean);
 
+  const folderItems =
+    filter === 'all' ? filteredFiles.filter((f) => f.category === 'folder') : [];
+  const fileItems =
+    folderItems.length > 0
+      ? filteredFiles.filter((f) => f.category !== 'folder')
+      : filteredFiles;
+  const showSplitFolders = folderItems.length > 0 && fileItems.length > 0;
+  const gridItemsToRender = showSplitFolders ? fileItems : filteredFiles;
+
   return (
     <div className="space-y-2.5">
       {/* Compact minimal iconed bordered Documents header & controls */}
       <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xs">
-        <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-2 bg-gradient-to-br from-[#e7f4f2] via-surface to-[#fcf7ee] px-3 py-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <span
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent-soft text-accent"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent/25 border-b-2 border-b-accent/35 bg-gradient-to-b from-[#f1faf8] to-[#dfefec] text-accent shadow-2xs"
               aria-hidden="true"
             >
               <Files className="h-[18px] w-[18px]" strokeWidth={2} />
@@ -646,7 +670,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               <h2 className="truncate font-display text-sm font-bold tracking-tight text-ink">
                 {currentFolder.name}
               </h2>
-              <p className="truncate text-[11px] text-ink-soft tabular-nums">
+              <p className="truncate text-[11px] text-ink-muted tabular-nums">
                 {summaryParts.length > 0 ? summaryParts.join(' · ') : `${files.length} items`}
               </p>
             </div>
@@ -659,7 +683,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                 onClick={onOpenZayaanGallery}
                 aria-label="Open Zayaan Photo Gallery"
                 title="Zayaan Gallery"
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-canvas px-2 text-[11px] font-medium text-[#6f4e22] transition-colors hover:border-[#d5bfa3] hover:bg-[#f6efe5] cursor-pointer"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#e3d1b7] border-b-2 border-b-[#d2b895] bg-gradient-to-b from-[#fffdf8] to-[#f9efe0] px-2 text-[11px] font-semibold text-[#6f4e22] transition-colors hover:border-[#cfa978] cursor-pointer"
               >
                 <Images className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Gallery</span>
@@ -670,7 +694,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               onClick={() => handleChangeView(viewMode === 'grid' ? 'list' : 'grid')}
               aria-label={viewMode === 'grid' ? 'Switch to list view' : 'Switch to grid view'}
               title={viewMode === 'grid' ? 'List view' : 'Grid view'}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line border-b-2 border-b-[#cfd8d6] bg-surface text-ink-muted transition-colors hover:border-accent/35 hover:text-ink cursor-pointer"
             >
               {viewMode === 'grid' ? (
                 <List className="h-3.5 w-3.5" />
@@ -684,7 +708,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
               disabled={isLoading}
               aria-label="Refresh documents"
               title="Refresh"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line border-b-2 border-b-[#cfd8d6] bg-surface text-ink-muted transition-colors hover:border-accent/35 hover:text-ink cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -875,87 +899,152 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
           )}
         </section>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-          {filteredFiles.map((file) => {
-            const {Icon, tileClass, surfaceClass, label} = getFileVisual(file.category);
-            const sizeStr = formatFileSize(file.size);
-            const dateStr = file.modifiedTime
-              ? new Date(file.modifiedTime).toLocaleDateString(undefined, {
-                  day: 'numeric',
-                  month: 'short',
-                })
-              : '';
-            const isDownloading = downloadingId === file.id;
-
-            return (
-              <div
-                key={file.id}
-                className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface p-1.5 transition-all duration-150 hover:border-accent/45 hover:shadow-xs"
-              >
-                <button
-                  type="button"
-                  onClick={() => void handleOpenPreview(file)}
-                  className="flex flex-1 flex-col text-left cursor-pointer"
-                >
-                  <div
-                    className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg border border-line-subtle ${surfaceClass}`}
-                  >
-                    <DriveThumbnail
-                      src={file.category === 'image' ? file.thumbnailLink : undefined}
-                      alt={file.name}
-                      Icon={Icon}
-                      tileClass={tileClass}
-                      variant="grid"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={`absolute left-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md border border-line/70 shadow-2xs ${tileClass}`}
-                    >
-                      <Icon className="h-3.5 w-3.5" strokeWidth={2} />
-                    </span>
-                  </div>
-
-                  <div className="flex flex-1 flex-col justify-between px-1 pt-1.5 pb-0.5">
-                    <p className="line-clamp-1 text-xs font-semibold leading-snug text-ink">
-                      {file.name}
-                    </p>
-                    <p className="mt-0.5 truncate text-[10px] text-ink-soft tabular-nums">
-                      {file.category === 'folder' ? 'Open folder' : sizeStr || label}
-                      {dateStr && (
-                        <>
-                          <span className="mx-1" aria-hidden="true">·</span>
-                          {dateStr}
-                        </>
-                      )}
-                    </p>
-                  </div>
-                </button>
-
-                {file.category !== 'folder' && (
-                  <button
-                    type="button"
-                    onClick={() => void handleDownload(file)}
-                    disabled={isDownloading}
-                    aria-label={`Download ${file.name}`}
-                    title="Download"
-                    className="absolute right-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line/80 bg-surface/92 text-accent shadow-2xs backdrop-blur-xs transition-colors hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
-                  >
-                    {isDownloading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                )}
+        <div className="space-y-2.5">
+          {showSplitFolders && (
+            <section className="rounded-2xl border border-line bg-surface/80 p-2 shadow-2xs">
+              <div className="mb-1.5 flex items-center justify-between px-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                  <Folder className="h-3.5 w-3.5 text-[#b46a14]" strokeWidth={2.1} />
+                  <span>Folders</span>
+                </span>
+                <span className="text-[10px] font-medium text-ink-soft tabular-nums">
+                  {folderItems.length}
+                </span>
               </div>
-            );
-          })}
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {folderItems.map((folder) => (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => handleOpenFolder(folder)}
+                    className="group flex min-h-[46px] items-center gap-2 rounded-xl border border-[#e9d8bc] border-b-2 border-b-[#d7c099] bg-gradient-to-b from-[#fffdf8] to-[#fdf3e1] px-2.5 py-1.5 text-left transition-all duration-100 hover:-translate-y-0.5 hover:border-[#cfa86e] active:translate-y-[1px] cursor-pointer"
+                  >
+                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[#e8cfa5] bg-[#fcefd7] text-[#b46a14]">
+                      <Folder className="h-3.5 w-3.5" strokeWidth={2.1} />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">
+                      {folder.name}
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#b46a14]/70 transition-transform group-hover:translate-x-0.5" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="rounded-2xl border border-line bg-surface/80 p-2 shadow-2xs">
+            {showSplitFolders && (
+              <div className="mb-1.5 flex items-center justify-between px-1">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                  <Files className="h-3.5 w-3.5 text-accent" strokeWidth={2.1} />
+                  <span>Files</span>
+                </span>
+                <span className="text-[10px] font-medium text-ink-soft tabular-nums">
+                  {fileItems.length}
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+              {gridItemsToRender.map((file) => {
+                const {Icon, badge, tileClass, surfaceClass, label} = getFileVisual(file.category);
+                const sizeStr = formatFileSize(file.size);
+                const dateStr = file.modifiedTime
+                  ? new Date(file.modifiedTime).toLocaleDateString(undefined, {
+                      day: 'numeric',
+                      month: 'short',
+                    })
+                  : '';
+                const isDownloading = downloadingId === file.id;
+
+                return (
+                  <div
+                    key={file.id}
+                    className="group relative flex flex-col overflow-hidden rounded-xl border border-line border-b-[3px] border-b-[#cfd8d6] bg-gradient-to-b from-surface to-[#f7f9f9] p-1.5 shadow-[0_2px_6px_-2px_rgba(18,24,24,0.06)] transition-all duration-100 hover:-translate-y-0.5 hover:border-accent/40"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenPreview(file)}
+                      className="flex flex-1 flex-col text-left cursor-pointer"
+                    >
+                      <div
+                        className={`relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-lg border border-line-subtle ${surfaceClass}`}
+                      >
+                        <DriveThumbnail
+                          src={file.category === 'image' ? file.thumbnailLink : undefined}
+                          alt={file.name}
+                          Icon={Icon}
+                          tileClass={tileClass}
+                          variant="grid"
+                        />
+
+                        {file.category !== 'image' && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute right-0 top-0 h-4 w-4 rounded-bl-md border-b border-l border-line/60 bg-surface/85"
+                          />
+                        )}
+
+                        <span
+                          className={`absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9px] font-bold tracking-wide shadow-2xs ${tileClass}`}
+                        >
+                          <Icon className="h-2.5 w-2.5" strokeWidth={2.2} />
+                          <span>{badge}</span>
+                        </span>
+                      </div>
+
+                      <div
+                        className={`mt-1.5 flex items-center gap-1.5 pl-1 pb-0.5 ${
+                          file.category !== 'folder' ? 'pr-8' : 'pr-1'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-1 text-xs font-semibold leading-snug text-ink">
+                            {file.name}
+                          </p>
+                          <p className="mt-0.5 truncate text-[10px] text-ink-soft tabular-nums">
+                            {file.category === 'folder' ? 'Open folder' : sizeStr || label}
+                            {dateStr && (
+                              <>
+                                <span className="mx-1" aria-hidden="true">·</span>
+                                {dateStr}
+                              </>
+                            )}
+                          </p>
+                        </div>
+                        {file.category === 'folder' && (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
+                        )}
+                      </div>
+                    </button>
+
+                    {file.category !== 'folder' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownload(file)}
+                        disabled={isDownloading}
+                        aria-label={`Download ${file.name}`}
+                        title="Download"
+                        className="absolute bottom-2 right-2 inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-accent shadow-2xs transition-colors hover:border-accent hover:bg-accent hover:text-white cursor-pointer disabled:opacity-60"
+                      >
+                        {isDownloading ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Download className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         </div>
       ) : (
         <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xs">
           <ul className="divide-y divide-line-subtle">
             {filteredFiles.map((file) => {
-              const {Icon, tileClass, label} = getFileVisual(file.category);
+              const {Icon, badge, tileClass, label} = getFileVisual(file.category);
               const sizeStr = formatFileSize(file.size);
               const dateStr = file.modifiedTime
                 ? new Date(file.modifiedTime).toLocaleDateString(undefined, {
@@ -977,7 +1066,7 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                     className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
                   >
                     <span
-                      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line/60 ${tileClass}`}
+                      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border ${tileClass}`}
                     >
                       <DriveThumbnail
                         src={file.category === 'image' ? file.thumbnailLink : undefined}
@@ -988,8 +1077,15 @@ export function DriveBrowser({onOpenZayaanGallery}: DriveBrowserProps = {}) {
                       />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-semibold text-ink">
-                        {file.name}
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-[13px] font-semibold text-ink">
+                          {file.name}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded border px-1 py-px text-[9px] font-bold tracking-wide ${tileClass}`}
+                        >
+                          {badge}
+                        </span>
                       </span>
                       <span className="mt-0.5 block truncate text-[11px] text-ink-soft tabular-nums">
                         {label}
