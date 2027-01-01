@@ -23,6 +23,7 @@ export interface SyncFetchResult {
 
 export interface UploadResult {
   ok: true;
+  duplicate?: boolean;
   uploadedBy: string;
   tempFolderUsed?: boolean;
   dateSource?: string;

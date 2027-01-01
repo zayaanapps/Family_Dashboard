@@ -1301,6 +1301,153 @@ function resolveZayaanTempAndPictureIfPresent() {
   return resolveZayaanFolders(ROOT_FOLDER_ID);
 }
 
+function computeMd5HexGas(bytes) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, bytes);
+  var hex = '';
+  for (var i = 0; i < digest.length; i++) {
+    var b = digest[i];
+    if (b < 0) b += 256;
+    var s = b.toString(16);
+    if (s.length === 1) hex += '0';
+    hex += s;
+  }
+  return hex;
+}
+
+function queryDriveFilesV3Gas(q, fields) {
+  try {
+    var url =
+      'https://www.googleapis.com/drive/v3/files?q=' +
+      encodeURIComponent(q) +
+      '&fields=' +
+      encodeURIComponent(fields) +
+      '&pageSize=100&supportsAllDrives=true&includeItemsFromAllDrives=true';
+    var res = UrlFetchApp.fetch(url, {
+      headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()},
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) return [];
+    var data = JSON.parse(res.getContentText() || '{}');
+    return Array.isArray(data.files) ? data.files : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function isFileInsideFolderGas(fileId, targetFolderId, excludedFolderId) {
+  try {
+    var file = DriveApp.getFileById(fileId);
+    var visited = {};
+    var queue = [];
+    var pIter = file.getParents();
+    while (pIter.hasNext()) {
+      var p = pIter.next();
+      var pid = p.getId();
+      if (excludedFolderId && pid === excludedFolderId) return false;
+      queue.push(p);
+    }
+    var depth = 0;
+    while (queue.length > 0 && depth < 10) {
+      depth++;
+      var nextQueue = [];
+      for (var i = 0; i < queue.length; i++) {
+        var cur = queue[i];
+        var cid = cur.getId();
+        if (cid === targetFolderId) return true;
+        if (visited[cid]) continue;
+        visited[cid] = true;
+        var gp = cur.getParents();
+        while (gp.hasNext()) {
+          nextQueue.push(gp.next());
+        }
+      }
+      queue = nextQueue;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function findDuplicateZayaanPhotoGas(zFolders, destFolder, destPath, md5Hex, byteSize, fileName, excludeId) {
+  var fields =
+    'files(id,name,mimeType,size,md5Checksum,parents,createdTime,modifiedTime,webViewLink,imageMediaMetadata(time))';
+  var lowerName = String(fileName || '').trim().toLowerCase();
+
+  // 1. Check destination DD-MMM-YY folder (catches exact MD5 OR same name+size even for renamed/older photos)
+  var destEscaped = destFolder.getId().replace(/'/g, "\\'");
+  var destFiles = queryDriveFilesV3Gas("'" + destEscaped + "' in parents and trashed = false", fields);
+  for (var i = 0; i < destFiles.length; i++) {
+    var df = destFiles[i];
+    if (!df || df.id === excludeId) continue;
+    var sameMd5 = md5Hex && df.md5Checksum && String(df.md5Checksum).toLowerCase() === md5Hex;
+    var sameNameSize =
+      lowerName &&
+      String(df.name || '').trim().toLowerCase() === lowerName &&
+      Number(df.size) === byteSize;
+    if (sameMd5 || sameNameSize) {
+      return {file: df, folderId: destFolder.getId(), folderPath: destPath};
+    }
+  }
+
+  // 2. Check across Zayaan Picture folder using tagged MD5 property (catches renamed duplicates in any date folder)
+  var picId = zFolders.pictureFolder.getId();
+  var tempId = zFolders.tempFolder.getId();
+  if (md5Hex) {
+    var propFiles = queryDriveFilesV3Gas(
+      "appProperties has { key='zayaanMd5' and value='" + md5Hex + "' } and trashed = false",
+      fields,
+    );
+    for (var j = 0; j < propFiles.length; j++) {
+      var pf = propFiles[j];
+      if (!pf || pf.id === excludeId) continue;
+      if (isFileInsideFolderGas(pf.id, picId, tempId)) {
+        var pfParent = Array.isArray(pf.parents) && pf.parents[0] ? pf.parents[0] : picId;
+        return {file: pf, folderId: pfParent, folderPath: zFolders.pictureFolder.getName() || 'Pictures'};
+      }
+    }
+  }
+
+  // 3. Check older existing photos anywhere inside Picture with same name + exact MD5
+  if (lowerName && md5Hex) {
+    var escapedName = String(fileName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    var nameFiles = queryDriveFilesV3Gas(
+      "name = '" + escapedName + "' and mimeType contains 'image/' and trashed = false",
+      fields,
+    );
+    for (var k = 0; k < nameFiles.length; k++) {
+      var nf = nameFiles[k];
+      if (!nf || nf.id === excludeId) continue;
+      if (
+        nf.md5Checksum &&
+        String(nf.md5Checksum).toLowerCase() === md5Hex &&
+        isFileInsideFolderGas(nf.id, picId, tempId)
+      ) {
+        var nfParent = Array.isArray(nf.parents) && nf.parents[0] ? nf.parents[0] : picId;
+        return {file: nf, folderId: nfParent, folderPath: zFolders.pictureFolder.getName() || 'Pictures'};
+      }
+    }
+  }
+
+  return null;
+}
+
+function tagZayaanMd5PropertyGas(fileId, md5Hex) {
+  if (!fileId || !md5Hex) return;
+  try {
+    UrlFetchApp.fetch(
+      'https://www.googleapis.com/drive/v3/files/' +
+        encodeURIComponent(fileId) +
+        '?supportsAllDrives=true',
+      {
+        method: 'patch',
+        contentType: 'application/json',
+        headers: {Authorization: 'Bearer ' + ScriptApp.getOAuthToken()},
+        payload: JSON.stringify({appProperties: {zayaanMd5: md5Hex}}),
+        muteHttpExceptions: true,
+      },
+    );
+  } catch (ignore) {}
+}
+
 function handleUploadFile(email, body, isZayaanGalleryUpload) {
   var folderId = String(body.folderId || ROOT_FOLDER_ID).trim();
   if (!isFolderInsideRoot(folderId)) {
@@ -1342,10 +1489,59 @@ function handleUploadFile(email, body, isZayaanGalleryUpload) {
     // Step 2: Inspect image EXIF / Drive imageMediaMetadata / filename from uploaded photo
     resolvedDate = resolvePhotoDateFromTempFile(created, bytes, body);
 
-    // Step 3: Move from Temp into Picture > YYYY > MMM-YY > DD-MMM-YY
-    var moved = movePhotoFromTempToPicture(created, zFolders.pictureFolder, resolvedDate);
-    folder = moved.destFolder;
-    folderPath = moved.folderPath;
+    // Step 3: Resolve target Pictures > YYYY > MMM-YY > DD-MMM-YY folder & check for duplicates
+    var targetResolved = resolveTargetFolderGas(zFolders.pictureFolder, resolvedDate, true, {});
+    var md5Hex = computeMd5HexGas(bytes);
+    var duplicateMatch = findDuplicateZayaanPhotoGas(
+      zFolders,
+      targetResolved.folder,
+      targetResolved.folderPath,
+      md5Hex,
+      bytes.length,
+      fileName,
+      created.getId(),
+    );
+
+    if (duplicateMatch) {
+      try {
+        created.setTrashed(true);
+      } catch (ignore) {}
+
+      var dupFile = duplicateMatch.file;
+      var dupEntry = {
+        id: dupFile.id,
+        name: dupFile.name || fileName,
+        mimeType: dupFile.mimeType || mimeType,
+        size: String(dupFile.size || bytes.length),
+        createdTime: dupFile.createdTime || undefined,
+        modifiedTime: dupFile.modifiedTime || undefined,
+        webViewLink: dupFile.webViewLink || undefined,
+        folderPath: duplicateMatch.folderPath,
+      };
+      if (dupFile.imageMediaMetadata && dupFile.imageMediaMetadata.time) {
+        dupEntry.imageMediaMetadata = {time: dupFile.imageMediaMetadata.time};
+      }
+      if (String(dupEntry.mimeType || '').indexOf('image/') === 0) {
+        dupEntry.thumbnailLink = 'apps-script://thumb/' + dupFile.id;
+      }
+
+      return {
+        ok: true,
+        duplicate: true,
+        uploadedBy: email,
+        tempFolderUsed: true,
+        dateSource: resolvedDate ? resolvedDate.sourceLabel : '',
+        capturedTimeIso: resolvedDate ? resolvedDate.timeIso : '',
+        folderId: duplicateMatch.folderId,
+        folderPath: duplicateMatch.folderPath,
+        file: dupEntry,
+      };
+    }
+
+    // Step 4: Not a duplicate — move from Temp into Pictures > YYYY > MMM-YY > DD-MMM-YY
+    created.moveTo(targetResolved.folder);
+    folder = targetResolved.folder;
+    folderPath = targetResolved.folderPath;
 
     try {
       created.setDescription(
@@ -1357,6 +1553,7 @@ function handleUploadFile(email, body, isZayaanGalleryUpload) {
           email,
       );
     } catch (ignore) {}
+    tagZayaanMd5PropertyGas(created.getId(), md5Hex);
   } else {
     folder = DriveApp.getFolderById(folderId);
     folderPath = folder.getName();
@@ -1385,6 +1582,7 @@ function handleUploadFile(email, body, isZayaanGalleryUpload) {
 
   return {
     ok: true,
+    duplicate: false,
     uploadedBy: email,
     tempFolderUsed: Boolean(isZayaanGalleryUpload),
     dateSource: resolvedDate ? resolvedDate.sourceLabel : '',

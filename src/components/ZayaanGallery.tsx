@@ -340,11 +340,19 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   };
 
   const handlePickUploadFiles = async (e: ChangeEvent<HTMLInputElement>) => {
-    const picked = Array.from(e.target.files ?? []).filter((f) =>
+    const pickedRaw = Array.from(e.target.files ?? []).filter((f) =>
       f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(f.name),
     );
     e.target.value = '';
-    if (picked.length === 0) return;
+    if (pickedRaw.length === 0) return;
+
+    const seenKeys = new Set<string>();
+    const picked = pickedRaw.filter((f) => {
+      const key = `${f.name.toLowerCase()}::${f.size}::${f.lastModified}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    });
 
     setShowUploadPanel(true);
     setUploadNotice(null);
@@ -403,6 +411,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
 
     const uploadedItems: DriveFileItem[] = [];
     const targetFolders = new Set<string>();
+    let duplicateCount = 0;
     let firstError: string | null = null;
 
     for (let i = 0; i < queuedPhotos.length; i++) {
@@ -422,13 +431,17 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         if (res.folderPath) {
           targetFolders.add(res.folderPath);
         }
-        const resolvedTime = res.capturedTimeIso || entry.timeIso;
-        uploadedItems.push({
-          ...res.file,
-          folderPath: res.folderPath,
-          imageMediaMetadata: resolvedTime ? {time: resolvedTime} : res.file.imageMediaMetadata,
-          category: 'image',
-        });
+        if (res.duplicate) {
+          duplicateCount++;
+        } else {
+          const resolvedTime = res.capturedTimeIso || entry.timeIso;
+          uploadedItems.push({
+            ...res.file,
+            folderPath: res.folderPath,
+            imageMediaMetadata: resolvedTime ? {time: resolvedTime} : res.file.imageMediaMetadata,
+            category: 'image',
+          });
+        }
       } catch (err) {
         if (!firstError) {
           firstError = err instanceof Error ? err.message : `Could not upload ${entry.file.name}.`;
@@ -463,21 +476,31 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     const folderSummary =
       targetFolders.size === 1
         ? Array.from(targetFolders)[0]
-        : `${targetFolders.size} date folders inside Picture`;
+        : `${targetFolders.size} date folders inside Pictures`;
 
-    if (firstError && uploadedItems.length === 0) {
+    if (firstError && uploadedItems.length === 0 && duplicateCount === 0) {
       setUploadNotice({type: 'error', text: firstError});
     } else if (firstError) {
       setQueuedPhotos([]);
       setUploadNotice({
         type: 'error',
-        text: `Uploaded ${uploadedItems.length} of ${queuedPhotos.length} to ${folderSummary}. ${firstError}`,
+        text: `Saved ${uploadedItems.length} of ${queuedPhotos.length} to ${folderSummary}${duplicateCount > 0 ? ` (${duplicateCount} duplicate skipped)` : ''}. ${firstError}`,
       });
-    } else {
+    } else if (uploadedItems.length === 0 && duplicateCount > 0) {
       setQueuedPhotos([]);
       setUploadNotice({
         type: 'ok',
-        text: `Saved ${uploadedItems.length} photo${uploadedItems.length === 1 ? '' : 's'} to ${folderSummary}.`,
+        text: `Skipped ${duplicateCount} duplicate photo${duplicateCount === 1 ? '' : 's'} — already in ${folderSummary}.`,
+      });
+    } else {
+      setQueuedPhotos([]);
+      const dupText =
+        duplicateCount > 0
+          ? ` · Skipped ${duplicateCount} duplicate${duplicateCount === 1 ? '' : 's'}`
+          : '';
+      setUploadNotice({
+        type: 'ok',
+        text: `Saved ${uploadedItems.length} photo${uploadedItems.length === 1 ? '' : 's'} to ${folderSummary}${dupText}.`,
       });
     }
   };
