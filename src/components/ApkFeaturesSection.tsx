@@ -1,12 +1,6 @@
-import {Check, Download, RefreshCw, Smartphone, Sparkles} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {Check, Download, ExternalLink, RefreshCw, Smartphone, Sparkles} from 'lucide-react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
-import {
-  DEFAULT_APK_INFO,
-  fetchLatestApkInfo,
-  type LatestApkInfo,
-} from '../utils/latestApk';
-import {formatApkSize} from '../utils/platform';
+import {APK_LATEST_RELEASE_URL, formatApkSize} from '../utils/platform';
 
 interface AppUpdateCardProps {
   appUpdate: AppUpdateState;
@@ -96,9 +90,20 @@ export function AppUpdateCard({appUpdate}: AppUpdateCardProps) {
       )}
 
       {appUpdate.status === 'error' && appUpdate.error && (
-        <p className="text-[11px] text-[#9b3d2b]" role="alert">
-          {appUpdate.error}
-        </p>
+        <div className="space-y-1.5">
+          <p className="text-[11px] text-[#9b3d2b]" role="alert">
+            {appUpdate.error}
+          </p>
+          <a
+            href={APK_LATEST_RELEASE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
+          >
+            <span>Open GitHub Releases</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
       )}
 
       {appUpdate.status === 'idle' && (
@@ -106,55 +111,6 @@ export function AppUpdateCard({appUpdate}: AppUpdateCardProps) {
           Tap Check to look for a newer Android APK release in-app.
         </p>
       )}
-    </div>
-  );
-}
-
-export function AppDownloadCard() {
-  const [apkInfo, setApkInfo] = useState<LatestApkInfo>(DEFAULT_APK_INFO);
-
-  useEffect(() => {
-    let active = true;
-    void fetchLatestApkInfo().then((info) => {
-      if (active) setApkInfo(info);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const sizeLabel = formatApkSize(apkInfo.apkSizeBytes);
-  const metaLabel = [apkInfo.version ? `v${apkInfo.version}` : '', sizeLabel]
-    .filter(Boolean)
-    .join(' · ');
-
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-          <Smartphone className="h-[18px] w-[18px]" strokeWidth={2} />
-        </span>
-        <div className="min-w-0">
-          <div className="truncate text-sm font-semibold text-ink">
-            Download Android App
-          </div>
-          <div className="truncate text-xs text-ink-muted tabular-nums">
-            {metaLabel
-              ? `Latest APK · ${metaLabel}`
-              : 'Get the latest APK for faster browsing'}
-          </div>
-        </div>
-      </div>
-
-      <a
-        href={apkInfo.downloadUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-hover active:scale-[0.98]"
-      >
-        <Download className="h-3.5 w-3.5" strokeWidth={2.2} />
-        <span>Download</span>
-      </a>
     </div>
   );
 }

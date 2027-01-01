@@ -242,3 +242,45 @@ jobs:
           make_latest: 'true'
           draft: false
           prerelease: false
+
+      - name: Generate apk-version.json metadata
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          APP_TAG: ${{ steps.meta.outputs.tag }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_NAME: ${{ steps.meta.outputs.name }}
+          SHORT_MSG: ${{ steps.meta.outputs.short_msg }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p apk-meta
+          node -e '
+            const fs = require("fs");
+            const apkSizeBytes = fs.existsSync("release/Family-Dashboard.apk")
+              ? fs.statSync("release/Family-Dashboard.apk").size
+              : 0;
+            const payload = {
+              tagName: process.env.APP_TAG,
+              version: process.env.APP_VERSION,
+              name: process.env.APP_NAME,
+              notes: [
+                process.env.SHORT_MSG || "Android APK release",
+                "Package ID: com.zayaanapps.familydashboard"
+              ],
+              publishedAt: new Date().toISOString(),
+              downloadUrl: `https://github.com/${process.env.GITHUB_REPO}/releases/download/${process.env.APP_TAG}/Family-Dashboard.apk`,
+              apkSizeBytes,
+              htmlUrl: `https://github.com/${process.env.GITHUB_REPO}/releases/tag/${process.env.APP_TAG}`
+            };
+            fs.writeFileSync("apk-meta/apk-version.json", JSON.stringify(payload, null, 2));
+          '
+          cat apk-meta/apk-version.json
+
+      - name: Deploy apk-version.json to gh-pages
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./apk-meta
+          keep_files: true
+          force_orphan: false
+          commit_message: "chore: update apk-version.json (${{ steps.meta.outputs.tag }})"

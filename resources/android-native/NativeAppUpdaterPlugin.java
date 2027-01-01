@@ -63,42 +63,91 @@ public class NativeAppUpdaterPlugin extends Plugin {
 
   @PluginMethod
   public void checkLatestRelease(PluginCall call) {
+    final String latestUrl = "https://github.com/zayaanapps/Family_Dashboard/releases/latest";
     executor.execute(() -> {
       HttpURLConnection conn = null;
       try {
-        URL url = new URL("https://github.com/zayaanapps/Family_Dashboard/releases/latest");
-        conn = (HttpURLConnection) url.openConnection();
+        conn = (HttpURLConnection) new URL(latestUrl).openConnection();
         conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(12000);
         conn.setRequestMethod("GET");
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "FamilyDashboardAPK-Updater");
-
+        conn.setRequestProperty(
+          "User-Agent",
+          "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+        );
         int code = conn.getResponseCode();
         String location = conn.getHeaderField("Location");
-        if (location != null && location.contains("/releases/tag/")) {
-          String tag = location.substring(location.indexOf("/releases/tag/") + "/releases/tag/".length()).trim();
-          int qIdx = tag.indexOf('?');
-          if (qIdx >= 0) tag = tag.substring(0, qIdx);
-          int hIdx = tag.indexOf('#');
-          if (hIdx >= 0) tag = tag.substring(0, hIdx);
-          if (!tag.isEmpty()) {
-            JSObject res = new JSObject();
-            res.put("tagName", tag);
-            res.put("htmlUrl", "https://github.com/zayaanapps/Family_Dashboard/releases/tag/" + tag);
-            res.put(
-              "downloadUrl",
-              "https://github.com/zayaanapps/Family_Dashboard/releases/download/" + tag + "/Family-Dashboard.apk"
-            );
-            call.resolve(res);
-            return;
-          }
+        conn.disconnect();
+        conn = null;
+
+        if (location == null || !location.contains("/releases/tag/")) {
+          call.reject("Could not resolve latest release tag (HTTP " + code + ").", "CHECK_FAILED");
+          return;
         }
-        call.reject("No release tag found (HTTP " + code + ").", "NO_RELEASE");
+
+        String resolvedUrl = new URL(new URL(latestUrl), location).toString();
+        int idx = resolvedUrl.indexOf("/releases/tag/");
+        String tagName = resolvedUrl
+          .substring(idx + "/releases/tag/".length())
+          .split("[/?#]")[0]
+          .trim();
+        if (tagName.isEmpty()) {
+          call.reject("Empty release tag.", "CHECK_FAILED");
+          return;
+        }
+
+        String version = tagName.replaceFirst("^[vV]", "");
+        String downloadUrl =
+          "https://github.com/zayaanapps/Family_Dashboard/releases/download/"
+            + tagName
+            + "/Family-Dashboard.apk";
+
+        long apkSizeBytes = 0;
+        try {
+          String current = downloadUrl;
+          for (int i = 0; i < MAX_REDIRECTS; i++) {
+            if (!isAllowedHttpsUrl(current)) break;
+            HttpURLConnection headConn = (HttpURLConnection) new URL(current).openConnection();
+            headConn.setInstanceFollowRedirects(false);
+            headConn.setRequestMethod("HEAD");
+            headConn.setConnectTimeout(8000);
+            headConn.setReadTimeout(8000);
+            int hc = headConn.getResponseCode();
+            if (hc == HttpURLConnection.HTTP_MOVED_PERM
+              || hc == HttpURLConnection.HTTP_MOVED_TEMP
+              || hc == HttpURLConnection.HTTP_SEE_OTHER
+              || hc == 307
+              || hc == 308) {
+              String next = headConn.getHeaderField("Location");
+              headConn.disconnect();
+              if (next == null) break;
+              current = new URL(new URL(current), next).toString();
+              continue;
+            }
+            if (hc >= 200 && hc < 300) {
+              long len = headConn.getContentLengthLong();
+              if (len > 0) apkSizeBytes = len;
+            }
+            headConn.disconnect();
+            break;
+          }
+        } catch (Exception ignored) {
+          // Size lookup is optional.
+        }
+
+        JSObject res = new JSObject();
+        res.put("tagName", tagName);
+        res.put("version", version);
+        res.put("name", "Family Dashboard " + tagName);
+        res.put("downloadUrl", downloadUrl);
+        res.put("htmlUrl", resolvedUrl);
+        res.put("apkSizeBytes", apkSizeBytes);
+        call.resolve(res);
       } catch (Exception e) {
         call.reject(
           e.getMessage() != null ? e.getMessage() : "Unable to check latest release.",
-          "CHECK_ERROR"
+          "CHECK_FAILED"
         );
       } finally {
         if (conn != null) {
