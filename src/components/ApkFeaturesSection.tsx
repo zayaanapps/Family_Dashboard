@@ -1,5 +1,11 @@
 import {Check, Download, ExternalLink, RefreshCw, Smartphone, Sparkles} from 'lucide-react';
+import {useEffect, useState} from 'react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
+import {
+  DEFAULT_APK_INFO,
+  fetchLatestApkInfo,
+  type LatestApkInfo,
+} from '../utils/latestApk';
 import {APK_LATEST_RELEASE_URL, formatApkSize} from '../utils/platform';
 
 interface AppUpdateCardProps {
@@ -111,6 +117,57 @@ export function AppUpdateCard({appUpdate}: AppUpdateCardProps) {
           Tap Check to look for a newer Android APK release in-app.
         </p>
       )}
+    </div>
+  );
+}
+
+export function AppDownloadCard() {
+  const [apkInfo, setApkInfo] = useState<LatestApkInfo>(DEFAULT_APK_INFO);
+
+  useEffect(() => {
+    let active = true;
+    void fetchLatestApkInfo().then((info) => {
+      if (active) setApkInfo(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const apkSize = formatApkSize(apkInfo.apkSizeBytes);
+  const metaParts = [apkInfo.version ? `v${apkInfo.version}` : '', apkSize].filter(Boolean);
+
+  return (
+    <div className="rounded-2xl border border-line bg-canvas/55 p-3 space-y-2.5">
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+            <Smartphone className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-xs font-semibold text-ink">Download Android APK</h3>
+            <p className="text-[11px] text-ink-soft tabular-nums">
+              {metaParts.length > 0
+                ? metaParts.join(' · ')
+                : 'Install for faster photos & native Google Drive'}
+            </p>
+          </div>
+        </div>
+
+        <a
+          href={apkInfo.downloadUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-hover active:scale-[0.98]"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>Download</span>
+        </a>
+      </div>
+
+      <p className="text-[11px] text-ink-muted">
+        Faster viewing, offline-friendly home screen icon, and direct file actions on Android.
+      </p>
     </div>
   );
 }
