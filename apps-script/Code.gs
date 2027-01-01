@@ -1139,6 +1139,42 @@ function parseDateFromFileNameGas(fileName) {
     if (parsedDmy) return parsedDmy;
   }
 
+  // 13-digit Unix millisecond timestamp (e.g. FB_IMG_1731400000000.jpg or 1731400000000.jpg)
+  var epochMs = text.match(/(?:^|[^\d])(1[4-9]\d{11}|2[0-4]\d{11})(?!\d)/);
+  if (epochMs) {
+    var dMs = new Date(parseInt(epochMs[1], 10));
+    if (!isNaN(dMs.getTime())) {
+      var parsedMs = buildDateResult(
+        dMs.getFullYear(),
+        dMs.getMonth(),
+        dMs.getDate(),
+        dMs.getHours(),
+        dMs.getMinutes(),
+        dMs.getSeconds(),
+        'Filename timestamp',
+      );
+      if (parsedMs) return parsedMs;
+    }
+  }
+
+  // 10-digit Unix second timestamp (e.g. 1731400000.jpg)
+  var epochSec = text.match(/(?:^|[^\d])(1[4-9]\d{8})(?!\d)/);
+  if (epochSec) {
+    var dSec = new Date(parseInt(epochSec[1], 10) * 1000);
+    if (!isNaN(dSec.getTime())) {
+      var parsedSec = buildDateResult(
+        dSec.getFullYear(),
+        dSec.getMonth(),
+        dSec.getDate(),
+        dSec.getHours(),
+        dSec.getMinutes(),
+        dSec.getSeconds(),
+        'Filename timestamp',
+      );
+      if (parsedSec) return parsedSec;
+    }
+  }
+
   return null;
 }
 

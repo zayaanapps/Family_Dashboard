@@ -229,6 +229,7 @@ function dateToIso(date: Date): string {
 
 interface ZayaanGalleryProps {
   userEmail?: string | null;
+  initialOpenRearrange?: boolean;
 }
 
 interface QueuedUploadPhoto {
@@ -240,7 +241,7 @@ interface QueuedUploadPhoto {
   userEditedDate?: boolean;
 }
 
-export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
+export function ZayaanGallery({userEmail, initialOpenRearrange = false}: ZayaanGalleryProps = {}) {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
   const [token, setToken] = useState<string | null>(null);
@@ -268,6 +269,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [now] = useState(() => new Date());
 
   const [showUploadPanel, setShowUploadPanel] = useState(false);
+  const [showRearrangePanel, setShowRearrangePanel] = useState(Boolean(initialOpenRearrange));
   const [queuedPhotos, setQueuedPhotos] = useState<QueuedUploadPhoto[]>([]);
   const [isReadingDates, setIsReadingDates] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -286,6 +288,13 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
 
   const effectiveEmail = (userEmail || getActiveAppsScriptEmail() || '').trim().toLowerCase();
   const isOwner = effectiveEmail === OWNER_EMAIL.toLowerCase();
+
+  useEffect(() => {
+    if (initialOpenRearrange) {
+      setShowRearrangePanel(true);
+      setShowUploadPanel(false);
+    }
+  }, [initialOpenRearrange]);
 
   const abortRef = useRef<AbortController | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
@@ -1012,36 +1021,6 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {selectedFolder && (
-              <>
-                <input
-                  ref={uploadInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => void handlePickUploadFiles(e)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadNotice(null);
-                    setShowUploadPanel((prev) => !prev);
-                  }}
-                  disabled={isUploading}
-                  title="Upload photos (Picture › YYYY › MMM-YY › DD-MMM-YY)"
-                  aria-label="Upload photos"
-                  className={`inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                    showUploadPanel
-                      ? 'border-accent bg-accent text-white'
-                      : 'border-[#cfa96e] bg-[#fff9ee] text-[#6f4e22] hover:bg-[#f9efe0]'
-                  }`}
-                >
-                  <Upload className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Upload</span>
-                </button>
-              </>
-            )}
             <button
               type="button"
               onClick={cycleDensity}
@@ -1072,6 +1051,53 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
               <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
             </button>
           </div>
+        </div>
+
+        {/* Dedicated mobile-friendly Upload & Rearrange bar */}
+        <div className="grid grid-cols-2 gap-2 border-t border-line-subtle bg-canvas/55 px-3 py-2 sm:px-4">
+          <input
+            ref={uploadInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={(e) => void handlePickUploadFiles(e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              setUploadNotice(null);
+              setShowRearrangePanel(false);
+              setShowUploadPanel((prev) => !prev);
+            }}
+            disabled={isUploading || !selectedFolder}
+            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+              showUploadPanel
+                ? 'border-accent bg-accent text-white'
+                : 'border-[#cfa96e] bg-[#fff9ee] text-[#6f4e22] hover:bg-[#f9efe0]'
+            }`}
+          >
+            <Upload className="h-3.5 w-3.5 shrink-0" />
+            <span>Upload Photos</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOrganizeError(null);
+              setShowUploadPanel(false);
+              setShowRearrangePanel((prev) => !prev);
+            }}
+            disabled={isOrganizing}
+            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+              showRearrangePanel
+                ? 'border-accent bg-accent text-white'
+                : 'border-line bg-surface text-ink hover:bg-surface-muted'
+            }`}
+          >
+            <FolderSync className="h-3.5 w-3.5 shrink-0" />
+            <span>Rearrange Old</span>
+          </button>
         </div>
       </section>
 
@@ -1193,31 +1219,96 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
               <span>{uploadNotice.text}</span>
             </div>
           )}
+        </section>
+      )}
 
-          {isOwner && (
-            <div className="border-t border-line-subtle pt-2.5 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-ink">
-                    Rearrange Existing Photos (Owner)
-                  </p>
-                  <p className="text-[10.5px] text-ink-soft">
-                    Moves older photos into Picture › YYYY › MMM-YY › DD-MMM-YY
-                  </p>
-                </div>
+      {showRearrangePanel && (
+        <section className="rounded-2xl border border-accent/35 bg-surface p-3 space-y-2.5 shadow-2xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                <FolderSync className="h-3.5 w-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-ink">
+                  Rearrange Existing Photos (Free)
+                </p>
+                <p className="text-[11px] text-ink-muted">
+                  Sorts old photos into{' '}
+                  <span className="font-semibold text-[#6f4e22]">
+                    Picture › YYYY › MMM-YY › DD-MMM-YY
+                  </span>{' '}
+                  using camera EXIF, timestamps &amp; folder dates ($0 / no paid AI needed).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={isOrganizing}
+              onClick={() => setShowRearrangePanel(false)}
+              aria-label="Close rearrange panel"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {!effectiveEmail ? (
+            <div className="rounded-xl border border-line bg-canvas/70 p-3 text-center space-y-2.5">
+              <p className="text-xs text-ink-muted">
+                Sign in with the owner Google account (
+                <strong className="text-ink">{OWNER_EMAIL}</strong>) to scan and rearrange existing
+                Drive photos.
+              </p>
+              <div className="flex justify-center">
+                <GoogleSignInButton
+                  onClick={() => void handleLogin()}
+                  disabled={isLoggingIn}
+                  label={isLoggingIn ? 'Connecting…' : 'Sign in with Google'}
+                />
+              </div>
+              {authNotice && (
+                <p className="text-[11px] text-[#9b3d2b]" role="alert">
+                  {authNotice}
+                </p>
+              )}
+            </div>
+          ) : !isOwner ? (
+            <div className="rounded-xl border border-[#e3c3bc] bg-[#fdf5f3] px-3 py-2.5 text-[11px] text-[#9b3d2b]">
+              Signed in as <strong>{effectiveEmail}</strong>. Rearranging existing Drive folders is
+              locked to the owner account (<strong>{OWNER_EMAIL}</strong>).
+            </div>
+          ) : !selectedFolder ? (
+            <p className="rounded-xl border border-line bg-canvas/60 px-3 py-2 text-[11px] text-ink-muted">
+              Loading Habibullah Zayaan folder… please wait a moment.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={isOrganizing || isUploading}
                   onClick={() => void handlePreviewOrganize()}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-semibold text-ink hover:bg-surface-muted cursor-pointer disabled:opacity-55"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
                 >
                   {isOrganizing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <FolderSync className="h-3.5 w-3.5 text-accent" />
+                    <FolderSync className="h-3.5 w-3.5" />
                   )}
-                  <span>Preview sort</span>
+                  <span>Preview Sort</span>
                 </button>
+
+                {organizePreview && organizePreview.wouldMove > 0 && (
+                  <button
+                    type="button"
+                    disabled={isOrganizing}
+                    onClick={() => void handleRunOrganize()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#cfa96e] bg-[#fff9ee] px-3.5 text-xs font-semibold text-[#6f4e22] hover:bg-[#f9efe0] cursor-pointer disabled:opacity-55"
+                  >
+                    Move {organizePreview.wouldMove} now
+                  </button>
+                )}
               </div>
 
               {organizeProgressText && (
@@ -1242,20 +1333,10 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                       To move{' '}
                       <strong className="text-[#8a5724]">{organizePreview.wouldMove}</strong>
                     </span>
-                    {organizePreview.wouldMove > 0 && (
-                      <button
-                        type="button"
-                        disabled={isOrganizing}
-                        onClick={() => void handleRunOrganize()}
-                        className="inline-flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
-                      >
-                        Move {organizePreview.wouldMove} now
-                      </button>
-                    )}
                   </div>
 
                   {organizePreview.samples.length > 0 && organizePreview.wouldMove > 0 && (
-                    <ul className="max-h-36 divide-y divide-line-subtle overflow-y-auto rounded-lg border border-line bg-surface">
+                    <ul className="max-h-40 divide-y divide-line-subtle overflow-y-auto rounded-lg border border-line bg-surface">
                       {organizePreview.samples.map((s, idx) => (
                         <li key={`${s.name}-${idx}`} className="px-2 py-1.5 text-[10.5px]">
                           <p className="truncate font-semibold text-ink">{s.name}</p>

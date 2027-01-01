@@ -90,6 +90,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [driveSection, setDriveSection] = useState<'none' | 'drive' | 'gallery'>('none');
+  const [galleryOpenRearrange, setGalleryOpenRearrange] = useState(false);
   const [openModule, setOpenModule] = useState<QuickModule | null>(null);
   const [selectedMember, setSelectedMember] = useState<FamilyMember | null>(null);
   const [showProfileSheet, setShowProfileSheet] = useState(false);
@@ -311,15 +312,23 @@ export default function App() {
   };
 
   const openDrive = () => {
+    setGalleryOpenRearrange(false);
     setDriveSection('drive');
   };
 
   const openZayaanGallery = () => {
+    setGalleryOpenRearrange(false);
+    setDriveSection('gallery');
+  };
+
+  const openRearrangePhotos = () => {
+    setGalleryOpenRearrange(true);
     setDriveSection('gallery');
   };
 
   const goHome = () => {
     tabHistoryRef.current = [];
+    setGalleryOpenRearrange(false);
     setDriveSection('none');
     setActiveTab('home');
     window.scrollTo({top: 0, behavior: 'smooth'});
@@ -421,7 +430,11 @@ export default function App() {
               userEmail={googleAuth.user?.email}
             />
           ) : driveSection === 'gallery' ? (
-            <ZayaanGallery key={authSessionVersion} userEmail={googleAuth.user?.email} />
+            <ZayaanGallery
+              key={authSessionVersion}
+              userEmail={googleAuth.user?.email}
+              initialOpenRearrange={galleryOpenRearrange}
+            />
           ) : (
             <>
               {activeTab === 'home' && (
@@ -459,6 +472,7 @@ export default function App() {
                   onOpenModule={setOpenModule}
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
+                  onOpenRearrangePhotos={openRearrangePhotos}
                   onClearAllData={clearAllData}
                   appUpdate={appUpdate}
                   syncStatus={syncStatus}
