@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.29",
-  "version": "1.0.29",
-  "name": "Zayaan v1.0.29",
-  "body": "feat: disable caching and add real-time build updates",
+  "tagName": "v1.0.30",
+  "version": "1.0.30",
+  "name": "Zayaan v1.0.30",
+  "body": "feat(adhan): add native Android Adhan alarm and prayer times module",
   "notes": [
-    "feat: disable caching and add real-time build updates",
+    "feat(adhan): add native Android Adhan alarm and prayer times module",
     "Package ID: com.zayaanapps.familydashboard"
   ],
-  "publishedAt": "2027-01-01T22:22:21.172Z",
-  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.29/Family-Dashboard.apk",
-  "apkSizeBytes": 15086805,
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.29"
+  "publishedAt": "2027-01-01T22:36:53.480Z",
+  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.30/Family-Dashboard.apk",
+  "apkSizeBytes": 15093055,
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.30"
 }
