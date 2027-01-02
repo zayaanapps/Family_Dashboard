@@ -19,6 +19,7 @@ import {
   FolderOpen,
   HardDrive,
   Images,
+  Lock,
   LogIn,
   Mail,
   Pencil,
@@ -168,7 +169,7 @@ export function GoogleAccountsView({
   accountsRef.current = accounts;
   onAccountsChangedRef.current = onAccountsChanged;
 
-  // Add / Edit form state
+  // Add / Edit form state (strictly user-editable metadata; email, last active & quota/storage are read-only)
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -178,20 +179,22 @@ export function GoogleAccountsView({
   const [backupMethodDraft, setBackupMethodDraft] = useState('');
   const [customFieldsDraft, setCustomFieldsDraft] = useState<AccountCustomField[]>([]);
   const [inactivationTrackedDraft, setInactivationTrackedDraft] = useState(true);
-  const [inactivationAlertDetectedDraft, setInactivationAlertDetectedDraft] = useState(false);
-  const [inactivationAlertSubjectDraft, setInactivationAlertSubjectDraft] = useState('');
-  const [inactivationAlertDateDraft, setInactivationAlertDateDraft] = useState('');
   const [checkingMailNow, setCheckingMailNow] = useState(false);
   const [tagsDraft, setTagsDraft] = useState<string[]>([]);
   const [customTagDraft, setCustomTagDraft] = useState('');
-  const [lastActiveDraft, setLastActiveDraft] = useState(getTodayIsoDate());
-  const [usedGbDraft, setUsedGbDraft] = useState('');
-  const [limitGbDraft, setLimitGbDraft] = useState('15');
-  const [gmailGbDraft, setGmailGbDraft] = useState('');
-  const [photosGbDraft, setPhotosGbDraft] = useState('');
   const [liveFeedUrlDraft, setLiveFeedUrlDraft] = useState('');
   const [copiedScript, setCopiedScript] = useState(false);
+  const [showScriptCode, setShowScriptCode] = useState(false);
+  const [testingFeedUrl, setTestingFeedUrl] = useState(false);
+  const [feedTestResult, setFeedTestResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
   const [notesDraft, setNotesDraft] = useState('');
+  const editingAccount = useMemo(
+    () => (editingId ? accounts.find((a) => a.id === editingId) || null : null),
+    [editingId, accounts],
+  );
 
   // Reload per-user accounts whenever userEmail or workspace hydration changes.
   useEffect(() => {
@@ -648,18 +651,13 @@ export function GoogleAccountsView({
     setBackupMethodDraft('');
     setCustomFieldsDraft([]);
     setInactivationTrackedDraft(true);
-    setInactivationAlertDetectedDraft(false);
-    setInactivationAlertSubjectDraft('');
-    setInactivationAlertDateDraft('');
     setTagsDraft(['Backup']);
     setCustomTagDraft('');
-    setLastActiveDraft(getTodayIsoDate());
-    setUsedGbDraft('');
-    setLimitGbDraft('15');
-    setGmailGbDraft('');
-    setPhotosGbDraft('');
     setLiveFeedUrlDraft('');
     setCopiedScript(false);
+    setShowScriptCode(false);
+    setTestingFeedUrl(false);
+    setFeedTestResult(null);
     setNotesDraft('');
     setEditorOpen(true);
   };
@@ -673,26 +671,13 @@ export function GoogleAccountsView({
     setBackupMethodDraft(acc.backupMethod || '');
     setCustomFieldsDraft(Array.isArray(acc.customFields) ? acc.customFields.map((f) => ({...f})) : []);
     setInactivationTrackedDraft(acc.inactivationEmailTracked !== false);
-    setInactivationAlertDetectedDraft(Boolean(acc.inactivationAlertDetected));
-    setInactivationAlertSubjectDraft(acc.inactivationAlertSubject || '');
-    setInactivationAlertDateDraft(acc.inactivationAlertDateIso || '');
     setTagsDraft(acc.tags);
     setCustomTagDraft('');
-    setLastActiveDraft(acc.lastActiveDateIso);
-    setUsedGbDraft(acc.storageUsedGb !== null ? String(Number(acc.storageUsedGb.toFixed(2))) : '');
-    setLimitGbDraft(String(acc.storageLimitGb));
-    setGmailGbDraft(
-      acc.storageGmailGb !== null && acc.storageGmailGb !== undefined
-        ? String(Number(acc.storageGmailGb.toFixed(2)))
-        : '',
-    );
-    setPhotosGbDraft(
-      acc.storagePhotosGb !== null && acc.storagePhotosGb !== undefined
-        ? String(Number(acc.storagePhotosGb.toFixed(2)))
-        : '',
-    );
     setLiveFeedUrlDraft(acc.liveFeedUrl || '');
     setCopiedScript(false);
+    setShowScriptCode(false);
+    setTestingFeedUrl(false);
+    setFeedTestResult(null);
     setNotesDraft(acc.notes);
     setEditorOpen(true);
   };
@@ -743,7 +728,11 @@ export function GoogleAccountsView({
 
   const handleSaveAccount = (e: FormEvent) => {
     e.preventDefault();
-    const email = emailDraft.trim().toLowerCase();
+    const existing = editingId
+      ? accounts.find((a) => a.id === editingId)
+      : accounts.find((a) => a.email === emailDraft.trim().toLowerCase());
+    // Mail address, last active date, and quota/storage cannot be edited on existing accounts
+    const email = existing ? existing.email : emailDraft.trim().toLowerCase();
     if (!email || !email.includes('@')) {
       setNotice({type: 'error', text: 'Enter a valid Google email address.'});
       return;
@@ -756,21 +745,6 @@ export function GoogleAccountsView({
       });
       return;
     }
-
-    const parseOptNum = (raw: string): number | null => {
-      if (raw.trim() === '') return null;
-      const n = Number(raw);
-      return Number.isFinite(n) && n >= 0 ? n : null;
-    };
-
-    const safeUsed = parseOptNum(usedGbDraft);
-    const parsedLimit = Number(limitGbDraft);
-    const safeLimit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 15;
-    const safeGmail = parseOptNum(gmailGbDraft);
-    const safePhotos = parseOptNum(photosGbDraft);
-    const existing = editingId
-      ? accounts.find((a) => a.id === editingId)
-      : accounts.find((a) => a.email === email);
 
     const cleanedCustomFields = customFieldsDraft
       .map((f) => ({key: f.key.trim(), value: f.value.trim()}))
@@ -786,32 +760,32 @@ export function GoogleAccountsView({
       backupMethod: backupMethodDraft.trim(),
       customFields: cleanedCustomFields,
       tags: tagsDraft,
-      lastActiveDateIso: lastActiveDraft || getTodayIsoDate(),
+      lastActiveDateIso: existing?.lastActiveDateIso || getTodayIsoDate(),
       inactivationEmailTracked: inactivationTrackedDraft,
-      inactivationAlertDetected: inactivationTrackedDraft ? inactivationAlertDetectedDraft : false,
-      inactivationAlertSubject: inactivationAlertSubjectDraft.trim(),
-      inactivationAlertDateIso: inactivationAlertDateDraft.trim(),
+      inactivationAlertDetected: inactivationTrackedDraft
+        ? Boolean(existing?.inactivationAlertDetected)
+        : false,
+      inactivationAlertSubject: existing?.inactivationAlertSubject || '',
+      inactivationAlertDateIso: existing?.inactivationAlertDateIso || '',
       inactivationAlertSnippet: existing?.inactivationAlertSnippet || '',
       inactivationAlertCheckedIso: existing?.inactivationAlertCheckedIso ?? null,
-      inactivationAlertDismissedAt: !inactivationAlertDetectedDraft
-        ? inactivationAlertDateDraft.trim() || getTodayIsoDate()
-        : null,
+      inactivationAlertDismissedAt: existing?.inactivationAlertDismissedAt ?? null,
       recentActivity: existing?.recentActivity ?? [],
       recentActivityCheckedIso: existing?.recentActivityCheckedIso ?? null,
-      storageUsedGb: safeUsed,
-      storageLimitGb: safeLimit,
+      storageUsedGb: existing?.storageUsedGb ?? null,
+      storageLimitGb: existing?.storageLimitGb ?? 15,
       storageDriveGb: existing?.storageDriveGb ?? null,
       storageTrashGb: existing?.storageTrashGb ?? null,
       storagePhotosMailGb: existing?.storagePhotosMailGb ?? null,
-      storageGmailGb: safeGmail,
-      storagePhotosGb: safePhotos,
+      storageGmailGb: existing?.storageGmailGb ?? null,
+      storagePhotosGb: existing?.storagePhotosGb ?? null,
       storageSheetsGb: existing?.storageSheetsGb ?? null,
       storageDocsGb: existing?.storageDocsGb ?? null,
       storageSlidesGb: existing?.storageSlidesGb ?? null,
       storageMediaGb: existing?.storageMediaGb ?? null,
       storageOtherGb: existing?.storageOtherGb ?? null,
       storageOtherItems: existing?.storageOtherItems ?? [],
-      storageCheckedAt: safeUsed !== null ? existing?.storageCheckedAt || getTodayIsoDate() : null,
+      storageCheckedAt: existing?.storageCheckedAt ?? null,
       storageCheckedIso: existing?.storageCheckedIso ?? null,
       liveFeedUrl: trimmedFeedUrl,
       notes: notesDraft.trim(),
@@ -832,7 +806,7 @@ export function GoogleAccountsView({
     }
   };
 
-  const handleMarkActiveToday = (id: string) => {
+  const handleDismissInactivationAlert = (id: string) => {
     const today = getTodayIsoDate();
     const target = accounts.find((a) => a.id === id);
     persist(
@@ -840,7 +814,6 @@ export function GoogleAccountsView({
         a.id === id
           ? {
               ...a,
-              lastActiveDateIso: today,
               inactivationAlertDetected: false,
               inactivationAlertDismissedAt: a.inactivationAlertDateIso || today,
               updatedAt: new Date().toISOString(),
@@ -851,9 +824,7 @@ export function GoogleAccountsView({
     if (target) {
       setNotice({
         type: 'ok',
-        text: target.inactivationAlertDetected
-          ? `Marked ${target.email} active today & resolved inactivation alert.`
-          : `Marked ${target.email} active today.`,
+        text: `Dismissed inactivation alert for ${target.email}.`,
       });
     }
   };
@@ -1100,7 +1071,50 @@ export function GoogleAccountsView({
       setCopiedScript(true);
       window.setTimeout(() => setCopiedScript(false), 2000);
     } catch {
-      setNotice({type: 'error', text: 'Clipboard blocked. Please allow clipboard access.'});
+      setShowScriptCode(true);
+      setNotice({
+        type: 'error',
+        text: 'Tap inside the code box below and tap Select All → Copy.',
+      });
+    }
+  };
+
+  const handleTestLiveFeedUrl = async () => {
+    const trimmed = liveFeedUrlDraft.trim();
+    if (!isValidLiveFeedUrl(trimmed)) {
+      setFeedTestResult({
+        ok: false,
+        text: 'Paste a valid URL starting with https://script.google.com/macros/',
+      });
+      return;
+    }
+    setTestingFeedUrl(true);
+    setFeedTestResult(null);
+    try {
+      const res = await fetchQuotaFromLiveFeedUrl(trimmed);
+      const expectedEmail = (editingAccount?.email || emailDraft).trim().toLowerCase();
+      if (expectedEmail && res.email && res.email !== expectedEmail) {
+        setFeedTestResult({
+          ok: false,
+          text: `Wrong Gmail! That script belongs to ${res.email}, not ${expectedEmail}. Switch accounts in script.google.com and redeploy.`,
+        });
+        return;
+      }
+      const freeGb = Math.max(0, res.limitGb - res.usedGb);
+      setFeedTestResult({
+        ok: true,
+        text: `Verified ${res.email} · ${formatStorageGb(freeGb)} free · ${(res.recentActivity || []).length} recent items found. Tap Save!`,
+      });
+    } catch (err) {
+      setFeedTestResult({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Could not reach script. Check Web App access is set to "Anyone".',
+      });
+    } finally {
+      setTestingFeedUrl(false);
     }
   };
 
@@ -1226,10 +1240,10 @@ export function GoogleAccountsView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => handleMarkActiveToday(w.id)}
+                  onClick={() => handleDismissInactivationAlert(w.id)}
                   className="shrink-0 rounded-lg border border-[#e69f98] bg-[#fef2f1] px-2 py-0.5 text-[10px] font-semibold text-[#b42318] hover:bg-[#fde4e1] cursor-pointer"
                 >
-                  Mark Active
+                  Dismiss
                 </button>
               </div>
             ))}
@@ -1591,15 +1605,6 @@ export function GoogleAccountsView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleMarkActiveToday(acc.id)}
-                      title="Mark active today"
-                      aria-label={`Mark ${acc.email} active today`}
-                      className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-lg border border-line bg-canvas text-accent hover:bg-accent-soft cursor-pointer"
-                    >
-                      <Check className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => openEdit(acc)}
                       aria-label={`Edit ${acc.email}`}
                       className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink cursor-pointer"
@@ -1665,10 +1670,10 @@ export function GoogleAccountsView({
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleMarkActiveToday(acc.id)}
+                        onClick={() => handleDismissInactivationAlert(acc.id)}
                         className="shrink-0 rounded-lg bg-[#b42318] px-2 py-1 text-[9.5px] font-semibold text-white hover:bg-[#991b1b] cursor-pointer"
                       >
-                        Resolve
+                        Dismiss
                       </button>
                     </div>
                   ) : (
@@ -2078,15 +2083,33 @@ export function GoogleAccountsView({
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-muted">Google Email</label>
-                <input
-                  type="email"
-                  required
-                  value={emailDraft}
-                  onChange={(e) => setEmailDraft(e.target.value)}
-                  placeholder="name@gmail.com"
-                  className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-                />
+                <div className="flex items-center justify-between gap-1">
+                  <label className="text-[11px] font-semibold text-ink-muted">Google Email</label>
+                  {editingAccount && (
+                    <span className="inline-flex items-center gap-0.5 text-[9.5px] font-medium text-ink-soft">
+                      <Lock className="h-2.5 w-2.5" />
+                      <span>Locked</span>
+                    </span>
+                  )}
+                </div>
+                {editingAccount ? (
+                  <div
+                    aria-readonly="true"
+                    className="flex h-9 w-full items-center justify-between gap-2 rounded-xl border border-line bg-canvas/80 px-3 text-xs font-medium text-ink-muted select-all"
+                  >
+                    <span className="truncate">{editingAccount.email}</span>
+                    <Lock className="h-3 w-3 shrink-0 text-ink-soft" />
+                  </div>
+                ) : (
+                  <input
+                    type="email"
+                    required
+                    value={emailDraft}
+                    onChange={(e) => setEmailDraft(e.target.value)}
+                    placeholder="name@gmail.com (locked after save)"
+                    className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                  />
+                )}
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] font-semibold text-ink-muted">Account Name / Label</label>
@@ -2162,73 +2185,63 @@ export function GoogleAccountsView({
             </div>
           </div>
 
-          {/* 2. Storage */}
+          {/* 2. Storage, Quota & Last Active (Read-Only · System/Live Only) */}
           <div className="space-y-2 rounded-xl border border-line bg-canvas/45 p-2.5">
-            <div className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
-              2. Storage &amp; 24/7 Live Feed
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+                2. Storage, Quota &amp; Last Active
+              </span>
+              <span className="inline-flex items-center gap-1 text-[9.5px] font-medium text-ink-soft">
+                <Lock className="h-2.5 w-2.5" />
+                <span>Read-only · Live Google data</span>
+              </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-muted">Last Active</label>
-                <input
-                  type="date"
-                  value={lastActiveDraft}
-                  onChange={(e) => setLastActiveDraft(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-line bg-surface px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
-                />
+            {editingAccount ? (
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                <div className="rounded-lg border border-line-subtle bg-surface px-2 py-1.5">
+                  <div className="text-[9.5px] font-medium text-ink-soft">Last Active</div>
+                  <div className="truncate text-[11px] font-bold text-ink tabular-nums">
+                    {editingAccount.lastActiveDateIso || 'Not checked'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-line-subtle bg-surface px-2 py-1.5">
+                  <div className="text-[9.5px] font-medium text-ink-soft">Quota Used</div>
+                  <div className="truncate text-[11px] font-bold text-ink tabular-nums">
+                    {editingAccount.storageUsedGb !== null
+                      ? `${formatStorageGb(editingAccount.storageUsedGb)} / ${formatStorageGb(editingAccount.storageLimitGb)}`
+                      : `— / ${formatStorageGb(editingAccount.storageLimitGb)}`}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-line-subtle bg-surface px-2 py-1.5">
+                  <div className="text-[9.5px] font-medium text-ink-soft">Gmail</div>
+                  <div className="truncate text-[11px] font-bold text-ink tabular-nums">
+                    {editingAccount.storageGmailGb !== null &&
+                    editingAccount.storageGmailGb !== undefined
+                      ? formatStorageGb(editingAccount.storageGmailGb)
+                      : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-line-subtle bg-surface px-2 py-1.5">
+                  <div className="text-[9.5px] font-medium text-ink-soft">Google Photos</div>
+                  <div className="truncate text-[11px] font-bold text-ink tabular-nums">
+                    {editingAccount.storagePhotosGb !== null &&
+                    editingAccount.storagePhotosGb !== undefined
+                      ? formatStorageGb(editingAccount.storagePhotosGb)
+                      : '—'}
+                  </div>
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-muted">Used (GB)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={usedGbDraft}
-                  onChange={(e) => setUsedGbDraft(e.target.value)}
-                  placeholder="e.g. 4.2"
-                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                />
+            ) : (
+              <div className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface px-2.5 py-2 text-[10.5px] text-ink-muted">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
+                <span>
+                  Last active, storage, and quota cannot be edited manually — they update automatically after{' '}
+                  <strong className="font-semibold text-ink">Google Login</strong> or{' '}
+                  <strong className="font-semibold text-ink">24/7 Apps Script</strong>.
+                </span>
               </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-muted">Limit (GB)</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="1"
-                  value={limitGbDraft}
-                  onChange={(e) => setLimitGbDraft(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-muted">Gmail (GB, optional)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={gmailGbDraft}
-                  onChange={(e) => setGmailGbDraft(e.target.value)}
-                  placeholder="Auto via script or manual"
-                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-muted">Google Photos (GB, optional)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={photosGbDraft}
-                  onChange={(e) => setPhotosGbDraft(e.target.value)}
-                  placeholder="Auto via script or manual"
-                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-                />
-              </div>
-            </div>
+            )}
 
             {emailDraft.trim().toLowerCase() !== OWNER_EMAIL && (
               <div className="space-y-2 rounded-xl border border-line bg-surface/80 p-2.5">
@@ -2254,7 +2267,7 @@ export function GoogleAccountsView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => void handleCopyQuotaScript()}
@@ -2265,7 +2278,14 @@ export function GoogleAccountsView({
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
-                    <span>{copiedScript ? 'Script Copied!' : 'Copy Quota Script'}</span>
+                    <span>{copiedScript ? 'Script Copied!' : 'Copy Script'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowScriptCode((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    <span>{showScriptCode ? 'Hide' : 'Code'}</span>
                   </button>
                   <a
                     href="https://script.google.com/home/start"
@@ -2273,25 +2293,67 @@ export function GoogleAccountsView({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink"
                   >
-                    <span>script.google.com</span>
+                    <span>Apps Script</span>
                     <ExternalLink className="h-3 w-3" />
                   </a>
                 </div>
 
+                {showScriptCode && (
+                  <textarea
+                    readOnly
+                    rows={5}
+                    value={PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET}
+                    onFocus={(e) => e.currentTarget.select()}
+                    aria-label="Per-account Google Apps Script code"
+                    className="w-full rounded-lg border border-line bg-canvas p-2 font-mono text-[10px] leading-tight text-ink focus:border-accent focus:outline-none"
+                  />
+                )}
+
                 <p className="text-[10px] leading-snug text-ink-muted">
-                  1. Open <strong className="font-semibold text-ink">script.google.com</strong> signed
-                  into this Gmail · 2. Paste script → <strong className="font-semibold text-ink">Deploy → Web app</strong>{' '}
-                  (Access: <strong className="font-semibold text-ink">Anyone</strong>) · 3. Paste{' '}
-                  <code className="text-ink">/exec</code> URL below:
+                  1. Open <strong className="font-semibold text-ink">Apps Script</strong> &amp; tap top-right profile icon to switch to{' '}
+                  <strong className="font-semibold text-ink">
+                    {(editingAccount?.email || emailDraft || 'this Gmail').trim() || 'this Gmail'}
+                  </strong>{' '}
+                  · 2. New Project → replace <code className="text-ink">Code.gs</code> →{' '}
+                  <strong className="font-semibold text-ink">Deploy → Web app</strong> (Execute as:{' '}
+                  <strong className="font-semibold text-ink">Me</strong>, Who has access:{' '}
+                  <strong className="font-semibold text-ink">Anyone</strong>) · 3. Paste{' '}
+                  <code className="text-ink">/exec</code> URL below &amp; tap Test:
                 </p>
 
-                <input
-                  type="url"
-                  value={liveFeedUrlDraft}
-                  onChange={(e) => setLiveFeedUrlDraft(e.target.value)}
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  className="h-9 w-full rounded-xl border border-line bg-canvas px-3 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="url"
+                    value={liveFeedUrlDraft}
+                    onChange={(e) => {
+                      setLiveFeedUrlDraft(e.target.value);
+                      setFeedTestResult(null);
+                    }}
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={testingFeedUrl || !liveFeedUrlDraft.trim()}
+                    onClick={() => void handleTestLiveFeedUrl()}
+                    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-line bg-accent-soft px-2.5 text-[11px] font-semibold text-accent hover:border-accent/45 disabled:opacity-50 cursor-pointer"
+                  >
+                    {testingFeedUrl && <RefreshCw className="h-3 w-3 animate-spin" />}
+                    <span>{testingFeedUrl ? 'Testing…' : 'Test'}</span>
+                  </button>
+                </div>
+
+                {feedTestResult && (
+                  <div
+                    className={`rounded-lg border px-2 py-1.5 text-[10px] leading-snug ${
+                      feedTestResult.ok
+                        ? 'border-accent/35 bg-accent-soft text-accent'
+                        : 'border-[#e69f98] bg-[#fef4f3] text-[#b42318]'
+                    }`}
+                  >
+                    {feedTestResult.text}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2345,32 +2407,20 @@ export function GoogleAccountsView({
             </div>
 
             {inactivationTrackedDraft && (
-              <div className="space-y-2">
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={inactivationAlertDetectedDraft}
-                    onChange={(e) => setInactivationAlertDetectedDraft(e.target.checked)}
-                    className="h-3.5 w-3.5 accent-[#b42318]"
-                  />
-                  <span>Inactivation warning email received (flag alert)</span>
-                </label>
-                {inactivationAlertDetectedDraft && (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <input
-                      type="text"
-                      value={inactivationAlertSubjectDraft}
-                      onChange={(e) => setInactivationAlertSubjectDraft(e.target.value)}
-                      placeholder="Email subject (e.g. Inactive Google Account)"
-                      className="h-8 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none sm:col-span-2"
-                    />
-                    <input
-                      type="date"
-                      value={inactivationAlertDateDraft}
-                      onChange={(e) => setInactivationAlertDateDraft(e.target.value)}
-                      className="h-8 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
-                    />
+              <div className="rounded-xl border border-line-subtle bg-surface px-2.5 py-2 text-[10.5px] text-ink-muted">
+                {editingAccount?.inactivationAlertDetected ? (
+                  <div className="space-y-0.5 text-[#9b2219]">
+                    <div className="font-bold">
+                      Detected alert{editingAccount.inactivationAlertDateIso ? ` (${editingAccount.inactivationAlertDateIso})` : ''}
+                    </div>
+                    {editingAccount.inactivationAlertSubject && (
+                      <div className="truncate">{editingAccount.inactivationAlertSubject}</div>
+                    )}
                   </div>
+                ) : (
+                  <span>
+                    Auto-checked via Apps Script Gmail scan (alert status cannot be manually edited).
+                  </span>
                 )}
               </div>
             )}
