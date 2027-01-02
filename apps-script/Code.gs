@@ -252,7 +252,9 @@ function doPost(e) {
       (String(body.uploadScope || '').toLowerCase() === 'zayaan_gallery' ||
         Boolean(body.organizeByDate));
 
-    if (!isZayaanGalleryUpload && !isEmailAllowed(email)) {
+    var isPhotosVaultTrash = action === 'vault_trash';
+
+    if (!isZayaanGalleryUpload && !isPhotosVaultTrash && !isEmailAllowed(email)) {
       return jsonOut({
         ok: false,
         code: 'NOT_ALLOWED',
@@ -265,13 +267,6 @@ function doPost(e) {
     }
 
     if (action === 'vault_trash') {
-      if (!isOwnerEmail(email)) {
-        return jsonOut({
-          ok: false,
-          code: 'FORBIDDEN',
-          error: 'Only ' + OWNER_EMAIL + ' can move Photos_Vault files to Trash.',
-        });
-      }
       var trashId = String(body.fileId || '').trim();
       if (!trashId) {
         return jsonOut({ok: false, error: 'Missing fileId.'});

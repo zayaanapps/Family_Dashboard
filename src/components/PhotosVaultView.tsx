@@ -32,7 +32,6 @@ import {
   googleSignIn,
   initGoogleAuth,
 } from '../services/googleAuth';
-import {OWNER_EMAIL} from '../services/sheetSyncService';
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {
   loadCachedGalleryMeta,
@@ -275,7 +274,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   }, []);
 
   const effectiveEmail = (userEmail || signedInEmail || '').trim();
-  const isOwner = effectiveEmail.toLowerCase() === OWNER_EMAIL.toLowerCase();
+  const canTrash = Boolean(effectiveEmail);
 
   useEffect(() => {
     if (userEmail) {
@@ -726,7 +725,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         : 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6';
 
   const handleConfirmTrash = async () => {
-    if (!trashTarget || !isOwner || !effectiveEmail) return;
+    if (!trashTarget || !effectiveEmail) return;
     setIsTrashing(true);
     setLoadError(null);
     try {
@@ -1153,7 +1152,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
           token={token}
           file={activeLightboxPhoto.file}
           hideSourceMeta
-          canDelete={isOwner}
+          canDelete={canTrash}
           onDelete={(file) => setTrashTarget(file)}
           subtitle={[
             activeLightboxPhoto.datePrecision === 'month'
