@@ -44,11 +44,13 @@ public class MainActivity extends BridgeActivity {
     registerPlugin(NativeAppUpdaterPlugin.class);
     registerPlugin(NativeFileActionsPlugin.class);
     registerPlugin(NativeAdhanAlarmPlugin.class);
+    registerPlugin(NativeDevicePhotosPlugin.class);
     super.onCreate(savedInstanceState);
 
     configureSystemBars();
     AppUpdateNotifier.ensureChannels(this);
     AppUpdateNotifier.schedulePeriodicCheck(this);
+    DevicePhotoSyncWorker.scheduleIfEnabled(this);
     new Thread(() -> {
       AdhanAlarmScheduler.ensureBundledAdhanFile(getApplicationContext());
       AdhanAlarmScheduler.ensureBundledNamazFile(getApplicationContext());

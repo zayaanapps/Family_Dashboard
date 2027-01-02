@@ -3,6 +3,7 @@ import {
   BatteryCharging,
   Bell,
   CheckCircle2,
+  Image as ImageIcon,
   ShieldCheck,
 } from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -11,6 +12,7 @@ import {
   loadAdhanSettings,
   syncNativeAdhanAlarms,
 } from '../services/adhanAlarmService';
+import {getNativeDevicePhotosPlugin} from '../services/devicePhotoSyncService';
 import {isNativeAndroidApk} from '../utils/platform';
 import {BottomSheet} from './BottomSheet';
 
@@ -48,6 +50,7 @@ interface PermissionCheckState {
   notificationsAllowed: boolean;
   notificationRuntimeGranted: boolean;
   batteryUnrestricted: boolean;
+  photosAllowed: boolean;
   webPermission: NotificationPermission | 'unsupported';
 }
 
@@ -60,7 +63,7 @@ export function StartupPermissionsSheet({
 }: StartupPermissionsSheetProps) {
   const isApk = isNativeAndroidApk();
   const [open, setOpen] = useState(false);
-  const [busyKey, setBusyKey] = useState<'alarm' | 'notif' | 'battery' | null>(null);
+  const [busyKey, setBusyKey] = useState<'alarm' | 'notif' | 'battery' | 'photos' | null>(null);
   const [allDoneNotice, setAllDoneNotice] = useState(false);
   const [state, setState] = useState<PermissionCheckState>({
     checked: false,
@@ -68,6 +71,7 @@ export function StartupPermissionsSheet({
     notificationsAllowed: true,
     notificationRuntimeGranted: true,
     batteryUnrestricted: true,
+    photosAllowed: true,
     webPermission:
       typeof window !== 'undefined' && 'Notification' in window
         ? Notification.permission
@@ -93,11 +97,13 @@ export function StartupPermissionsSheet({
       if (isApk) {
         const alarmPlugin = getNativeAdhanAlarmPlugin();
         const updaterBridge = getNativeUpdaterBridge();
+        const photosPlugin = getNativeDevicePhotosPlugin();
 
         let alarmAllowed = true;
         let batteryUnrestricted = true;
         let notificationsAllowed = true;
         let notificationRuntimeGranted = true;
+        let photosAllowed = true;
 
         try {
           if (alarmPlugin && typeof alarmPlugin.canScheduleExactAlarms === 'function') {
@@ -115,6 +121,15 @@ export function StartupPermissionsSheet({
           }
         } catch {
           // Keep default if unavailable.
+        }
+
+        try {
+          if (photosPlugin && typeof photosPlugin.getPhotoPermissionStatus === 'function') {
+            const res = await photosPlugin.getPhotoPermissionStatus();
+            photosAllowed = Boolean(res?.granted);
+          }
+        } catch {
+          // Keep default if unavailable on older APK.
         }
 
         try {
@@ -145,7 +160,8 @@ export function StartupPermissionsSheet({
           }
         }
 
-        const missingAny = !alarmAllowed || !notificationsAllowed || !batteryUnrestricted;
+        const missingAny =
+          !alarmAllowed || !notificationsAllowed || !batteryUnrestricted || !photosAllowed;
 
         setState({
           checked: true,
@@ -153,6 +169,7 @@ export function StartupPermissionsSheet({
           notificationsAllowed,
           notificationRuntimeGranted,
           batteryUnrestricted,
+          photosAllowed,
           webPermission: 'unsupported',
         });
 
@@ -194,6 +211,7 @@ export function StartupPermissionsSheet({
         notificationsAllowed: perm === 'granted',
         notificationRuntimeGranted: perm === 'granted',
         batteryUnrestricted: true,
+        photosAllowed: true,
         webPermission: perm,
       });
 
@@ -301,6 +319,23 @@ export function StartupPermissionsSheet({
     }
   };
 
+  const handleRequestPhotos = async () => {
+    const plugin = getNativeDevicePhotosPlugin();
+    if (!plugin || typeof plugin.requestPhotoPermission !== 'function') return;
+    setBusyKey('photos');
+    try {
+      const res = await plugin.requestPhotoPermission();
+      if (!res?.granted && typeof plugin.openAppSettings === 'function') {
+        await plugin.openAppSettings();
+      }
+    } catch {
+      // Re-checked below.
+    } finally {
+      setBusyKey(null);
+      await checkAllPermissions(false);
+    }
+  };
+
   const handleGrantNext = async () => {
     if (!isApk) {
       await handleRequestNotifications();
@@ -316,6 +351,10 @@ export function StartupPermissionsSheet({
     }
     if (!state.batteryUnrestricted) {
       await handleRequestBattery();
+      return;
+    }
+    if (!state.photosAllowed) {
+      await handleRequestPhotos();
     }
   };
 
@@ -329,7 +368,8 @@ export function StartupPermissionsSheet({
   const pendingCount = isApk
     ? Number(!state.alarmAllowed) +
       Number(!state.notificationsAllowed) +
-      Number(!state.batteryUnrestricted)
+      Number(!state.batteryUnrestricted) +
+      Number(!state.photosAllowed)
     : Number(state.webPermission !== 'granted' && state.webPermission !== 'unsupported');
 
   return (
@@ -466,6 +506,42 @@ export function StartupPermissionsSheet({
                   </button>
                 )}
               </div>
+
+              {/* Device Photos Permission */}
+              <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-line bg-canvas/60 p-3">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <span
+                    className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
+                      state.photosAllowed
+                        ? 'border-[#b9dfc6] bg-[#eef8f1] text-[#1f6a3c]'
+                        : 'border-[#e8d1a8] bg-[#fdf6e7] text-[#8a5724]'
+                    }`}
+                  >
+                    <ImageIcon className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-ink">Device Photos</p>
+                    <p className="text-[11px] leading-snug text-ink-muted">
+                      Checks new camera photos to detect Zayaan
+                    </p>
+                  </div>
+                </div>
+                {state.photosAllowed ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#eef8f1] px-2 py-1 text-[11px] font-semibold text-[#1f6a3c]">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Allowed
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleRequestPhotos()}
+                    className="h-8 shrink-0 rounded-xl bg-accent px-3 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
+                  >
+                    {busyKey === 'photos' ? 'Opening…' : 'Allow'}
+                  </button>
+                )}
+              </div>
             </>
           ) : (
             <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-line bg-canvas/60 p-3">
@@ -531,7 +607,9 @@ export function StartupPermissionsSheet({
                   ? 'Allow Alarm Permission'
                   : !state.notificationsAllowed
                     ? 'Allow Notifications'
-                    : 'Allow Background Battery'
+                    : !state.batteryUnrestricted
+                      ? 'Allow Background Battery'
+                      : 'Allow Photo Access'
                 : 'Allow Notifications'}
             </button>
           )}

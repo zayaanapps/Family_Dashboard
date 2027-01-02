@@ -13,6 +13,7 @@ import {
   Images,
   Loader2,
   RefreshCw,
+  ScanFace,
   Upload,
   X,
 } from 'lucide-react';
@@ -65,6 +66,7 @@ import {
   type TimelinePhoto,
 } from '../utils/photoTimeline';
 import {isNativeAndroidApk} from '../utils/platform';
+import {DevicePhotoSyncPanel} from './DevicePhotoSyncPanel';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
 
@@ -320,6 +322,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [now] = useState(() => new Date());
 
   const [showUploadPanel, setShowUploadPanel] = useState(false);
+  const [showDeviceSync, setShowDeviceSync] = useState(false);
   const [queuedPhotos, setQueuedPhotos] = useState<QueuedUploadPhoto[]>([]);
   const [isReadingDates, setIsReadingDates] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -1239,7 +1242,26 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
             <button
               type="button"
               onClick={() => {
+                setShowDeviceSync((prev) => !prev);
+                setShowUploadPanel(false);
+              }}
+              disabled={!selectedFolder}
+              title="Auto-detect Zayaan photos on phone"
+              aria-label="Auto-detect Zayaan photos on phone"
+              aria-pressed={showDeviceSync}
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+                showDeviceSync
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-line bg-surface text-accent hover:bg-surface-muted'
+              }`}
+            >
+              <ScanFace className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setUploadNotice(null);
+                setShowDeviceSync(false);
                 setShowUploadPanel((prev) => !prev);
               }}
               disabled={isUploading || !selectedFolder}
@@ -1286,6 +1308,38 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           </div>
         </div>
       </section>
+
+      {showDeviceSync && selectedFolder && (
+        <DevicePhotoSyncPanel
+          libraryPhotos={allOrderedPhotos.map((p) => p.file)}
+          token={token}
+          folderId={selectedFolder.id}
+          userEmail={userEmail}
+          onClose={() => setShowDeviceSync(false)}
+          onPhotosUploaded={(uploaded) => {
+            if (uploaded.length === 0) return;
+            setRawPhotos((prev) => {
+              const existingIds = new Set(prev.map((p) => p.id));
+              const fresh = uploaded.filter((u) => !existingIds.has(u.id));
+              const merged = [...fresh, ...prev];
+              const nowTs = Date.now();
+              sessionGalleryCache = {
+                folderId: selectedFolder.id,
+                folderName: selectedFolder.name,
+                photos: merged,
+                savedAt: nowTs,
+              };
+              void saveCachedGalleryMeta({
+                folderId: selectedFolder.id,
+                folderName: selectedFolder.name,
+                photos: merged,
+                savedAt: nowTs,
+              });
+              return merged;
+            });
+          }}
+        />
+      )}
 
       {showUploadPanel && selectedFolder && (
         <section className="rounded-2xl border border-[#e3d2b4] bg-surface p-3 space-y-2.5 shadow-2xs">

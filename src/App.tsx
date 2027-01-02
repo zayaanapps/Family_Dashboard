@@ -39,6 +39,10 @@ import {
   type AdhanAlarmSettings,
 } from './services/adhanAlarmService';
 import {
+  runStartupAutoDevicePhotoCheck,
+  syncBackgroundJobConfig,
+} from './services/devicePhotoSyncService';
+import {
   formatGoogleSignInError,
   googleSignIn,
   googleSignOut,
@@ -154,6 +158,15 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
+
+  useEffect(() => {
+    if (!isApk || googleAuth.isChecking) return;
+    void syncBackgroundJobConfig(googleAuth.user?.email);
+    const timer = window.setTimeout(() => {
+      void runStartupAutoDevicePhotoCheck(googleAuth.user?.email);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [isApk, googleAuth.isChecking, googleAuth.user?.email]);
 
   useEffect(() => {
     setMemberNoteDraft(selectedMember?.note ?? '');

@@ -132,6 +132,10 @@ jobs:
           cp -f resources/android-native/AdhanPlaybackService.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/AdhanAlarmReceiver.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeAdhanAlarmPlugin.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/DevicePhotoFaceMatcher.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/DevicePhotoSyncWorker.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/DevicePhotoSyncJobService.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/NativeDevicePhotosPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
           # Bundle the original-quality home photo, Makkah Azan MP3 & mild Namaz sound inside the APK.
           mkdir -p android/app/src/main/assets
@@ -150,6 +154,9 @@ jobs:
             g = g.replace(/versionName\s+"[^"]*"/, `versionName "${appVersion}"`);
             if (!g.includes("play-services-auth")) {
               g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.android.gms:play-services-auth:21.2.0'\''");
+            }
+            if (!g.includes("mlkit:face-detection")) {
+              g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.mlkit:face-detection:16.1.7'\''");
             }
             fs.writeFileSync(gradlePath, g);
             // Add required APK permissions (notifications + boot check + self-install + legacy storage + alarms + foreground playback + battery + share queries)
@@ -192,12 +199,22 @@ jobs:
             if (!m.includes("READ_EXTERNAL_STORAGE")) {
               perms.push("    <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" android:maxSdkVersion=\"32\" />");
             }
+            if (!m.includes("READ_MEDIA_IMAGES")) {
+              perms.push("    <uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />");
+            }
+            if (!m.includes("ACCESS_NETWORK_STATE")) {
+              perms.push("    <uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\" />");
+            }
             if (perms.length > 0) {
               m = m.replace(/<application/, perms.join("\n") + "\n\n    <application");
             }
             if (!m.includes("AppUpdateCheckService")) {
               const serviceEntry = "        <service\n            android:name=\".AppUpdateCheckService\"\n            android:permission=\"android.permission.BIND_JOB_SERVICE\"\n            android:exported=\"false\" />\n    </application>";
               m = m.replace("</application>", serviceEntry);
+            }
+            if (!m.includes("DevicePhotoSyncJobService")) {
+              const devicePhotoServiceEntry = "        <service\n            android:name=\".DevicePhotoSyncJobService\"\n            android:permission=\"android.permission.BIND_JOB_SERVICE\"\n            android:exported=\"false\" />\n    </application>";
+              m = m.replace("</application>", devicePhotoServiceEntry);
             }
             if (!m.includes("AdhanPlaybackService")) {
               const adhanServiceEntry = "        <service\n            android:name=\".AdhanPlaybackService\"\n            android:exported=\"false\"\n            android:foregroundServiceType=\"mediaPlayback\" />\n    </application>";
