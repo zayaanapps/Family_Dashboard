@@ -14,6 +14,7 @@ import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
+import {ApprovalsCard, CloudSyncCard} from './components/CloudSyncCard';
 import {DriveBrowser} from './components/DriveBrowser';
 import {ExitConfirmSheet} from './components/ExitConfirmSheet';
 import {GoogleAccountsView} from './components/GoogleAccountsView';
@@ -513,18 +514,11 @@ export default function App() {
                   onOpenModule={setOpenModule}
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
-                  onClearAllData={clearAllData}
                   appUpdate={appUpdate}
                   syncStatus={syncStatus}
-                  syncError={syncError}
                   lastSyncedAt={lastSyncedAt}
-                  sheetUrl={sheetUrl}
-                  isOwner={isOwner}
                   allowedUsers={allowedUsers}
-                  userEmail={googleAuth.user?.email}
-                  onSyncNow={syncNow}
-                  onAddAccess={addFamilyAccess}
-                  onRemoveAccess={removeFamilyAccess}
+                  isOwner={isOwner}
                 />
               )}
             </>
@@ -572,11 +566,54 @@ export default function App() {
       {/* Google Account Manager sheet */}
       <BottomSheet
         open={openModule === 'accounts'}
-        title="Google Accounts"
+        title="Google Account Manager"
         subtitle="Tags, inactivity tracker & storage quota"
         onClose={() => setOpenModule(null)}
       >
         <GoogleAccountsView />
+      </BottomSheet>
+
+      {/* Cloud & Sync sheet */}
+      <BottomSheet
+        open={openModule === 'sync'}
+        title="Cloud & Sync"
+        subtitle="Google Sheet backup & device data"
+        onClose={() => setOpenModule(null)}
+      >
+        <CloudSyncCard
+          syncStatus={syncStatus}
+          syncError={syncError}
+          lastSyncedAt={lastSyncedAt}
+          sheetUrl={sheetUrl}
+          userEmail={googleAuth.user?.email}
+          hasSavedItems={
+            state.tasks.length > 0 ||
+            state.events.length > 0 ||
+            state.shopping.length > 0 ||
+            state.announcements.length > 0 ||
+            state.activity.length > 0 ||
+            (state.milestones?.length ?? 0) > 0 ||
+            state.members.some((m) => Boolean(m.note))
+          }
+          onSyncNow={syncNow}
+          onClearAllData={clearAllData}
+        />
+      </BottomSheet>
+
+      {/* Approvals sheet */}
+      <BottomSheet
+        open={openModule === 'approvals'}
+        title="Approvals"
+        subtitle="Approved family email access"
+        onClose={() => setOpenModule(null)}
+      >
+        <ApprovalsCard
+          isOwner={isOwner}
+          allowedUsers={allowedUsers}
+          userEmail={googleAuth.user?.email}
+          onAddAccess={addFamilyAccess}
+          onRemoveAccess={removeFamilyAccess}
+        />
       </BottomSheet>
 
       {/* Events quick sheet with add & delete */}

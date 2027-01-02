@@ -2,7 +2,7 @@ import {
   Check,
   CheckSquare,
   ChevronRight,
-  Database,
+  Cloud,
   Files,
   HardDrive,
   Images,
@@ -11,22 +11,19 @@ import {
   Megaphone,
   MoonStar,
   Plus,
+  ShieldCheck,
   ShoppingBasket,
   Smartphone,
   Trash2,
   Users,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import {useState, type FormEvent} from 'react';
 import type {AppUpdateState} from '../hooks/useAppUpdate';
 import {computeEventTiming, type CloudSyncStatus} from '../hooks/useFamilyState';
-import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import type {AllowedUser, EventItem, FamilyMember, FamilyState, NavTab, QuickModule} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {AppDownloadCard, AppUpdateCard} from './ApkFeaturesSection';
 import {Avatar} from './Avatar';
-import {CloudSyncCard} from './CloudSyncCard';
 import {FamilyTree} from './FamilyTree';
 
 interface FamilyViewProps {
@@ -490,18 +487,11 @@ interface MoreViewProps {
   onOpenModule: (module: QuickModule) => void;
   onOpenDrive: () => void;
   onOpenZayaanGallery: () => void;
-  onClearAllData: () => void;
   appUpdate: AppUpdateState;
   syncStatus: CloudSyncStatus;
-  syncError: string | null;
   lastSyncedAt: string | null;
-  sheetUrl: string | null;
-  isOwner: boolean;
   allowedUsers: AllowedUser[];
-  userEmail?: string | null;
-  onSyncNow: () => Promise<void>;
-  onAddAccess: (email: string, name?: string) => Promise<void>;
-  onRemoveAccess: (email: string) => Promise<void>;
+  isOwner: boolean;
 }
 
 export function MoreView({
@@ -510,34 +500,34 @@ export function MoreView({
   onOpenModule,
   onOpenDrive,
   onOpenZayaanGallery,
-  onClearAllData,
   appUpdate,
   syncStatus,
-  syncError,
   lastSyncedAt,
-  sheetUrl,
-  isOwner,
   allowedUsers,
-  userEmail,
-  onSyncNow,
-  onAddAccess,
-  onRemoveAccess,
+  isOwner,
 }: MoreViewProps) {
-  const isOnline = useOnlineStatus();
   const isApk = isNativeAndroidApk();
-  const [confirmClear, setConfirmClear] = useState(false);
 
   const pendingTasksCount = state.tasks.filter((t) => !t.completed).length;
   const shoppingLeft = state.shopping.filter((s) => !s.checked).length;
-  const milestoneCount = state.milestones?.length ?? 0;
-  const hasSavedItems =
-    state.tasks.length > 0 ||
-    state.events.length > 0 ||
-    state.shopping.length > 0 ||
-    state.announcements.length > 0 ||
-    state.activity.length > 0 ||
-    milestoneCount > 0 ||
-    state.members.some((m) => Boolean(m.note));
+  const syncedTimeLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : null;
+  const syncDesc =
+    syncStatus === 'syncing'
+      ? 'Syncing with Family_Dashboard…'
+      : syncStatus === 'synced'
+        ? syncedTimeLabel
+          ? `Synced at ${syncedTimeLabel}`
+          : 'Connected to Family_Dashboard'
+        : syncStatus === 'error'
+          ? 'Paused — using device data'
+          : syncStatus === 'not_allowed'
+            ? 'Account not approved yet'
+            : 'Sheet backup & device data';
 
   const primaryItems: Array<{
     id: string;
@@ -598,8 +588,8 @@ export function MoreView({
     },
     {
       id: 'accounts',
-      label: 'Google Accounts',
-      desc: 'Tags, inactivity & storage quota',
+      label: 'Google',
+      desc: 'Account Manager · tags & storage quota',
       icon: HardDrive,
       onClick: () => onOpenModule('accounts'),
     },
@@ -610,6 +600,26 @@ export function MoreView({
       badge: state.announcements.length > 0 ? state.announcements.length : undefined,
       icon: Megaphone,
       onClick: () => onOpenModule('announcements'),
+    },
+    {
+      id: 'sync',
+      label: 'Cloud & Sync',
+      desc: syncDesc,
+      icon: Cloud,
+      onClick: () => onOpenModule('sync'),
+    },
+    {
+      id: 'approvals',
+      label: 'Approvals',
+      desc:
+        allowedUsers.length > 0
+          ? isOwner
+            ? 'Manage approved family emails'
+            : 'Approved family email list'
+          : 'Approved family email access',
+      badge: allowedUsers.length > 0 ? allowedUsers.length : undefined,
+      icon: ShieldCheck,
+      onClick: () => onOpenModule('approvals'),
     },
   ];
 
@@ -677,67 +687,6 @@ export function MoreView({
           <h2 className="text-xs font-semibold text-ink">Android App</h2>
         </div>
         {isApk ? <AppUpdateCard appUpdate={appUpdate} /> : <AppDownloadCard />}
-      </section>
-
-      <section className="rounded-2xl border border-line bg-surface p-3 space-y-2 shadow-[0_3px_12px_-6px_rgba(0,122,85,0.14)]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-2">
-            <Database className="h-3.5 w-3.5 text-accent" />
-            <h2 className="text-xs font-semibold text-ink">Cloud Sync &amp; Data</h2>
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-accent-soft/60 px-2 py-0.5 text-[11px] font-semibold text-accent">
-            {isOnline ? (
-              <Wifi className="h-3 w-3 text-accent" />
-            ) : (
-              <WifiOff className="h-3 w-3 text-ink-muted" />
-            )}
-            {isOnline ? 'Online' : 'Offline'}
-          </span>
-        </div>
-        <CloudSyncCard
-          syncStatus={syncStatus}
-          syncError={syncError}
-          lastSyncedAt={lastSyncedAt}
-          sheetUrl={sheetUrl}
-          isOwner={isOwner}
-          allowedUsers={allowedUsers}
-          userEmail={userEmail}
-          onSyncNow={onSyncNow}
-          onAddAccess={onAddAccess}
-          onRemoveAccess={onRemoveAccess}
-        />
-        {hasSavedItems && (
-          <div className="flex items-center gap-2 pt-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                if (!confirmClear) {
-                  setConfirmClear(true);
-                  return;
-                }
-                onClearAllData();
-                setConfirmClear(false);
-              }}
-              className={`flex flex-1 min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                confirmClear
-                  ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
-                  : 'border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink'
-              }`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{confirmClear ? 'Tap again to clear all' : 'Clear saved data'}</span>
-            </button>
-            {confirmClear && (
-              <button
-                type="button"
-                onClick={() => setConfirmClear(false)}
-                className="min-h-[38px] rounded-xl border border-line bg-canvas px-3 text-xs font-medium text-ink cursor-pointer"
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-        )}
       </section>
     </div>
   );
