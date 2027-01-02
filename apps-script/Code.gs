@@ -268,28 +268,12 @@ function doPost(e) {
 
     if (action === 'vault_trash') {
       var trashId = String(body.fileId || '').trim();
-      if (!trashId) {
-        return jsonOut({ok: false, error: 'Missing fileId.'});
-      }
-      var trashFile = DriveApp.getFileById(trashId);
-      if (!isFileInsidePhotosVault(trashFile)) {
-        return jsonOut({ok: false, error: 'File is outside Photos_Vault.'});
-      }
-      trashFile.setTrashed(true);
-      return jsonOut({ok: true, trashed: true, fileId: trashId});
+      return jsonOut(handleVaultTrash(trashId));
     }
 
     if (action === 'vault_restore') {
       var restoreId = String(body.fileId || '').trim();
-      if (!restoreId) {
-        return jsonOut({ok: false, error: 'Missing fileId.'});
-      }
-      var restoreFile = DriveApp.getFileById(restoreId);
-      if (!isFileInsidePhotosVault(restoreFile)) {
-        return jsonOut({ok: false, error: 'File is outside Photos_Vault.'});
-      }
-      restoreFile.setTrashed(false);
-      return jsonOut({ok: true, restored: true, fileId: restoreId});
+      return jsonOut(handleVaultRestore(restoreId));
     }
 
     if (action === 'upload') {
@@ -3422,6 +3406,133 @@ function isFileInsidePhotosVault(file) {
   return false;
 }
 
+function isFolderInsidePhotosVault(folderId) {
+  if (!folderId) return false;
+  if (folderId === PHOTOS_VAULT_FOLDER_ID) return true;
+  try {
+    var folder = DriveApp.getFolderById(folderId);
+    return hasSpecificAncestor(folder, PHOTOS_VAULT_FOLDER_ID, 0, {});
+  } catch (e) {
+    return false;
+  }
+}
+
+function getVaultParentFolder(file) {
+  var parents = file.getParents();
+  while (parents.hasNext()) {
+    var parent = parents.next();
+    var pid = parent.getId();
+    if (pid === PHOTOS_VAULT_FOLDER_ID || hasSpecificAncestor(parent, PHOTOS_VAULT_FOLDER_ID, 0, {})) {
+      return parent;
+    }
+  }
+  return null;
+}
+
+function getOrCreateVaultTrashFolder() {
+  var vaultRoot = DriveApp.getFolderById(PHOTOS_VAULT_FOLDER_ID);
+  var iter = vaultRoot.getFoldersByName('_Trash');
+  while (iter.hasNext()) {
+    var existing = iter.next();
+    if (!existing.isTrashed()) return existing;
+  }
+  return vaultRoot.createFolder('_Trash');
+}
+
+function handleVaultTrash(trashId) {
+  if (!trashId) {
+    return {ok: false, error: 'Missing fileId.'};
+  }
+  var trashFile = DriveApp.getFileById(trashId);
+  if (!isFileInsidePhotosVault(trashFile)) {
+    return {ok: false, error: 'File is outside Photos_Vault.'};
+  }
+
+  var parentFolder = getVaultParentFolder(trashFile);
+  var parentId = parentFolder ? parentFolder.getId() : PHOTOS_VAULT_FOLDER_ID;
+  var props = PropertiesService.getScriptProperties();
+  var propKey = 'VAULT_TRASH_ORIG_' + trashId;
+
+  // 1. Direct Drive Trash succeeds when the Apps Script account owns the file.
+  try {
+    trashFile.setTrashed(true);
+    props.setProperty(propKey, JSON.stringify({method: 'trashed', parentId: parentId}));
+    return {ok: true, trashed: true, mode: 'trashed', fileId: trashId};
+  } catch (trashErr) {
+    // Expected when another account owns the file and shared Editor access.
+  }
+
+  // 2. Fallback for Editor access: move into hidden Photos_Vault/_Trash folder.
+  try {
+    var vaultTrashFolder = getOrCreateVaultTrashFolder();
+    props.setProperty(propKey, JSON.stringify({method: 'moved', parentId: parentId}));
+    trashFile.moveTo(vaultTrashFolder);
+    return {ok: true, trashed: true, mode: 'vault_trash_folder', fileId: trashId};
+  } catch (moveErr) {
+    // Continue to removeFile fallback if cross-owner moveTo is restricted.
+  }
+
+  // 3. Final Editor fallback: remove from the subfolder so it is immediately deleted from Photos_Vault.
+  if (parentFolder) {
+    try {
+      props.setProperty(propKey, JSON.stringify({method: 'removed', parentId: parentId}));
+      parentFolder.removeFile(trashFile);
+      return {ok: true, trashed: true, mode: 'removed_from_folder', fileId: trashId};
+    } catch (removeErr) {
+      props.deleteProperty(propKey);
+    }
+  } else {
+    props.deleteProperty(propKey);
+  }
+
+  return {
+    ok: false,
+    error:
+      'Drive Editor access is required to delete. Share Photos_Vault with ' +
+      OWNER_EMAIL +
+      ' as Editor in Google Drive, then retry.',
+  };
+}
+
+function handleVaultRestore(restoreId) {
+  if (!restoreId) {
+    return {ok: false, error: 'Missing fileId.'};
+  }
+  var restoreFile = DriveApp.getFileById(restoreId);
+  var props = PropertiesService.getScriptProperties();
+  var propKey = 'VAULT_TRASH_ORIG_' + restoreId;
+  var meta = null;
+  try {
+    var rawMeta = props.getProperty(propKey);
+    if (rawMeta) meta = JSON.parse(rawMeta);
+  } catch (ignore) {
+    meta = null;
+  }
+
+  var hasValidSavedParent = Boolean(
+    meta && meta.parentId && isFolderInsidePhotosVault(String(meta.parentId)),
+  );
+  if (!isFileInsidePhotosVault(restoreFile) && !hasValidSavedParent) {
+    return {ok: false, error: 'File is outside Photos_Vault.'};
+  }
+
+  if (restoreFile.isTrashed()) {
+    restoreFile.setTrashed(false);
+  }
+
+  if (hasValidSavedParent && meta.parentId) {
+    var destFolder = DriveApp.getFolderById(String(meta.parentId));
+    if (meta.method === 'removed') {
+      destFolder.addFile(restoreFile);
+    } else if (meta.method === 'moved') {
+      restoreFile.moveTo(destFolder);
+    }
+  }
+
+  props.deleteProperty(propKey);
+  return {ok: true, restored: true, fileId: restoreId};
+}
+
 function hasSpecificAncestor(folder, targetId, depth, visited) {
   if (!folder || depth > 14) return false;
   var id = folder.getId();
@@ -3467,6 +3578,7 @@ function handleListFolder(folderId) {
   var subFolders = folder.getFolders();
   while (subFolders.hasNext()) {
     var sub = subFolders.next();
+    if (String(sub.getName() || '').trim().toLowerCase() === '_trash') continue;
     items.push({
       id: sub.getId(),
       name: sub.getName(),

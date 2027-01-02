@@ -626,7 +626,7 @@ export async function crawlFolderPhotosRecursively(
     for (const item of items) {
       if (item.category === 'folder') {
         const lowerFolder = item.name.trim().toLowerCase();
-        if (lowerFolder === 'temp' || lowerFolder === '_temp') continue;
+        if (lowerFolder === 'temp' || lowerFolder === '_temp' || lowerFolder === '_trash') continue;
         childFolders.push(item);
       } else if (item.category === 'image') {
         if (existingPhotoIds?.has(item.id)) continue;
