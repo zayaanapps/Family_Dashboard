@@ -562,6 +562,7 @@ export async function crawlFolderPhotosRecursively(
   rootFolderId: string,
   rootFolderName: string,
   options?: {
+    existingPhotoIds?: Set<string>;
     onProgress?: (progress: CrawlProgress) => void;
     onBatch?: (photos: DriveFileItem[]) => void;
     signal?: AbortSignal;
@@ -569,11 +570,44 @@ export async function crawlFolderPhotosRecursively(
 ): Promise<{photos: DriveFileItem[]; foldersScanned: number}> {
   const queue: Array<{id: string; path: string}> = [{id: rootFolderId, path: ''}];
   const seenFolders = new Set<string>([rootFolderId]);
+  const existingPhotoIds = options?.existingPhotoIds;
   const photos: DriveFileItem[] = [];
   const seenPhotoIds = new Set<string>();
   let foldersScanned = 0;
 
   const CONCURRENCY = 4;
+
+  const collectFolderItems = (items: DriveFileItem[], parentPath: string) => {
+    const childFolders: DriveFileItem[] = [];
+    for (const item of items) {
+      if (item.category === 'folder') {
+        const lowerFolder = item.name.trim().toLowerCase();
+        if (lowerFolder === 'temp' || lowerFolder === '_temp') continue;
+        childFolders.push(item);
+      } else if (item.category === 'image') {
+        if (existingPhotoIds?.has(item.id)) continue;
+        if (!seenPhotoIds.has(item.id)) {
+          seenPhotoIds.add(item.id);
+          photos.push({
+            ...item,
+            folderPath: parentPath || rootFolderName,
+          });
+        }
+      }
+    }
+
+    // Check newest date folders first (e.g. 2027 -> 2026 -> 2025).
+    childFolders.sort((a, b) =>
+      b.name.localeCompare(a.name, undefined, {numeric: true, sensitivity: 'base'}),
+    );
+    for (const folder of childFolders) {
+      if (!seenFolders.has(folder.id)) {
+        seenFolders.add(folder.id);
+        const nextPath = parentPath ? `${parentPath} › ${folder.name}` : folder.name;
+        queue.push({id: folder.id, path: nextPath});
+      }
+    }
+  };
 
   const worker = async () => {
     while (queue.length > 0) {
@@ -592,25 +626,7 @@ export async function crawlFolderPhotosRecursively(
       const items = await listFolderContents(token, current.id, options?.signal);
       foldersScanned += 1;
 
-      for (const item of items) {
-        if (item.category === 'folder') {
-          const lowerFolder = item.name.trim().toLowerCase();
-          if (lowerFolder === 'temp' || lowerFolder === '_temp') continue;
-          if (!seenFolders.has(item.id)) {
-            seenFolders.add(item.id);
-            const nextPath = current.path ? `${current.path} › ${item.name}` : item.name;
-            queue.push({id: item.id, path: nextPath});
-          }
-        } else if (item.category === 'image') {
-          if (!seenPhotoIds.has(item.id)) {
-            seenPhotoIds.add(item.id);
-            photos.push({
-              ...item,
-              folderPath: current.path || rootFolderName,
-            });
-          }
-        }
-      }
+      collectFolderItems(items, current.path);
 
       if (photos.length > prevCount && !options?.signal?.aborted) {
         options?.onBatch?.([...photos]);
@@ -629,24 +645,7 @@ export async function crawlFolderPhotosRecursively(
   if (firstBatch) {
     const items = await listFolderContents(token, firstBatch.id, options?.signal);
     foldersScanned = 1;
-    for (const item of items) {
-      if (item.category === 'folder') {
-        const lowerFolder = item.name.trim().toLowerCase();
-        if (lowerFolder === 'temp' || lowerFolder === '_temp') continue;
-        if (!seenFolders.has(item.id)) {
-          seenFolders.add(item.id);
-          queue.push({id: item.id, path: item.name});
-        }
-      } else if (item.category === 'image') {
-        if (!seenPhotoIds.has(item.id)) {
-          seenPhotoIds.add(item.id);
-          photos.push({
-            ...item,
-            folderPath: rootFolderName,
-          });
-        }
-      }
-    }
+    collectFolderItems(items, '');
     if (photos.length > 0 && !options?.signal?.aborted) {
       options?.onBatch?.([...photos]);
     }

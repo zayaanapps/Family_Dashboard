@@ -310,6 +310,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<CrawlProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
 
   const [density, setDensity] = useState<GridDensity>('compact');
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
@@ -335,8 +336,22 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
 
   const abortRef = useRef<AbortController | null>(null);
   const isCrawlingRef = useRef(false);
+  const rawPhotosRef = useRef<DriveFileItem[]>(rawPhotos);
+  const refreshTimerRef = useRef<number | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    rawPhotosRef.current = rawPhotos;
+  }, [rawPhotos]);
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current !== null) {
+        window.clearTimeout(refreshTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleFixPhotoDate = async (
     file: DriveFileItem,
@@ -600,6 +615,17 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
     return unsubscribe;
   }, []);
 
+  const showTransientRefreshNotice = useCallback((message: string) => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    setRefreshNotice(message);
+    refreshTimerRef.current = window.setTimeout(() => {
+      setRefreshNotice(null);
+      refreshTimerRef.current = null;
+    }, 3500);
+  }, []);
+
   const runCrawl = useCallback(
     async (
       activeToken: string,
@@ -639,6 +665,29 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         }
       }
 
+      // Preserve existing loaded/cached photos and scan strictly for new photos when available.
+      let existingPhotos: DriveFileItem[] = [];
+      if (rawPhotosRef.current.length > 0) {
+        existingPhotos = rawPhotosRef.current;
+      } else if (
+        sessionGalleryCache &&
+        sessionGalleryCache.folderId === folder.id &&
+        sessionGalleryCache.photos.length > 0
+      ) {
+        existingPhotos = sessionGalleryCache.photos;
+      } else {
+        const persisted = await loadCachedGalleryMeta(folder.id);
+        if (persisted && persisted.photos.length > 0) {
+          existingPhotos = persisted.photos;
+          setRawPhotos(existingPhotos);
+        }
+      }
+
+      const isIncrementalCheck = existingPhotos.length > 0;
+      const existingIds = isIncrementalCheck
+        ? new Set(existingPhotos.map((p) => p.id))
+        : undefined;
+
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -647,6 +696,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       if (!background) {
         setIsScanning(true);
         setLoadError(null);
+        setRefreshNotice(null);
         setProgress({
           foldersScanned: 0,
           photosFound: 0,
@@ -660,13 +710,19 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           folder.id,
           folder.name,
           {
+            existingPhotoIds: existingIds,
             signal: controller.signal,
             onProgress: background ? undefined : (info) => setProgress(info),
             onBatch: background
               ? undefined
-              : (partialPhotos) => {
-                  if (!controller.signal.aborted) {
-                    setRawPhotos(partialPhotos);
+              : (partialNewPhotos) => {
+                  if (controller.signal.aborted) return;
+                  if (isIncrementalCheck) {
+                    if (partialNewPhotos.length > 0) {
+                      setRawPhotos([...partialNewPhotos, ...existingPhotos]);
+                    }
+                  } else {
+                    setRawPhotos(partialNewPhotos);
                   }
                 },
           },
@@ -674,19 +730,61 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         if (controller.signal.aborted) return;
 
         const nowTs = Date.now();
-        sessionGalleryCache = {
-          folderId: folder.id,
-          folderName: folder.name,
-          photos: result.photos,
-          savedAt: nowTs,
-        };
-        setRawPhotos(result.photos);
-        void saveCachedGalleryMeta({
-          folderId: folder.id,
-          folderName: folder.name,
-          photos: result.photos,
-          savedAt: nowTs,
-        });
+        if (isIncrementalCheck) {
+          const newPhotos = result.photos.filter((p) => !existingIds?.has(p.id));
+          if (newPhotos.length > 0) {
+            const merged = [...newPhotos, ...existingPhotos];
+            sessionGalleryCache = {
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: merged,
+              savedAt: nowTs,
+            };
+            setRawPhotos(merged);
+            void saveCachedGalleryMeta({
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: merged,
+              savedAt: nowTs,
+            });
+            if (!background) {
+              showTransientRefreshNotice(
+                `Added ${newPhotos.length} new photo${newPhotos.length === 1 ? '' : 's'}.`,
+              );
+            }
+          } else {
+            // Keep existing photos & thumbnails completely untouched when no new photos exist.
+            sessionGalleryCache = {
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: existingPhotos,
+              savedAt: nowTs,
+            };
+            void saveCachedGalleryMeta({
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: existingPhotos,
+              savedAt: nowTs,
+            });
+            if (!background) {
+              showTransientRefreshNotice('No new photos found.');
+            }
+          }
+        } else {
+          sessionGalleryCache = {
+            folderId: folder.id,
+            folderName: folder.name,
+            photos: result.photos,
+            savedAt: nowTs,
+          };
+          setRawPhotos(result.photos);
+          void saveCachedGalleryMeta({
+            folderId: folder.id,
+            folderName: folder.name,
+            photos: result.photos,
+            savedAt: nowTs,
+          });
+        }
       } catch (err) {
         if (controller.signal.aborted) return;
         if (background) {
@@ -715,7 +813,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         }
       }
     },
-    [],
+    [showTransientRefreshNotice],
   );
 
   useEffect(() => {
@@ -1179,8 +1277,8 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
                 void runCrawl(token, selectedFolder, true)
               }
               disabled={isScanning || !selectedFolder}
-              title="Refresh gallery"
-              aria-label="Refresh gallery"
+              title="Check for new photos"
+              aria-label="Check for new photos"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
@@ -1415,8 +1513,22 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         <div className="flex items-center gap-2.5 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2.5 text-xs font-medium text-ink">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
           <span className="min-w-0 flex-1 truncate tabular-nums">
-            Loading photos… {progress.photosFound} found
+            {rawPhotos.length > 0
+              ? progress.photosFound > 0
+                ? `Checking for new photos… ${progress.photosFound} new found`
+                : 'Checking for new photos…'
+              : `Loading photos… ${progress.photosFound} found`}
           </span>
+        </div>
+      )}
+
+      {!isScanning && refreshNotice && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2 text-xs font-medium text-accent"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>{refreshNotice}</span>
         </div>
       )}
 
