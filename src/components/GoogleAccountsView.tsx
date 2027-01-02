@@ -1199,20 +1199,29 @@ export function GoogleAccountsView({
         </div>
       </div>
 
-      {/* Active Inactivation Email Notification Banner */}
+      {/* Compact 1-line Inactivation Email Alert Summary (per-account details shown once on each card) */}
       {mailWarningAccounts.length > 0 && (
         <div
           role="alert"
-          className="space-y-1.5 rounded-2xl border border-[#e69f98] bg-[#fef2f1] p-2.5 text-[#9b2219]"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-[1.5px] border-[#d97066] bg-[#fef2f1] px-2.5 py-2 text-[#9b2219]"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold">
-              <Bell className="h-3.5 w-3.5 shrink-0 text-[#b42318]" />
-              <span>
-                Inactivation Email Detected ({mailWarningAccounts.length}{' '}
-                {mailWarningAccounts.length === 1 ? 'account' : 'accounts'})
-              </span>
-            </div>
+          <div className="flex min-w-0 items-center gap-1.5 text-xs font-bold">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-[#b42318]" />
+            <span className="truncate">
+              Inactivation warning in {mailWarningAccounts.length}{' '}
+              {mailWarningAccounts.length === 1 ? 'account' : 'accounts'}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {filterTag !== 'mail_alert' && (
+              <button
+                type="button"
+                onClick={() => setFilterTag('mail_alert')}
+                className="rounded-lg border border-[#d97066] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#b42318] hover:bg-[#fde4e1] cursor-pointer"
+              >
+                Show
+              </button>
+            )}
             <a
               href="https://mail.google.com/"
               target="_blank"
@@ -1223,86 +1232,61 @@ export function GoogleAccountsView({
               <ExternalLink className="h-2.5 w-2.5" />
             </a>
           </div>
-          <div className="space-y-1">
-            {mailWarningAccounts.map((w) => (
-              <div
-                key={w.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f2c4bf] bg-white px-2 py-1.5 text-[10.5px]"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-bold text-[#9b2219]">{w.email}</div>
-                  {w.inactivationAlertSubject && (
-                    <div className="truncate text-[10px] text-[#7a271a]">
-                      {w.inactivationAlertSubject}
-                      {w.inactivationAlertDateIso ? ` · ${w.inactivationAlertDateIso}` : ''}
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDismissInactivationAlert(w.id)}
-                  className="shrink-0 rounded-lg border border-[#e69f98] bg-[#fef2f1] px-2 py-0.5 text-[10px] font-semibold text-[#b42318] hover:bg-[#fde4e1] cursor-pointer"
-                >
-                  Dismiss
-                </button>
-              </div>
-            ))}
-          </div>
         </div>
       )}
 
-      {/* Ultra-compact 3-tile Summary Bar + Primary Buttons */}
-      <div className="grid grid-cols-3 gap-1.5">
-        <div className="rounded-xl border border-line bg-surface px-2 py-1.5 text-center">
-          <div className="inline-flex items-center gap-1 text-ink-muted">
-            <Database className="h-2.5 w-2.5 text-accent" />
-            <span className="text-[9.5px] font-medium">Free Total</span>
+      {/* Multi-account Totals Bar (only shown when comparing 2+ accounts so single-account stats aren't repeated) */}
+      {accounts.length > 1 && (
+        <div className="grid grid-cols-3 gap-1.5">
+          <div className="rounded-xl border-[1.5px] border-line bg-surface px-2 py-1.5 text-center shadow-2xs">
+            <div className="inline-flex items-center gap-1 text-ink-muted">
+              <Database className="h-2.5 w-2.5 text-accent" />
+              <span className="text-[9.5px] font-medium">Free Total</span>
+            </div>
+            <div className="truncate text-[12.5px] font-bold leading-tight text-accent tabular-nums">
+              {formatStorageGb(stats.totalFree)}
+            </div>
           </div>
-          <div className="truncate text-[12.5px] font-bold leading-tight text-accent tabular-nums">
-            {accounts.length > 0 ? formatStorageGb(stats.totalFree) : '—'}
-          </div>
-        </div>
 
-        <div className="rounded-xl border border-line bg-surface px-2 py-1.5 text-center">
-          <div className="inline-flex items-center gap-1 text-ink-muted">
-            <HardDrive className="h-2.5 w-2.5 text-accent" />
-            <span className="text-[9.5px] font-medium">Used / Cap</span>
+          <div className="rounded-xl border-[1.5px] border-line bg-surface px-2 py-1.5 text-center shadow-2xs">
+            <div className="inline-flex items-center gap-1 text-ink-muted">
+              <HardDrive className="h-2.5 w-2.5 text-accent" />
+              <span className="text-[9.5px] font-medium">Used / Cap</span>
+            </div>
+            <div className="truncate text-[11.5px] font-bold leading-tight text-ink tabular-nums">
+              {`${formatStorageGb(stats.totalUsed)} / ${Math.round(stats.totalLimit)}G`}
+            </div>
           </div>
-          <div className="truncate text-[11.5px] font-bold leading-tight text-ink tabular-nums">
-            {accounts.length > 0
-              ? `${formatStorageGb(stats.totalUsed)} / ${Math.round(stats.totalLimit)}G`
-              : '—'}
-          </div>
-        </div>
 
-        <div
-          className={`rounded-xl border px-2 py-1.5 text-center ${
-            stats.alertsCount > 0
-              ? 'border-[#e69f98] bg-[#fef4f3]'
-              : 'border-line bg-surface'
-          }`}
-        >
           <div
-            className={`inline-flex items-center gap-1 ${
-              stats.alertsCount > 0 ? 'text-[#b42318]' : 'text-ink-muted'
+            className={`rounded-xl border-[1.5px] px-2 py-1.5 text-center shadow-2xs ${
+              stats.alertsCount > 0
+                ? 'border-[#d97066] bg-[#fef4f3]'
+                : 'border-line bg-surface'
             }`}
           >
-            {stats.alertsCount > 0 ? (
-              <AlertTriangle className="h-2.5 w-2.5" />
-            ) : (
-              <CheckCircle2 className="h-2.5 w-2.5 text-accent" />
-            )}
-            <span className="text-[9.5px] font-medium">Alerts</span>
-          </div>
-          <div
-            className={`text-[12.5px] font-bold leading-tight tabular-nums ${
-              stats.alertsCount > 0 ? 'text-[#b42318]' : 'text-accent'
-            }`}
-          >
-            {stats.alertsCount}
+            <div
+              className={`inline-flex items-center gap-1 ${
+                stats.alertsCount > 0 ? 'text-[#b42318]' : 'text-ink-muted'
+              }`}
+            >
+              {stats.alertsCount > 0 ? (
+                <AlertTriangle className="h-2.5 w-2.5" />
+              ) : (
+                <CheckCircle2 className="h-2.5 w-2.5 text-accent" />
+              )}
+              <span className="text-[9.5px] font-medium">Alerts</span>
+            </div>
+            <div
+              className={`text-[12.5px] font-bold leading-tight tabular-nums ${
+                stats.alertsCount > 0 ? 'text-[#b42318]' : 'text-accent'
+              }`}
+            >
+              {stats.alertsCount}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Compact Action Row */}
       <div className="flex items-center gap-1.5">
@@ -1523,13 +1507,26 @@ export function GoogleAccountsView({
               ? gmailPct + photosPct
               : Math.min(100 - drivePct, (photosMailGb / limitSafe) * 100);
             const trashPct = Math.min(100 - drivePct - photosMailPct, (trashGb / limitSafe) * 100);
+            const mailFreshness = acc.inactivationAlertCheckedIso
+              ? formatFreshnessLabel(acc.inactivationAlertCheckedIso, null, nowMs)
+              : null;
+            const redundantTerms = new Set(
+              [acc.purpose, acc.label, acc.displayName]
+                .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+                .map((s) => s.trim().toLowerCase()),
+            );
+            const visibleCardTags = Array.from(
+              new Set(
+                acc.tags.filter((t) => !redundantTerms.has(t.trim().toLowerCase())),
+              ),
+            );
 
             return (
               <div
                 key={acc.id}
-                className={`rounded-2xl border bg-surface p-2 space-y-1.5 ${
+                className={`rounded-2xl border-[1.5px] bg-surface p-2 space-y-1.5 shadow-2xs ${
                   status.level === 'urgent' || (pct !== null && pct >= 90)
-                    ? 'border-[#e69f98]'
+                    ? 'border-[#d97066]'
                     : 'border-line'
                 }`}
               >
@@ -1581,7 +1578,10 @@ export function GoogleAccountsView({
                           ) : (
                             <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />
                           )}
-                          <span>{status.summary}</span>
+                          <span>
+                            {status.summary}
+                            {acc.lastActiveDateIso ? ` (${acc.lastActiveDateIso})` : ''}
+                          </span>
                         </span>
                         {acc.storageCheckedAt && (
                           <span
@@ -1711,21 +1711,21 @@ export function GoogleAccountsView({
                             </strong>
                           </span>
                         </span>
-                        {acc.inactivationAlertCheckedIso && (
+                        {mailFreshness && (!acc.storageCheckedAt || mailFreshness.text !== freshness.text) && (
                           <span className="tabular-nums text-ink-soft">
-                            {formatFreshnessLabel(acc.inactivationAlertCheckedIso, null, nowMs).text}
+                            {mailFreshness.text}
                           </span>
                         )}
                       </div>
                     )
                   )}
 
-                  {acc.tags.length > 0 && (
+                  {visibleCardTags.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1">
-                      {acc.tags.map((tag) => (
+                      {visibleCardTags.map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center gap-0.5 rounded-md border border-line-subtle bg-[#f4fbf7] px-1.5 py-0 text-[9.5px] font-medium text-ink-muted"
+                          className="inline-flex items-center gap-0.5 rounded-md border border-line bg-[#f4fbf7] px-1.5 py-0 text-[9.5px] font-medium text-ink-muted"
                         >
                           <Tag className="h-2 w-2 text-accent" />
                           <span>{tag}</span>
@@ -1737,7 +1737,7 @@ export function GoogleAccountsView({
 
                 {/* Compact Separated Storage Quota Breakdown */}
                 {pct !== null && acc.storageUsedGb !== null && freeGb !== null ? (
-                  <div className="space-y-1.5 rounded-xl border border-line-subtle bg-canvas/65 p-1.5">
+                  <div className="space-y-1.5 rounded-xl border border-line bg-canvas/65 p-1.5">
                     <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums">
                       <span
                         className={`font-bold ${
@@ -1757,81 +1757,50 @@ export function GoogleAccountsView({
 
                     {/* Segmented Storage Bar */}
                     {hasSegmentedData ? (
-                      <div className="space-y-1">
-                        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                          {drivePct > 0 && (
-                            <div
-                              className="h-full bg-[#007a55]"
-                              style={{width: `${drivePct}%`}}
-                              title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
-                            />
-                          )}
-                          {hasExactMailPhotosSplit ? (
-                            <>
-                              {gmailPct > 0 && (
-                                <div
-                                  className="h-full bg-[#d93025]"
-                                  style={{width: `${gmailPct}%`}}
-                                  title={`Gmail: ${formatStorageGb(gmailBarGb)}`}
-                                />
-                              )}
-                              {photosPct > 0 && (
-                                <div
-                                  className="h-full bg-[#2563eb]"
-                                  style={{width: `${photosPct}%`}}
-                                  title={`Google Photos: ${formatStorageGb(photosBarGb)}`}
-                                />
-                              )}
-                            </>
-                          ) : (
-                            photosMailPct > 0 && (
+                      <div className="flex h-2 w-full overflow-hidden rounded-full border border-line bg-surface-muted">
+                        {drivePct > 0 && (
+                          <div
+                            className="h-full bg-[#007a55]"
+                            style={{width: `${drivePct}%`}}
+                            title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
+                          />
+                        )}
+                        {hasExactMailPhotosSplit ? (
+                          <>
+                            {gmailPct > 0 && (
+                              <div
+                                className="h-full bg-[#d93025]"
+                                style={{width: `${gmailPct}%`}}
+                                title={`Gmail: ${formatStorageGb(gmailBarGb)}`}
+                              />
+                            )}
+                            {photosPct > 0 && (
                               <div
                                 className="h-full bg-[#2563eb]"
-                                style={{width: `${photosMailPct}%`}}
-                                title={`Google Photos & Gmail: ${formatStorageGb(photosMailGb)}`}
+                                style={{width: `${photosPct}%`}}
+                                title={`Google Photos: ${formatStorageGb(photosBarGb)}`}
                               />
-                            )
-                          )}
-                          {trashPct > 0 && (
+                            )}
+                          </>
+                        ) : (
+                          photosMailPct > 0 && (
                             <div
-                              className="h-full bg-[#d97706]"
-                              style={{width: `${trashPct}%`}}
-                              title={`Drive Trash: ${formatStorageGb(trashGb)}`}
+                              className="h-full bg-[#2563eb]"
+                              style={{width: `${photosMailPct}%`}}
+                              title={`Google Photos & Gmail: ${formatStorageGb(photosMailGb)}`}
                             />
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9px] font-medium text-ink-soft">
-                          <span className="inline-flex items-center gap-1">
-                            <span className="h-1.5 w-1.5 rounded-full bg-[#007a55]" />
-                            Drive
-                          </span>
-                          {hasExactMailPhotosSplit ? (
-                            <>
-                              <span className="inline-flex items-center gap-1">
-                                <span className="h-1.5 w-1.5 rounded-full bg-[#d93025]" />
-                                Gmail
-                              </span>
-                              <span className="inline-flex items-center gap-1">
-                                <span className="h-1.5 w-1.5 rounded-full bg-[#2563eb]" />
-                                Photos
-                              </span>
-                            </>
-                          ) : (
-                            <span className="inline-flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#2563eb]" />
-                              Photos &amp; Gmail (shared)
-                            </span>
-                          )}
-                          {trashPct > 0 && (
-                            <span className="inline-flex items-center gap-1">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#d97706]" />
-                              Trash
-                            </span>
-                          )}
-                        </div>
+                          )
+                        )}
+                        {trashPct > 0 && (
+                          <div
+                            className="h-full bg-[#d97706]"
+                            style={{width: `${trashPct}%`}}
+                            title={`Drive Trash: ${formatStorageGb(trashGb)}`}
+                          />
+                        )}
                       </div>
                     ) : (
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                      <div className="h-2 w-full overflow-hidden rounded-full border border-line bg-surface-muted">
                         <div
                           className={`h-full rounded-full transition-all ${
                             pct >= 90
@@ -1845,43 +1814,57 @@ export function GoogleAccountsView({
                       </div>
                     )}
 
-                    {/* Separated Services: Gmail, Google Photos, Drive, Sheets, Docs, Slides */}
+                    {/* Separated Services: Gmail, Google Photos (or single shared tile until split), Drive, Sheets, Docs, Slides */}
                     <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
-                      {/* 1. Gmail */}
-                      <div className="rounded-lg border border-line-subtle bg-surface px-1.5 py-1">
-                        <div className="flex items-center gap-1 text-[#b42318]">
-                          <Mail className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate text-[9px] font-medium text-ink-soft">Gmail</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                          {gmailDisplay.value}
-                        </div>
-                        {gmailDisplay.note && (
-                          <div className="truncate text-[8.5px] leading-none text-ink-soft">
-                            {gmailDisplay.note}
+                      {hasExactMailPhotosSplit ? (
+                        <>
+                          {/* 1. Gmail */}
+                          <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
+                            <div className="flex items-center gap-1 text-[#b42318]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d93025]" />
+                              <Mail className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate text-[9px] font-medium text-ink-soft">Gmail</span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
+                              {gmailDisplay.value}
+                            </div>
                           </div>
-                        )}
-                      </div>
 
-                      {/* 2. Google Photos */}
-                      <div className="rounded-lg border border-line-subtle bg-surface px-1.5 py-1">
-                        <div className="flex items-center gap-1 text-[#2563eb]">
-                          <Images className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate text-[9px] font-medium text-ink-soft">Photos</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                          {photosDisplay.value}
-                        </div>
-                        {photosDisplay.note && (
-                          <div className="truncate text-[8.5px] leading-none text-ink-soft">
-                            {photosDisplay.note}
+                          {/* 2. Google Photos */}
+                          <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
+                            <div className="flex items-center gap-1 text-[#2563eb]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
+                              <Images className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate text-[9px] font-medium text-ink-soft">Photos</span>
+                            </div>
+                            <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
+                              {photosDisplay.value}
+                            </div>
                           </div>
-                        )}
-                      </div>
+                        </>
+                      ) : (
+                        /* Single pooled tile so identical GB is never shown twice before Apps Script splits Gmail & Photos */
+                        <div className="col-span-2 rounded-lg border border-line bg-surface px-1.5 py-1">
+                          <div className="flex items-center gap-1 text-[#2563eb]">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
+                            <Images className="h-2.5 w-2.5 shrink-0" />
+                            <span className="truncate text-[9px] font-medium text-ink-soft">
+                              Gmail &amp; Photos
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
+                            {hasSegmentedData ? formatStorageGb(photosMailGb) : '—'}
+                          </div>
+                          <div className="truncate text-[8.5px] leading-none text-ink-soft">
+                            Shared · Tap Live to split
+                          </div>
+                        </div>
+                      )}
 
                       {/* 3. Google Drive */}
-                      <div className="rounded-lg border border-line-subtle bg-surface px-1.5 py-1">
+                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
                         <div className="flex items-center gap-1 text-[#007a55]">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#007a55]" />
                           <HardDrive className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate text-[9px] font-medium text-ink-soft">Drive</span>
                         </div>
@@ -1890,11 +1873,10 @@ export function GoogleAccountsView({
                             ? formatStorageGb(driveActiveGb)
                             : '—'}
                         </div>
-                        <div className="truncate text-[8.5px] leading-none text-ink-soft">Active</div>
                       </div>
 
                       {/* 4. Sheets */}
-                      <div className="rounded-lg border border-line-subtle bg-surface px-1.5 py-1">
+                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
                         <div className="flex items-center gap-1 text-[#15803d]">
                           <FileSpreadsheet className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate text-[9px] font-medium text-ink-soft">Sheets</span>
@@ -1907,7 +1889,7 @@ export function GoogleAccountsView({
                       </div>
 
                       {/* 5. Docs */}
-                      <div className="rounded-lg border border-line-subtle bg-surface px-1.5 py-1">
+                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
                         <div className="flex items-center gap-1 text-[#4f46e5]">
                           <FileText className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate text-[9px] font-medium text-ink-soft">Docs</span>
@@ -1920,7 +1902,7 @@ export function GoogleAccountsView({
                       </div>
 
                       {/* 6. Slides */}
-                      <div className="rounded-lg border border-line-subtle bg-surface px-1.5 py-1">
+                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
                         <div className="flex items-center gap-1 text-[#b45309]">
                           <Presentation className="h-2.5 w-2.5 shrink-0" />
                           <span className="truncate text-[9px] font-medium text-ink-soft">Slides</span>
@@ -1934,10 +1916,14 @@ export function GoogleAccountsView({
                     </div>
 
                     {/* 7. Others (Named categories & files) */}
-                    <div className="rounded-lg border border-line-subtle bg-surface px-2 py-1">
+                    <div className="rounded-lg border border-line bg-surface px-2 py-1">
                       <div className="flex items-center justify-between gap-2 text-[9.5px]">
                         <span className="inline-flex items-center gap-1 font-medium text-ink-muted">
-                          <FolderOpen className="h-2.5 w-2.5 text-ink-soft" />
+                          {trashPct > 0 ? (
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d97706]" />
+                          ) : (
+                            <FolderOpen className="h-2.5 w-2.5 text-ink-soft" />
+                          )}
                           <span>Others</span>
                         </span>
                         <span className="font-bold text-ink tabular-nums">
@@ -1949,10 +1935,12 @@ export function GoogleAccountsView({
                           {fallbackOtherItems.map((item) => (
                             <span
                               key={item.name}
-                              className="inline-flex items-center gap-1 rounded border border-line-subtle bg-canvas px-1.5 py-0.5 text-[9px] text-ink-muted tabular-nums"
+                              className="inline-flex items-center gap-1 rounded border border-line bg-canvas px-1.5 py-0.5 text-[9px] text-ink-muted tabular-nums"
                             >
                               <span className="font-medium text-ink">{item.name}</span>
-                              <span>{formatStorageGb(item.gb)}</span>
+                              {fallbackOtherItems.length > 1 && (
+                                <span>{formatStorageGb(item.gb)}</span>
+                              )}
                             </span>
                           ))}
                         </div>
@@ -1975,12 +1963,28 @@ export function GoogleAccountsView({
 
                 {/* Compact Recent Account Activity Feed (Apps Script & Live Drive) */}
                 {(() => {
-                  const activities = Array.isArray(acc.recentActivity) ? acc.recentActivity : [];
+                  const rawActivities = Array.isArray(acc.recentActivity) ? acc.recentActivity : [];
+                  const seenActKeys = new Set<string>();
+                  const alertSubLower = (acc.inactivationAlertSubject || '').trim().toLowerCase();
+                  const activities = rawActivities.filter((act) => {
+                    if (
+                      acc.inactivationAlertDetected &&
+                      act.source === 'security_mail' &&
+                      alertSubLower &&
+                      act.title.trim().toLowerCase() === alertSubLower
+                    ) {
+                      return false;
+                    }
+                    const key = `${act.source}::${act.title.trim().toLowerCase()}`;
+                    if (seenActKeys.has(key)) return false;
+                    seenActKeys.add(key);
+                    return true;
+                  });
                   if (activities.length === 0) return null;
                   const isExpanded = Boolean(expandedActivityIds[acc.id]);
                   const shown = isExpanded ? activities : activities.slice(0, 2);
                   return (
-                    <div className="space-y-1 rounded-xl border border-line-subtle bg-canvas/55 px-2 py-1.5">
+                    <div className="space-y-1 rounded-xl border border-line bg-canvas/55 px-2 py-1.5">
                       <div className="flex items-center justify-between gap-2 text-[9.5px]">
                         <span className="inline-flex items-center gap-1 font-semibold text-ink-muted">
                           <Activity className="h-2.5 w-2.5 text-accent" />
@@ -2012,7 +2016,7 @@ export function GoogleAccountsView({
                         {shown.map((act) => (
                           <div
                             key={`${act.source}-${act.id}`}
-                            className="flex items-start justify-between gap-2 rounded-lg border border-line-subtle bg-surface px-1.5 py-1 text-[9.5px]"
+                            className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface px-1.5 py-1 text-[9.5px]"
                           >
                             <div className="flex min-w-0 flex-1 items-start gap-1.5">
                               {act.source === 'drive' ? (
@@ -2044,16 +2048,14 @@ export function GoogleAccountsView({
                 })()}
 
                 {acc.notes && (
-                  <div className="rounded-lg border border-line-subtle bg-canvas/55 px-2 py-1 text-[10px] leading-snug text-ink-muted">
+                  <div className="rounded-lg border border-line bg-canvas/55 px-2 py-1 text-[10px] leading-snug text-ink-muted">
                     <span className="font-semibold text-ink">Note: </span>
                     <span>{acc.notes}</span>
                   </div>
                 )}
 
                 {/* Compact Footer Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line-subtle pt-1 text-[9.5px] text-ink-soft">
-                  <span className="tabular-nums">Active: {acc.lastActiveDateIso}</span>
-                  <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center justify-end gap-1 border-t border-line pt-1 text-[9.5px] text-ink-soft">
                     {acc.email !== OWNER_EMAIL && (
                       <button
                         type="button"
@@ -2100,7 +2102,6 @@ export function GoogleAccountsView({
                     </a>
                   </div>
                 </div>
-              </div>
             );
           })}
         </div>
