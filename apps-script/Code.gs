@@ -180,7 +180,7 @@ function doGet(e) {
           error: 'Only ' + OWNER_EMAIL + ' can check inactivation mail alerts.',
         });
       }
-      return jsonOut(handleGetInactivityMailAlerts());
+      return jsonOut(handleGetInactivityMailAlerts(String(params.force || '') === '1'));
     }
 
     if (action === 'user_workspace_get') {
@@ -365,7 +365,7 @@ function doPost(e) {
           error: 'Only ' + OWNER_EMAIL + ' can check inactivation mail alerts.',
         });
       }
-      return jsonOut(handleGetInactivityMailAlerts());
+      return jsonOut(handleGetInactivityMailAlerts(body && (body.force === true || String(body.force || '') === '1')));
     }
 
     return jsonOut({ok: false, error: 'Unknown POST action.'});
@@ -1162,40 +1162,57 @@ function measureExactGmailBytes_(headers) {
   }
 }
 
-function scanInactivityWarningEmails_(headers, inboxEmail) {
-  var checkedIso = new Date().toISOString();
+var INACTIVITY_MAIL_SYNC_MS = 7 * 24 * 60 * 60 * 1000; // Sync inactivation mail once every 7 days
+
+function scanInactivityWarningEmails_(headers, inboxEmail, forceScan) {
+  var nowMs = Date.now();
+  var nowIso = new Date(nowMs).toISOString();
   try {
     if (false) {
       GmailApp.getInboxThreads(0, 1);
     }
-    var profRes = UrlFetchApp.fetch(
-      'https://www.googleapis.com/gmail/v1/users/me/profile',
-      {method: 'get', headers: headers, muteHttpExceptions: true},
-    );
-    if (profRes.getResponseCode() < 200 || profRes.getResponseCode() >= 300) {
+    var cache = CacheService.getScriptCache();
+    var props = PropertiesService.getScriptProperties();
+    var cacheKey = 'inact_mail_scan_v2';
+    var propKey = 'INACT_MAIL_V2';
+
+    // Return persistent 7-day cached result unless manually forced or 7 days have elapsed
+    if (!forceScan) {
+      try {
+        var cachedRaw = cache.get(cacheKey) || props.getProperty(propKey);
+        if (cachedRaw) {
+          var cached = JSON.parse(cachedRaw);
+          if (
+            cached &&
+            Array.isArray(cached.warnings) &&
+            cached.checkedIso &&
+            cached.ts &&
+            nowMs - Number(cached.ts) < INACTIVITY_MAIL_SYNC_MS
+          ) {
+            return {
+              mailAuthorized: true,
+              warnings: cached.warnings,
+              checkedIso: String(cached.checkedIso),
+            };
+          }
+        }
+      } catch (ignoreCacheErr) {}
+    }
+
+    var resolvedInbox = normalizeEmail(inboxEmail || OWNER_EMAIL);
+    try {
+      var profRes = UrlFetchApp.fetch(
+        'https://www.googleapis.com/gmail/v1/users/me/profile',
+        {method: 'get', headers: headers, muteHttpExceptions: true},
+      );
+      if (profRes.getResponseCode() < 200 || profRes.getResponseCode() >= 300) {
+        return {mailAuthorized: false, warnings: [], checkedIso: null};
+      }
+      var prof = JSON.parse(profRes.getContentText() || '{}');
+      resolvedInbox = normalizeEmail(inboxEmail || prof.emailAddress || OWNER_EMAIL);
+    } catch (profErr) {
       return {mailAuthorized: false, warnings: [], checkedIso: null};
     }
-    var prof = JSON.parse(profRes.getContentText() || '{}');
-    var messagesTotal = Number(prof.messagesTotal || 0);
-    var historyId = String(prof.historyId || '');
-    var resolvedInbox = normalizeEmail(inboxEmail || prof.emailAddress || OWNER_EMAIL);
-
-    var cache = CacheService.getScriptCache();
-    var cacheKey = 'inact_mail_scan_v1';
-    try {
-      var cachedRaw = cache.get(cacheKey);
-      if (cachedRaw) {
-        var cached = JSON.parse(cachedRaw);
-        if (
-          cached &&
-          cached.historyId === historyId &&
-          cached.messagesTotal === messagesTotal &&
-          Array.isArray(cached.warnings)
-        ) {
-          return {mailAuthorized: true, warnings: cached.warnings, checkedIso: checkedIso};
-        }
-      }
-    } catch (ignoreCacheErr) {}
 
     var qStr =
       '(from:accounts.google.com OR "Inactive Google Account" OR "account will be deleted") ("inactive" OR "inactivity" OR "deleted")';
@@ -1267,28 +1284,26 @@ function scanInactivityWarningEmails_(headers, inboxEmail) {
       }
     }
 
+    var recordStr = JSON.stringify({
+      warnings: warnings,
+      checkedIso: nowIso,
+      ts: nowMs,
+    });
     try {
-      cache.put(
-        cacheKey,
-        JSON.stringify({
-          historyId: historyId,
-          messagesTotal: messagesTotal,
-          warnings: warnings,
-        }),
-        21600,
-      );
+      cache.put(cacheKey, recordStr, 21600);
+      props.setProperty(propKey, recordStr);
     } catch (ignorePutErr) {}
 
-    return {mailAuthorized: true, warnings: warnings, checkedIso: checkedIso};
+    return {mailAuthorized: true, warnings: warnings, checkedIso: nowIso};
   } catch (err) {
     return {mailAuthorized: false, warnings: [], checkedIso: null};
   }
 }
 
-function handleGetInactivityMailAlerts() {
+function handleGetInactivityMailAlerts(forceScan) {
   var token = ScriptApp.getOAuthToken();
   var headers = {Authorization: 'Bearer ' + token};
-  var res = scanInactivityWarningEmails_(headers, OWNER_EMAIL);
+  var res = scanInactivityWarningEmails_(headers, OWNER_EMAIL, Boolean(forceScan));
   return {
     ok: true,
     mailAuthorized: res.mailAuthorized,

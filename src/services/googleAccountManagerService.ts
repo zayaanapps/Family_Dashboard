@@ -1113,12 +1113,16 @@ export function isValidLiveFeedUrl(raw: string): boolean {
 
 export async function fetchQuotaFromLiveFeedUrl(
   feedUrl: string,
+  options?: {forceMail?: boolean},
 ): Promise<DriveAccountLoginResult> {
   if (!isValidLiveFeedUrl(feedUrl)) {
     throw new Error('Live Feed URL must start with https://script.google.com/macros/');
   }
   const url = new URL(feedUrl.trim());
   url.searchParams.set('t', String(Date.now()));
+  if (options?.forceMail) {
+    url.searchParams.set('forceMail', '1');
+  }
   const res = await fetch(url.toString(), {method: 'GET', cache: 'no-store'});
   if (!res.ok) {
     throw new Error(`Live feed failed (HTTP ${res.status}).`);
@@ -1234,8 +1238,9 @@ export function applyInactivityWarningsToAccounts(
   });
 }
 
-export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
+export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
   if (false) { DriveApp.getRootFolder(); GmailApp.getInboxThreads(0, 1); }
+  var forceMail = Boolean(e && e.parameter && String(e.parameter.forceMail || '') === '1');
   var token = ScriptApp.getOAuthToken();
   var headers = { Authorization: 'Bearer ' + token };
   var gb = 1024 * 1024 * 1024;
@@ -1350,10 +1355,12 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
         var sv = JSON.stringify({ h: hId, t: mTotal, b: gmailBytes, ts: nowT });
         try { sc.put('gmail_exact_v2', sv, 21600); sp.setProperty('GMAIL_EXACT_V2', sv); } catch (ePut) {}
       }
-      var iRaw = sc.get('inact_mail_v1');
+      var iRaw = !forceMail ? (sc.get('inact_mail_v2') || sp.getProperty('INACT_MAIL_V2')) : null;
       var iObj = iRaw ? JSON.parse(iRaw) : null;
-      if (iObj && iObj.h === hId && iObj.t === mTotal && Array.isArray(iObj.w)) {
+      var weekMs = 7 * 24 * 60 * 60 * 1000;
+      if (iObj && Array.isArray(iObj.w) && iObj.checkedIso && iObj.ts && (nowT - Number(iObj.ts)) < weekMs) {
         inactivityWarnings = iObj.w;
+        mailCheckedIso = String(iObj.checkedIso);
       } else {
         var qStr = '(from:accounts.google.com OR "Inactive Google Account" OR "account will be deleted") ("inactive" OR "inactivity" OR "deleted")';
         var sRes = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=8&q=' + encodeURIComponent(qStr), { headers: headers, muteHttpExceptions: true });
@@ -1387,7 +1394,9 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
               }
             }
           }
-          sc.put('inact_mail_v1', JSON.stringify({ h: hId, t: mTotal, w: inactivityWarnings }), 21600);
+          mailCheckedIso = new Date(nowT).toISOString();
+          var iStr = JSON.stringify({ w: inactivityWarnings, checkedIso: mailCheckedIso, ts: nowT });
+          try { sc.put('inact_mail_v2', iStr, 21600); sp.setProperty('INACT_MAIL_V2', iStr); } catch (eInPut) {}
         }
       }
       var gaRaw = sc.get('recent_act_v1');

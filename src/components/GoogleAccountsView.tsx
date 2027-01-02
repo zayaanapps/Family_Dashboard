@@ -837,7 +837,7 @@ export function GoogleAccountsView({
       let latestCheckedIso: string | null = null;
 
       if (isOwnerEffective && userEmail) {
-        const res = await fetchOwnerInactivityMailAlerts(userEmail);
+        const res = await fetchOwnerInactivityMailAlerts(userEmail, {force: true});
         if (!res.mailAuthorized) {
           throw new Error(
             'Redeploy & authorize updated Apps Script once so Gmail inactivation scan can run.',
@@ -855,7 +855,7 @@ export function GoogleAccountsView({
           .filter((a) => a.email !== OWNER_EMAIL && isValidLiveFeedUrl(a.liveFeedUrl || ''))
           .map(async (acc) => {
             try {
-              const res = await fetchQuotaFromLiveFeedUrl(acc.liveFeedUrl!);
+              const res = await fetchQuotaFromLiveFeedUrl(acc.liveFeedUrl!, {forceMail: true});
               return {email: acc.email, res};
             } catch {
               return null;
@@ -1491,9 +1491,6 @@ export function GoogleAccountsView({
               100 - gmailPct - drivePct - photosMailPct,
               (otherBreakdownGb / limitSafe) * 100,
             );
-            const mailFreshness = acc.inactivationAlertCheckedIso
-              ? formatFreshnessLabel(acc.inactivationAlertCheckedIso, null, nowMs)
-              : null;
             const redundantTerms = new Set(
               [acc.purpose, acc.label, acc.displayName]
                 .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
@@ -1690,24 +1687,35 @@ export function GoogleAccountsView({
                         </button>
                       </div>
                     ) : (
-                      acc.inactivationEmailTracked !== false && (
-                        <div className="flex items-center justify-between gap-1.5 rounded-md border border-line bg-canvas/45 px-1.5 py-0.5 text-[9px] leading-tight text-ink-muted">
-                          <span className="inline-flex items-center gap-1">
-                            <Mail className="h-2.5 w-2.5 text-accent" />
-                            <span>
-                              Inactivation Mail:{' '}
-                              <strong className="font-semibold text-accent">
-                                {acc.inactivationAlertCheckedIso ? 'Clear (No warning)' : 'Monitored'}
-                              </strong>
+                      acc.inactivationEmailTracked !== false && (() => {
+                        const checkedMs = acc.inactivationAlertCheckedIso
+                          ? Date.parse(acc.inactivationAlertCheckedIso)
+                          : NaN;
+                        const nextDueDays = Number.isFinite(checkedMs)
+                          ? Math.ceil((checkedMs + 7 * 86_400_000 - nowMs) / 86_400_000)
+                          : null;
+                        const rightLabel = !Number.isFinite(checkedMs)
+                          ? 'Auto 7d'
+                          : nextDueDays !== null && nextDueDays > 0
+                            ? `Next in ${nextDueDays}d`
+                            : 'Due · Syncing';
+                        return (
+                          <div className="flex items-center justify-between gap-1.5 rounded-md border border-line bg-canvas/45 px-1.5 py-0.5 text-[9px] leading-tight text-ink-muted">
+                            <span className="inline-flex min-w-0 items-center gap-1">
+                              <Mail className="h-2.5 w-2.5 shrink-0 text-accent" />
+                              <span className="truncate">
+                                Inactivation Mail:{' '}
+                                <strong className="font-semibold text-accent">
+                                  {acc.inactivationAlertCheckedIso ? 'Clear (No warning)' : 'Not synced yet'}
+                                </strong>
+                              </span>
                             </span>
-                          </span>
-                          {mailFreshness && (!acc.storageCheckedAt || mailFreshness.text !== freshness.text) && (
-                            <span className="tabular-nums text-ink-soft">
-                              {mailFreshness.text}
+                            <span className="shrink-0 tabular-nums text-ink-soft">
+                              {rightLabel}
                             </span>
-                          )}
-                        </div>
-                      )
+                          </div>
+                        );
+                      })()
                     )}
 
                     {visibleCardTags.length > 0 && (
@@ -1814,12 +1822,16 @@ export function GoogleAccountsView({
                       </div>
                     )}
 
-                    {/* 4-Part Storage Breakdown: Gmail, Drive, Google Photos, Other */}
-                    <div className="grid grid-cols-4 gap-0.5">
+                    {/* Equal-sized Storage Breakdown: 4 tiles when split (Gmail, Drive, Photos, Other) or 3 equal tiles when pooled (Gmail & Photos, Drive, Other) */}
+                    <div
+                      className={`grid gap-0.5 ${
+                        hasExactMailPhotosSplit ? 'grid-cols-4' : 'grid-cols-3'
+                      }`}
+                    >
                       {hasExactMailPhotosSplit ? (
                         <>
                           {/* 1. Gmail */}
-                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                          <div className="min-w-0 rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
                             <div className="flex items-center gap-0.5 text-[#b42318]">
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d93025]" />
                               <Mail className="h-2.5 w-2.5 shrink-0" />
@@ -1831,7 +1843,7 @@ export function GoogleAccountsView({
                           </div>
 
                           {/* 2. Google Drive */}
-                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                          <div className="min-w-0 rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
                             <div className="flex items-center gap-0.5 text-[#007a55]">
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#007a55]" />
                               <HardDrive className="h-2.5 w-2.5 shrink-0" />
@@ -1845,7 +1857,7 @@ export function GoogleAccountsView({
                           </div>
 
                           {/* 3. Google Photos */}
-                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                          <div className="min-w-0 rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
                             <div className="flex items-center gap-0.5 text-[#2563eb]">
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
                               <Images className="h-2.5 w-2.5 shrink-0" />
@@ -1858,25 +1870,22 @@ export function GoogleAccountsView({
                         </>
                       ) : (
                         <>
-                          {/* Single pooled tile so identical GB is never shown twice before Apps Script splits Gmail & Photos */}
-                          <div className="col-span-2 rounded-md border border-line bg-surface px-1.5 py-0.5 leading-tight">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="inline-flex min-w-0 items-center gap-0.5 text-[#2563eb]">
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
-                                <Images className="h-2.5 w-2.5 shrink-0" />
-                                <span className="truncate text-[8.5px] font-medium text-ink-soft">
-                                  Gmail &amp; Photos
-                                </span>
+                          {/* 1. Gmail & Photos (equal width with Drive & Other) */}
+                          <div className="min-w-0 rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                            <div className="flex items-center gap-0.5 text-[#2563eb]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
+                              <Images className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate text-[8.5px] font-medium text-ink-soft">
+                                Gmail &amp; Photos
                               </span>
-                              <span className="shrink-0 text-[7.5px] text-ink-soft">Shared</span>
                             </div>
                             <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
                               {hasSegmentedData ? formatStorageGb(photosMailGb) : '—'}
                             </div>
                           </div>
 
-                          {/* Google Drive */}
-                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                          {/* 2. Google Drive */}
+                          <div className="min-w-0 rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
                             <div className="flex items-center gap-0.5 text-[#007a55]">
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#007a55]" />
                               <HardDrive className="h-2.5 w-2.5 shrink-0" />
@@ -1891,7 +1900,7 @@ export function GoogleAccountsView({
                         </>
                       )}
 
-                      {/* 4. Other (clickable to show details: Drive Trash, residual quota & Drive file breakdown) */}
+                      {/* Other (clickable to show details: Drive Trash, residual quota & Drive file breakdown) */}
                       {(() => {
                         const isOtherExpanded = Boolean(expandedOtherIds[acc.id]);
                         return (
@@ -1904,7 +1913,7 @@ export function GoogleAccountsView({
                               }))
                             }
                             aria-expanded={isOtherExpanded}
-                            className={`rounded-md border px-1 py-0.5 text-left leading-tight cursor-pointer transition-colors ${
+                            className={`min-w-0 rounded-md border px-1 py-0.5 text-left leading-tight cursor-pointer transition-colors ${
                               isOtherExpanded
                                 ? 'border-[#d97706] bg-[#fffbeb]'
                                 : 'border-line bg-surface hover:border-[#d97706]/60'

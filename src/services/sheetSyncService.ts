@@ -262,6 +262,7 @@ export async function fetchOwnerLiveDriveQuota(
 
 export async function fetchOwnerInactivityMailAlerts(
   ownerEmail: string,
+  options?: {force?: boolean},
 ): Promise<{
   warnings: InactivationMailWarning[];
   checkedIso: string | null;
@@ -277,6 +278,7 @@ export async function fetchOwnerInactivityMailAlerts(
   }>({
     action: 'inactivity_mail_alerts',
     email: ownerEmail,
+    ...(options?.force ? {force: '1'} : {}),
   });
   return {
     warnings: Array.isArray(data.warnings) ? data.warnings : [],
