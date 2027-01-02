@@ -861,6 +861,32 @@ export async function trashVaultFileViaAppsScript(
   }
 }
 
+export async function restoreVaultFileViaAppsScript(
+  fileId: string,
+  email: string,
+): Promise<void> {
+  const baseUrl = getAppsScriptDriveUrl();
+  if (!baseUrl) {
+    throw new DriveApiError('Apps Script URL is not configured.', 401);
+  }
+  const res = await fetch(baseUrl, {
+    method: 'POST',
+    headers: {'Content-Type': 'text/plain;charset=utf-8'},
+    body: JSON.stringify({
+      action: 'vault_restore',
+      email: email.trim().toLowerCase(),
+      fileId,
+    }),
+  });
+  if (!res.ok) {
+    throw new DriveApiError(`Apps Script request failed (${res.status}).`, res.status);
+  }
+  const data = (await res.json()) as {ok?: boolean; error?: string};
+  if (!data?.ok) {
+    throw new DriveApiError(data?.error || 'Could not restore file from Trash.', 403);
+  }
+}
+
 export async function findDriveFolderByName(
   token: string,
   folderName: string,

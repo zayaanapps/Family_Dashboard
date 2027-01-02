@@ -252,9 +252,9 @@ function doPost(e) {
       (String(body.uploadScope || '').toLowerCase() === 'zayaan_gallery' ||
         Boolean(body.organizeByDate));
 
-    var isPhotosVaultTrash = action === 'vault_trash';
+    var isPhotosVaultAction = action === 'vault_trash' || action === 'vault_restore';
 
-    if (!isZayaanGalleryUpload && !isPhotosVaultTrash && !isEmailAllowed(email)) {
+    if (!isZayaanGalleryUpload && !isPhotosVaultAction && !isEmailAllowed(email)) {
       return jsonOut({
         ok: false,
         code: 'NOT_ALLOWED',
@@ -277,6 +277,19 @@ function doPost(e) {
       }
       trashFile.setTrashed(true);
       return jsonOut({ok: true, trashed: true, fileId: trashId});
+    }
+
+    if (action === 'vault_restore') {
+      var restoreId = String(body.fileId || '').trim();
+      if (!restoreId) {
+        return jsonOut({ok: false, error: 'Missing fileId.'});
+      }
+      var restoreFile = DriveApp.getFileById(restoreId);
+      if (!isFileInsidePhotosVault(restoreFile)) {
+        return jsonOut({ok: false, error: 'File is outside Photos_Vault.'});
+      }
+      restoreFile.setTrashed(false);
+      return jsonOut({ok: true, restored: true, fileId: restoreId});
     }
 
     if (action === 'upload') {

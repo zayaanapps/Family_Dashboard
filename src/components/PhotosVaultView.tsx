@@ -12,6 +12,8 @@ import {
   Images,
   Loader2,
   RefreshCw,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
@@ -23,6 +25,7 @@ import {
   getSharpThumbnailUrl,
   isAppsScriptThumbLink,
   isAppsScriptToken,
+  restoreVaultFileViaAppsScript,
   trashVaultFileViaAppsScript,
   type CrawlProgress,
   type DriveFileItem,
@@ -62,6 +65,56 @@ const PHOTOS_PER_PAGE = 50;
 const PRIORITY_THUMB_COUNT = 12;
 const BACKGROUND_SYNC_STALE_MS = 60 * 1000;
 const BATCH_FLUSH_INTERVAL_MS = 1200;
+const RESTORE_WINDOW_MS = 10 * 60 * 1000;
+const RECENTLY_TRASHED_STORAGE_KEY = 'photos_vault_recently_trashed_v1';
+
+interface RecentlyTrashedEntry {
+  file: DriveFileItem;
+  trashedAt: number;
+}
+
+function loadRecentlyTrashed(): RecentlyTrashedEntry[] {
+  try {
+    const raw = window.localStorage.getItem(RECENTLY_TRASHED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - RESTORE_WINDOW_MS;
+    return parsed.filter(
+      (item): item is RecentlyTrashedEntry =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as RecentlyTrashedEntry).trashedAt === 'number' &&
+        (item as RecentlyTrashedEntry).trashedAt > cutoff &&
+        Boolean((item as RecentlyTrashedEntry).file?.id),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentlyTrashed(entries: RecentlyTrashedEntry[]): void {
+  try {
+    const cutoff = Date.now() - RESTORE_WINDOW_MS;
+    const active = entries.filter((item) => item.trashedAt > cutoff);
+    if (active.length === 0) {
+      window.localStorage.removeItem(RECENTLY_TRASHED_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(RECENTLY_TRASHED_STORAGE_KEY, JSON.stringify(active));
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function formatRemainingRestoreTime(trashedAt: number, nowMs: number): string {
+  const remainingMs = Math.max(0, trashedAt + RESTORE_WINDOW_MS - nowMs);
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  if (totalSeconds >= 60) {
+    return `${Math.ceil(totalSeconds / 60)}m left`;
+  }
+  return `${totalSeconds}s left`;
+}
 
 let sessionVaultCache: {
   folderId: string;
@@ -95,9 +148,10 @@ interface VaultTileProps {
   density: GridDensity;
   priority?: boolean;
   onClick: () => void;
+  onDelete?: () => void;
 }
 
-function VaultTile({photo, density, priority = false, onClick}: VaultTileProps) {
+function VaultTile({photo, density, priority = false, onClick, onDelete}: VaultTileProps) {
   const tileRef = useRef<HTMLButtonElement | null>(null);
   const [thumbMode, setThumbMode] = useState<'low' | 'raw' | 'failed'>('low');
   const [isLoaded, setIsLoaded] = useState(false);
@@ -176,49 +230,67 @@ function VaultTile({photo, density, priority = false, onClick}: VaultTileProps) 
   const isCompact = density === 'compact';
 
   return (
-    <button
-      ref={tileRef}
-      type="button"
-      onClick={onClick}
-      aria-label={`Photo from ${photo.capturedAt.toLocaleDateString()}`}
-      className={`group flex w-full flex-col overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-        isCompact
-          ? 'rounded-lg border border-line/80 bg-surface active:scale-[0.97]'
-          : 'rounded-2xl border border-line bg-surface p-1 shadow-[0_2px_8px_-4px_rgba(18,24,24,0.18)] hover:border-accent/45 hover:shadow-sm active:scale-[0.985]'
-      }`}
-    >
-      <div
-        className={`relative aspect-square w-full overflow-hidden bg-[#eef2f1] ${
-          isCompact ? '' : 'rounded-xl border border-line-subtle'
+    <div className="relative">
+      <button
+        ref={tileRef}
+        type="button"
+        onClick={onClick}
+        aria-label={`Photo from ${photo.capturedAt.toLocaleDateString()}`}
+        className={`group flex w-full flex-col overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+          isCompact
+            ? 'rounded-lg border border-line/80 bg-surface active:scale-[0.97]'
+            : 'rounded-2xl border border-line bg-surface p-1 shadow-[0_2px_8px_-4px_rgba(18,24,24,0.18)] hover:border-accent/45 hover:shadow-sm active:scale-[0.985]'
         }`}
       >
-        {activeSrc ? (
-          <img
-            src={activeSrc}
-            alt={photo.file.name}
-            loading={priority ? 'eager' : 'lazy'}
-            decoding="async"
-            fetchPriority={priority ? 'high' : 'low'}
-            referrerPolicy="no-referrer"
-            onLoad={() => setIsLoaded(true)}
-            onError={() => {
-              if (thumbMode === 'low' && rawUrl && rawUrl !== lowUrl) {
-                setThumbMode('raw');
-              } else {
-                setThumbMode('failed');
-              }
-            }}
-            className={`h-full w-full object-cover object-center transition-all duration-200 group-hover:scale-[1.04] ${
-              isLoaded ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center p-2 text-ink-soft">
-            <ImageIcon className="h-5 w-5" strokeWidth={1.7} />
-          </div>
-        )}
-      </div>
-    </button>
+        <div
+          className={`relative aspect-square w-full overflow-hidden bg-[#eef2f1] ${
+            isCompact ? '' : 'rounded-xl border border-line-subtle'
+          }`}
+        >
+          {activeSrc ? (
+            <img
+              src={activeSrc}
+              alt={photo.file.name}
+              loading={priority ? 'eager' : 'lazy'}
+              decoding="async"
+              fetchPriority={priority ? 'high' : 'low'}
+              referrerPolicy="no-referrer"
+              onLoad={() => setIsLoaded(true)}
+              onError={() => {
+                if (thumbMode === 'low' && rawUrl && rawUrl !== lowUrl) {
+                  setThumbMode('raw');
+                } else {
+                  setThumbMode('failed');
+                }
+              }}
+              className={`h-full w-full object-cover object-center transition-all duration-200 group-hover:scale-[1.04] ${
+                isLoaded ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center p-2 text-ink-soft">
+              <ImageIcon className="h-5 w-5" strokeWidth={1.7} />
+            </div>
+          )}
+        </div>
+      </button>
+      {onDelete && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          aria-label={`Move ${photo.file.name} to Trash`}
+          title="Move to Trash"
+          className={`absolute z-10 inline-flex items-center justify-center rounded-full border border-white/25 bg-black/60 text-white shadow-sm backdrop-blur-[2px] transition-colors hover:bg-[#c62828] active:scale-95 cursor-pointer ${
+            isCompact ? 'top-1 right-1 h-6 w-6' : 'top-2 right-2 h-7 w-7'
+          }`}
+        >
+          <Trash2 className={isCompact ? 'h-3 w-3' : 'h-3.5 w-3.5'} strokeWidth={2.2} />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -254,8 +326,12 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [trashTarget, setTrashTarget] = useState<DriveFileItem | null>(null);
-  const [isTrashing, setIsTrashing] = useState(false);
+  const [recentlyTrashed, setRecentlyTrashed] = useState<RecentlyTrashedEntry[]>(() =>
+    loadRecentlyTrashed(),
+  );
+  const [showRestoreSheet, setShowRestoreSheet] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [clockTick, setClockTick] = useState(() => Date.now());
 
   const abortRef = useRef<AbortController | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
@@ -272,6 +348,26 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
       if (batchTimerRef.current !== null) window.clearTimeout(batchTimerRef.current);
     };
   }, []);
+
+  // Keep the 10-minute restore window updated and prune expired entries automatically.
+  useEffect(() => {
+    if (recentlyTrashed.length === 0) return;
+    const timer = window.setInterval(() => {
+      const nowMs = Date.now();
+      setClockTick(nowMs);
+      setRecentlyTrashed((prev) => {
+        const cutoff = nowMs - RESTORE_WINDOW_MS;
+        const active = prev.filter((item) => item.trashedAt > cutoff);
+        if (active.length !== prev.length) {
+          saveRecentlyTrashed(active);
+          if (active.length === 0) setShowRestoreSheet(false);
+          return active;
+        }
+        return prev;
+      });
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [recentlyTrashed.length]);
 
   const effectiveEmail = (userEmail || signedInEmail || '').trim();
   const canTrash = Boolean(effectiveEmail);
@@ -724,38 +820,104 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         ? 'grid grid-cols-4 gap-1.5 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8'
         : 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6';
 
-  const handleConfirmTrash = async () => {
-    if (!trashTarget || !effectiveEmail) return;
-    setIsTrashing(true);
-    setLoadError(null);
-    try {
-      await trashVaultFileViaAppsScript(trashTarget.id, effectiveEmail);
+  const persistVaultPhotos = useCallback((updated: DriveFileItem[]) => {
+    const nowTs = Date.now();
+    sessionVaultCache = {
+      folderId: DEFAULT_PHOTOS_VAULT_FOLDER.id,
+      folderName: DEFAULT_PHOTOS_VAULT_FOLDER.name,
+      photos: updated,
+      savedAt: nowTs,
+    };
+    void saveCachedGalleryMeta({
+      folderId: DEFAULT_PHOTOS_VAULT_FOLDER.id,
+      folderName: DEFAULT_PHOTOS_VAULT_FOLDER.name,
+      photos: updated,
+      savedAt: nowTs,
+    });
+  }, []);
+
+  const handleInstantTrash = useCallback(
+    async (file: DriveFileItem, closeLightbox = false) => {
+      if (!effectiveEmail) return;
+      setLoadError(null);
+
+      // Optimistically remove right away for fast cleanup.
       setRawPhotos((prev) => {
-        const updated = prev.filter((p) => p.id !== trashTarget.id);
-        const nowTs = Date.now();
-        sessionVaultCache = {
-          folderId: DEFAULT_PHOTOS_VAULT_FOLDER.id,
-          folderName: DEFAULT_PHOTOS_VAULT_FOLDER.name,
-          photos: updated,
-          savedAt: nowTs,
-        };
-        void saveCachedGalleryMeta({
-          folderId: DEFAULT_PHOTOS_VAULT_FOLDER.id,
-          folderName: DEFAULT_PHOTOS_VAULT_FOLDER.name,
-          photos: updated,
-          savedAt: nowTs,
-        });
+        const updated = prev.filter((p) => p.id !== file.id);
+        persistVaultPhotos(updated);
         return updated;
       });
-      setLightboxIndex(null);
-      setTrashTarget(null);
-    } catch (err) {
-      setLoadError(formatVaultError(err));
-      setTrashTarget(null);
-    } finally {
-      setIsTrashing(false);
-    }
-  };
+      if (closeLightbox) {
+        setLightboxIndex(null);
+      }
+
+      const entry: RecentlyTrashedEntry = {file, trashedAt: Date.now()};
+      setClockTick(entry.trashedAt);
+      setRecentlyTrashed((prev) => {
+        const cutoff = Date.now() - RESTORE_WINDOW_MS;
+        const next = [entry, ...prev.filter((item) => item.file.id !== file.id && item.trashedAt > cutoff)];
+        saveRecentlyTrashed(next);
+        return next;
+      });
+
+      try {
+        await trashVaultFileViaAppsScript(file.id, effectiveEmail);
+      } catch (err) {
+        // Put photo back if moving to Drive Trash failed.
+        setRawPhotos((prev) => {
+          if (prev.some((p) => p.id === file.id)) return prev;
+          const reverted = [file, ...prev];
+          persistVaultPhotos(reverted);
+          return reverted;
+        });
+        setRecentlyTrashed((prev) => {
+          const next = prev.filter((item) => item.file.id !== file.id);
+          saveRecentlyTrashed(next);
+          return next;
+        });
+        setLoadError(formatVaultError(err));
+      }
+    },
+    [effectiveEmail, persistVaultPhotos],
+  );
+
+  const handleRestorePhoto = useCallback(
+    async (entry: RecentlyTrashedEntry) => {
+      if (!effectiveEmail) return;
+      if (Date.now() - entry.trashedAt > RESTORE_WINDOW_MS) {
+        setRecentlyTrashed((prev) => {
+          const next = prev.filter((item) => item.file.id !== entry.file.id);
+          saveRecentlyTrashed(next);
+          return next;
+        });
+        return;
+      }
+
+      setRestoringId(entry.file.id);
+      setLoadError(null);
+      try {
+        await restoreVaultFileViaAppsScript(entry.file.id, effectiveEmail);
+        setRawPhotos((prev) => {
+          if (prev.some((p) => p.id === entry.file.id)) return prev;
+          const updated = [entry.file, ...prev];
+          persistVaultPhotos(updated);
+          return updated;
+        });
+        setRecentlyTrashed((prev) => {
+          const next = prev.filter((item) => item.file.id !== entry.file.id);
+          saveRecentlyTrashed(next);
+          if (next.length === 0) setShowRestoreSheet(false);
+          return next;
+        });
+        showTransientRefreshNotice(`Restored "${entry.file.name}".`);
+      } catch (err) {
+        setLoadError(formatVaultError(err));
+      } finally {
+        setRestoringId(null);
+      }
+    },
+    [effectiveEmail, persistVaultPhotos, showTransientRefreshNotice],
+  );
 
   const renderPagination = (label: string) => (
     <nav
@@ -921,6 +1083,49 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
           </div>
         </div>
       </section>
+
+      {/* 10-minute Undo / Restore Bar for recently deleted photos */}
+      {recentlyTrashed.length > 0 && (() => {
+        const latest = recentlyTrashed[0];
+        const isRestoringLatest = restoringId === latest.file.id;
+        return (
+          <div className="sticky top-2 z-20 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e3c3bc] bg-[#fff5f3] px-3 py-2 text-xs text-[#6e241b] shadow-sm">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Trash2 className="h-3.5 w-3.5 shrink-0 text-[#c62828]" />
+              <span className="truncate font-medium">
+                Deleted <strong className="font-semibold">{latest.file.name}</strong>
+                <span className="ml-1.5 text-[11px] font-normal text-[#9b3d2b] tabular-nums">
+                  {formatRemainingRestoreTime(latest.trashedAt, clockTick)}
+                </span>
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {recentlyTrashed.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setShowRestoreSheet(true)}
+                  className="inline-flex h-8 items-center rounded-lg border border-[#e3c3bc] bg-white px-2.5 text-[11px] font-semibold text-[#6e241b] hover:bg-[#fdebe7] cursor-pointer tabular-nums"
+                >
+                  All ({recentlyTrashed.length})
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isRestoringLatest}
+                onClick={() => void handleRestorePhoto(latest)}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#0d6f67] px-2.5 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              >
+                {isRestoringLatest ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3 w-3" />
+                )}
+                <span>Undo</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Compact Month + Page toolbar (newest first automatic) */}
       {(months.length > 1 || totalPages > 1) && (
@@ -1121,6 +1326,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
                           density={density}
                           priority={isPriority}
                           onClick={() => setLightboxIndex(globalIdx)}
+                          onDelete={canTrash ? () => void handleInstantTrash(photo.file) : undefined}
                         />
                       );
                     })}
@@ -1153,7 +1359,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
           file={activeLightboxPhoto.file}
           hideSourceMeta
           canDelete={canTrash}
-          onDelete={(file) => setTrashTarget(file)}
+          onDelete={(file) => void handleInstantTrash(file, true)}
           subtitle={[
             activeLightboxPhoto.datePrecision === 'month'
               ? activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
@@ -1202,39 +1408,51 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         />
       )}
 
-      {/* Confirm Move to Trash Sheet (owner only) */}
+      {/* Recently Deleted (10-minute Restore Window) Sheet */}
       <BottomSheet
-        open={Boolean(trashTarget)}
-        onClose={() => {
-          if (!isTrashing) setTrashTarget(null);
-        }}
-        title="Move Photo to Trash?"
+        open={showRestoreSheet}
+        onClose={() => setShowRestoreSheet(false)}
+        title="Restore Recently Deleted"
       >
-        <div className="space-y-3">
-          <p className="text-xs text-ink-muted">
-            Move <strong className="text-ink">{trashTarget?.name}</strong> to Google Drive Trash?
-            You can restore it within 30 days from Drive Trash. (Only the file owner can empty
-            Trash permanently.)
+        <div className="space-y-2">
+          <p className="text-[11px] text-ink-muted">
+            Photos deleted in the last 10 minutes can be restored immediately with one tap.
           </p>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={isTrashing}
-              onClick={() => setTrashTarget(null)}
-              className="h-10 rounded-xl border border-line bg-canvas px-3.5 text-xs font-semibold text-ink-muted disabled:opacity-50 cursor-pointer"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={isTrashing}
-              onClick={() => void handleConfirmTrash()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#c62828] px-4 text-xs font-semibold text-white hover:bg-[#a61f1f] disabled:opacity-60 cursor-pointer"
-            >
-              {isTrashing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Move to Trash</span>
-            </button>
-          </div>
+          {recentlyTrashed.length === 0 ? (
+            <p className="py-4 text-center text-xs text-ink-muted">No recently deleted photos.</p>
+          ) : (
+            <ul className="max-h-72 divide-y divide-line-subtle overflow-y-auto rounded-xl border border-line bg-canvas/50">
+              {recentlyTrashed.map((entry) => {
+                const isBusy = restoringId === entry.file.id;
+                return (
+                  <li
+                    key={entry.file.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-semibold text-ink">{entry.file.name}</p>
+                      <p className="text-[11px] text-ink-soft tabular-nums">
+                        {formatRemainingRestoreTime(entry.trashedAt, clockTick)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleRestorePhoto(entry)}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-3 w-3" />
+                      )}
+                      <span>Restore</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </BottomSheet>
     </div>
