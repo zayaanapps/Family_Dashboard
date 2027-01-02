@@ -211,6 +211,41 @@ export async function saveOwnerGoogleAccounts(
   };
 }
 
+export interface OwnerLiveDriveQuota {
+  email: string;
+  displayName: string;
+  photoUrl: string;
+  usedGb: number;
+  limitGb: number;
+  driveGb: number;
+  trashGb: number;
+  photosMailGb: number;
+  sheetsGb: number;
+  docsGb: number;
+  mediaGb: number;
+  otherGb: number;
+  checkedAt: string;
+  checkedIso: string;
+}
+
+export async function fetchOwnerLiveDriveQuota(
+  ownerEmail: string,
+): Promise<OwnerLiveDriveQuota> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    quota?: OwnerLiveDriveQuota;
+  }>({
+    action: 'owner_drive_quota',
+    email: ownerEmail,
+  });
+  if (!data.quota) {
+    throw new SheetSyncError('Owner live quota payload was empty.');
+  }
+  return data.quota;
+}
+
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

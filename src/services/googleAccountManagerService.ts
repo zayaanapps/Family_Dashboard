@@ -32,6 +32,7 @@ const OWNER_SYNC_META_KEY = 'family_google_accounts_sync_meta_v1';
 const QUOTA_APP_NAME = 'drive-quota-check';
 const CUSTOM_SCHEME_CALLBACK = 'com.zayaanapps.familydashboard://account-check';
 const BYTES_PER_GB = 1024 * 1024 * 1024;
+const RAM_TOKEN_TTL_MS = 50 * 60 * 1000; // ~50 min safe RAM session window
 
 export interface DriveAccountLoginResult {
   email: string;
@@ -41,6 +42,29 @@ export interface DriveAccountLoginResult {
   limitGb: number;
   driveGb: number | null;
   trashGb: number | null;
+  photosMailGb: number | null;
+  sheetsGb: number | null;
+  docsGb: number | null;
+  mediaGb: number | null;
+  otherGb: number | null;
+  checkedIso: string;
+}
+
+// Keep short-lived OAuth tokens strictly in memory for real-time refresh; never persist to disk.
+const ramTokenCache = new Map<string, {token: string; expiresAt: number}>();
+
+export function hasActiveSessionToken(email: string): boolean {
+  const entry = ramTokenCache.get(email.trim().toLowerCase());
+  return Boolean(entry && entry.expiresAt > Date.now());
+}
+
+export function getActiveSessionTokenCount(): number {
+  const now = Date.now();
+  let count = 0;
+  for (const [, v] of ramTokenCache) {
+    if (v.expiresAt > now) count += 1;
+  }
+  return count;
 }
 
 interface NativeInAppBrowserAuthPlugin {
@@ -81,6 +105,30 @@ export function getTodayIsoDate(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function formatFreshnessLabel(
+  checkedIso?: string | null,
+  fallbackDate?: string | null,
+  nowMs = Date.now(),
+): {text: string; isLive: boolean} {
+  if (checkedIso) {
+    const ts = Date.parse(checkedIso);
+    if (Number.isFinite(ts)) {
+      const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+      if (diffSec < 60) return {text: 'Live · Just now', isLive: true};
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return {text: `Live · ${diffMin}m ago`, isLive: diffMin <= 10};
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return {text: `${diffHr}h ago`, isLive: false};
+      const diffDays = Math.floor(diffHr / 24);
+      return {text: `${diffDays}d ago`, isLive: false};
+    }
+  }
+  if (fallbackDate) {
+    return {text: fallbackDate, isLive: false};
+  }
+  return {text: 'Not checked', isLive: false};
+}
+
 function parseOptionalNumber(val: unknown): number | null {
   if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val;
   if (typeof val === 'string' && val.trim() !== '') {
@@ -113,7 +161,15 @@ export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): Ma
     storageLimitGb: limit && limit > 0 ? limit : 15,
     storageDriveGb: parseOptionalNumber(item.storageDriveGb),
     storageTrashGb: parseOptionalNumber(item.storageTrashGb),
-    storageCheckedAt: typeof item.storageCheckedAt === 'string' && item.storageCheckedAt ? item.storageCheckedAt : null,
+    storagePhotosMailGb: parseOptionalNumber(item.storagePhotosMailGb),
+    storageSheetsGb: parseOptionalNumber(item.storageSheetsGb),
+    storageDocsGb: parseOptionalNumber(item.storageDocsGb),
+    storageMediaGb: parseOptionalNumber(item.storageMediaGb),
+    storageOtherGb: parseOptionalNumber(item.storageOtherGb),
+    storageCheckedAt:
+      typeof item.storageCheckedAt === 'string' && item.storageCheckedAt ? item.storageCheckedAt : null,
+    storageCheckedIso:
+      typeof item.storageCheckedIso === 'string' && item.storageCheckedIso ? item.storageCheckedIso : null,
     notes: typeof item.notes === 'string' ? item.notes : '',
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
   };
@@ -174,8 +230,12 @@ export function mergeManagedAccounts(
       byEmail.set(norm.email, norm);
       continue;
     }
-    const localTime = Date.parse(norm.updatedAt || norm.storageCheckedAt || norm.lastActiveDateIso) || 0;
-    const remoteTime = Date.parse(existing.updatedAt || existing.storageCheckedAt || existing.lastActiveDateIso) || 0;
+    const localTime =
+      Date.parse(norm.updatedAt || norm.storageCheckedIso || norm.storageCheckedAt || norm.lastActiveDateIso) || 0;
+    const remoteTime =
+      Date.parse(
+        existing.updatedAt || existing.storageCheckedIso || existing.storageCheckedAt || existing.lastActiveDateIso,
+      ) || 0;
     const winner = localTime > remoteTime ? norm : existing;
     const loser = localTime > remoteTime ? existing : norm;
     byEmail.set(norm.email, {
@@ -187,9 +247,15 @@ export function mergeManagedAccounts(
       tags: winner.tags.length > 0 ? winner.tags : loser.tags,
       notes: winner.notes || loser.notes || '',
       storageUsedGb: winner.storageUsedGb !== null ? winner.storageUsedGb : loser.storageUsedGb,
-      storageDriveGb: winner.storageDriveGb !== null && winner.storageDriveGb !== undefined ? winner.storageDriveGb : loser.storageDriveGb ?? null,
-      storageTrashGb: winner.storageTrashGb !== null && winner.storageTrashGb !== undefined ? winner.storageTrashGb : loser.storageTrashGb ?? null,
+      storageDriveGb: winner.storageDriveGb ?? loser.storageDriveGb ?? null,
+      storageTrashGb: winner.storageTrashGb ?? loser.storageTrashGb ?? null,
+      storagePhotosMailGb: winner.storagePhotosMailGb ?? loser.storagePhotosMailGb ?? null,
+      storageSheetsGb: winner.storageSheetsGb ?? loser.storageSheetsGb ?? null,
+      storageDocsGb: winner.storageDocsGb ?? loser.storageDocsGb ?? null,
+      storageMediaGb: winner.storageMediaGb ?? loser.storageMediaGb ?? null,
+      storageOtherGb: winner.storageOtherGb ?? loser.storageOtherGb ?? null,
       storageCheckedAt: winner.storageCheckedAt || loser.storageCheckedAt,
+      storageCheckedIso: winner.storageCheckedIso || loser.storageCheckedIso || null,
     });
   }
   return Array.from(byEmail.values());
@@ -243,7 +309,10 @@ export function getInactivityStatus(lastActiveDateIso: string): InactivityStatus
 }
 
 export function formatStorageGb(gb: number): string {
-  if (gb < 0.1 && gb > 0) {
+  if (gb > 0 && gb < 0.01) {
+    return `${(gb * 1024).toFixed(1)} MB`;
+  }
+  if (gb >= 0.01 && gb < 0.1) {
     return `${Math.round(gb * 1024)} MB`;
   }
   return `${gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)} GB`;
@@ -268,24 +337,103 @@ function buildIsolatedQuotaProvider(loginHint?: string) {
   return quotaProvider;
 }
 
+async function computeDriveFileBreakdown(accessToken: string): Promise<{
+  sheetsGb: number;
+  docsGb: number;
+  mediaGb: number;
+  otherGb: number;
+} | null> {
+  try {
+    let sheetsBytes = 0;
+    let docsBytes = 0;
+    let mediaBytes = 0;
+    let otherBytes = 0;
+    let pageToken = '';
+
+    for (let page = 0; page < 3; page += 1) {
+      const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
+      listUrl.searchParams.set('q', 'trashed = false');
+      listUrl.searchParams.set('fields', 'nextPageToken,files(mimeType,quotaBytesUsed,size)');
+      listUrl.searchParams.set('pageSize', '1000');
+      if (pageToken) {
+        listUrl.searchParams.set('pageToken', pageToken);
+      }
+
+      const res = await fetch(listUrl.toString(), {
+        method: 'GET',
+        cache: 'no-store',
+        headers: {Authorization: `Bearer ${accessToken}`},
+      });
+      if (!res.ok) break;
+      const payload = (await res.json()) as {
+        nextPageToken?: string;
+        files?: Array<{mimeType?: string; quotaBytesUsed?: string; size?: string}>;
+      };
+      const files = Array.isArray(payload.files) ? payload.files : [];
+      for (const f of files) {
+        const qBytes = Number(f.quotaBytesUsed);
+        const sBytes = Number(f.size);
+        const b =
+          Number.isFinite(qBytes) && qBytes > 0
+            ? qBytes
+            : Number.isFinite(sBytes) && sBytes > 0
+              ? sBytes
+              : 0;
+        if (b <= 0) continue;
+        const mime = String(f.mimeType || '').toLowerCase();
+        if (mime.includes('spreadsheet') || mime === 'application/vnd.ms-excel') {
+          sheetsBytes += b;
+        } else if (
+          mime === 'application/vnd.google-apps.document' ||
+          mime === 'application/vnd.google-apps.presentation' ||
+          mime === 'application/vnd.google-apps.form' ||
+          mime === 'application/vnd.google-apps.drawing' ||
+          mime.includes('wordprocessingml')
+        ) {
+          docsBytes += b;
+        } else if (mime.startsWith('image/') || mime.startsWith('video/')) {
+          mediaBytes += b;
+        } else {
+          otherBytes += b;
+        }
+      }
+      pageToken = payload.nextPageToken ? String(payload.nextPageToken) : '';
+      if (!pageToken) break;
+    }
+
+    return {
+      sheetsGb: sheetsBytes / BYTES_PER_GB,
+      docsGb: docsBytes / BYTES_PER_GB,
+      mediaGb: mediaBytes / BYTES_PER_GB,
+      otherGb: otherBytes / BYTES_PER_GB,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchDriveQuotaWithAccessToken(
   accessToken: string,
   fallback?: {email?: string | null; displayName?: string | null; photoUrl?: string | null},
 ): Promise<DriveAccountLoginResult> {
-  const res = await fetch(
-    'https://www.googleapis.com/drive/v3/about?fields=storageQuota,user(emailAddress,displayName,photoLink)',
-    {
-      method: 'GET',
-      cache: 'no-store',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
+  const [aboutRes, breakdown] = await Promise.all([
+    fetch(
+      'https://www.googleapis.com/drive/v3/about?fields=storageQuota,user(emailAddress,displayName,photoLink)',
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
       },
-    },
-  );
-  if (!res.ok) {
-    throw new Error(`Google Drive quota check failed (HTTP ${res.status}).`);
+    ),
+    computeDriveFileBreakdown(accessToken),
+  ]);
+
+  if (!aboutRes.ok) {
+    throw new Error(`Google Drive quota check failed (HTTP ${aboutRes.status}).`);
   }
-  const data = (await res.json()) as {
+  const data = (await aboutRes.json()) as {
     user?: {emailAddress?: string; displayName?: string; photoLink?: string};
     storageQuota?: {
       limit?: string;
@@ -298,10 +446,19 @@ export async function fetchDriveQuotaWithAccessToken(
   if (!email) {
     throw new Error('Could not determine Google account email.');
   }
+
+  ramTokenCache.set(email, {
+    token: accessToken,
+    expiresAt: Date.now() + RAM_TOKEN_TTL_MS,
+  });
+
   const usageBytes = Number(data.storageQuota?.usage || 0);
   const limitBytes = Number(data.storageQuota?.limit || 15 * BYTES_PER_GB);
   const driveBytes = Number(data.storageQuota?.usageInDrive);
   const trashBytes = Number(data.storageQuota?.usageInDriveTrash);
+  const safeDriveBytes = Number.isFinite(driveBytes) && driveBytes >= 0 ? driveBytes : null;
+  const photosMailBytes =
+    safeDriveBytes !== null ? Math.max(0, usageBytes - safeDriveBytes) : null;
 
   return {
     email,
@@ -309,9 +466,32 @@ export async function fetchDriveQuotaWithAccessToken(
     photoUrl: (data.user?.photoLink || fallback?.photoUrl || '').trim(),
     usedGb: Math.max(0, usageBytes / BYTES_PER_GB),
     limitGb: limitBytes > 0 ? limitBytes / BYTES_PER_GB : 15,
-    driveGb: Number.isFinite(driveBytes) && driveBytes >= 0 ? driveBytes / BYTES_PER_GB : null,
+    driveGb: safeDriveBytes !== null ? safeDriveBytes / BYTES_PER_GB : null,
     trashGb: Number.isFinite(trashBytes) && trashBytes >= 0 ? trashBytes / BYTES_PER_GB : null,
+    photosMailGb: photosMailBytes !== null ? photosMailBytes / BYTES_PER_GB : null,
+    sheetsGb: breakdown ? breakdown.sheetsGb : null,
+    docsGb: breakdown ? breakdown.docsGb : null,
+    mediaGb: breakdown ? breakdown.mediaGb : null,
+    otherGb: breakdown ? breakdown.otherGb : null,
+    checkedIso: new Date().toISOString(),
   };
+}
+
+export async function refreshAccountViaSessionToken(
+  email: string,
+): Promise<DriveAccountLoginResult | null> {
+  const key = email.trim().toLowerCase();
+  const cached = ramTokenCache.get(key);
+  if (!cached || cached.expiresAt <= Date.now()) {
+    ramTokenCache.delete(key);
+    return null;
+  }
+  try {
+    return await fetchDriveQuotaWithAccessToken(cached.token, {email: key});
+  } catch {
+    ramTokenCache.delete(key);
+    return null;
+  }
 }
 
 /**
@@ -386,10 +566,23 @@ export function buildInAppAccountCallbackUrl(
     url.searchParams.set('limitGb', String(payload.limitGb));
     if (payload.driveGb !== null) url.searchParams.set('driveGb', String(payload.driveGb));
     if (payload.trashGb !== null) url.searchParams.set('trashGb', String(payload.trashGb));
+    if (payload.photosMailGb !== null) url.searchParams.set('photosMailGb', String(payload.photosMailGb));
+    if (payload.sheetsGb !== null) url.searchParams.set('sheetsGb', String(payload.sheetsGb));
+    if (payload.docsGb !== null) url.searchParams.set('docsGb', String(payload.docsGb));
+    if (payload.mediaGb !== null) url.searchParams.set('mediaGb', String(payload.mediaGb));
+    if (payload.otherGb !== null) url.searchParams.set('otherGb', String(payload.otherGb));
+    url.searchParams.set('checkedIso', payload.checkedIso);
   } else if (payload.message) {
     url.searchParams.set('message', payload.message);
   }
   return url.toString();
+}
+
+function parseOptionalParamNumber(parsed: URL, name: string): number | null {
+  const raw = parsed.searchParams.get(name);
+  if (raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 function parseCallbackDeepLink(
@@ -414,10 +607,6 @@ function parseCallbackDeepLink(
   }
   const usedGb = Number(parsed.searchParams.get('usedGb') || 0);
   const limitGb = Number(parsed.searchParams.get('limitGb') || 15);
-  const driveRaw = parsed.searchParams.get('driveGb');
-  const trashRaw = parsed.searchParams.get('trashGb');
-  const driveGb = driveRaw !== null && driveRaw !== '' ? Number(driveRaw) : null;
-  const trashGb = trashRaw !== null && trashRaw !== '' ? Number(trashRaw) : null;
 
   return {
     email,
@@ -425,8 +614,14 @@ function parseCallbackDeepLink(
     photoUrl: (parsed.searchParams.get('photoUrl') || '').trim(),
     usedGb: Number.isFinite(usedGb) && usedGb >= 0 ? usedGb : 0,
     limitGb: Number.isFinite(limitGb) && limitGb > 0 ? limitGb : 15,
-    driveGb: driveGb !== null && Number.isFinite(driveGb) ? driveGb : null,
-    trashGb: trashGb !== null && Number.isFinite(trashGb) ? trashGb : null,
+    driveGb: parseOptionalParamNumber(parsed, 'driveGb'),
+    trashGb: parseOptionalParamNumber(parsed, 'trashGb'),
+    photosMailGb: parseOptionalParamNumber(parsed, 'photosMailGb'),
+    sheetsGb: parseOptionalParamNumber(parsed, 'sheetsGb'),
+    docsGb: parseOptionalParamNumber(parsed, 'docsGb'),
+    mediaGb: parseOptionalParamNumber(parsed, 'mediaGb'),
+    otherGb: parseOptionalParamNumber(parsed, 'otherGb'),
+    checkedIso: parsed.searchParams.get('checkedIso') || new Date().toISOString(),
   };
 }
 

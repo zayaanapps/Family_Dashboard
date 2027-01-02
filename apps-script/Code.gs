@@ -43,7 +43,13 @@ var SHEET_SCHEMAS = {
     'storageLimitGb',
     'storageDriveGb',
     'storageTrashGb',
+    'storagePhotosMailGb',
+    'storageSheetsGb',
+    'storageDocsGb',
+    'storageMediaGb',
+    'storageOtherGb',
     'storageCheckedAt',
+    'storageCheckedIso',
     'notes',
     'updatedAt',
   ],
@@ -125,6 +131,18 @@ function doGet(e) {
         });
       }
       return jsonOut(handleGetGoogleAccounts());
+    }
+
+    if (action === 'owner_drive_quota') {
+      var quotaEmail = normalizeEmail(params.email);
+      if (!isOwnerEmail(quotaEmail)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can read live owner Drive quota.',
+        });
+      }
+      return jsonOut(handleGetOwnerLiveQuota());
     }
 
     if (action === 'meta') {
@@ -272,6 +290,17 @@ function doPost(e) {
         });
       }
       return jsonOut(handleSaveGoogleAccounts(body.accounts));
+    }
+
+    if (action === 'owner_drive_quota') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can read live owner Drive quota.',
+        });
+      }
+      return jsonOut(handleGetOwnerLiveQuota());
     }
 
     return jsonOut({ok: false, error: 'Unknown POST action.'});
@@ -819,7 +848,13 @@ function readGoogleAccountsFromSheet(ss) {
       storageLimitGb: limitGbRaw && limitGbRaw > 0 ? limitGbRaw : 15,
       storageDriveGb: driveGb,
       storageTrashGb: trashGb,
+      storagePhotosMailGb: parseOptionalGb(r.storagePhotosMailGb),
+      storageSheetsGb: parseOptionalGb(r.storageSheetsGb),
+      storageDocsGb: parseOptionalGb(r.storageDocsGb),
+      storageMediaGb: parseOptionalGb(r.storageMediaGb),
+      storageOtherGb: parseOptionalGb(r.storageOtherGb),
       storageCheckedAt: String(r.storageCheckedAt || '') || null,
+      storageCheckedIso: String(r.storageCheckedIso || '') || null,
       notes: String(r.notes || ''),
       updatedAt: String(r.updatedAt || ''),
     };
@@ -834,6 +869,111 @@ function handleGetGoogleAccounts() {
     sheetId: ss.getId(),
     sheetUrl: ss.getUrl(),
     accounts: accounts,
+  };
+}
+
+function handleGetOwnerLiveQuota() {
+  var token = ScriptApp.getOAuthToken();
+  var headers = {Authorization: 'Bearer ' + token};
+  var bytesPerGb = 1024 * 1024 * 1024;
+
+  var aboutRes = UrlFetchApp.fetch(
+    'https://www.googleapis.com/drive/v3/about?fields=' +
+      encodeURIComponent('storageQuota,user(emailAddress,displayName,photoLink)'),
+    {method: 'get', headers: headers, muteHttpExceptions: true},
+  );
+  if (aboutRes.getResponseCode() < 200 || aboutRes.getResponseCode() >= 300) {
+    return {
+      ok: false,
+      error: 'Could not read owner Drive quota (HTTP ' + aboutRes.getResponseCode() + ').',
+    };
+  }
+  var aboutData = JSON.parse(aboutRes.getContentText() || '{}');
+  var quota = aboutData.storageQuota || {};
+  var user = aboutData.user || {};
+
+  var usageBytes = Number(quota.usage || 0);
+  var limitBytes = Number(quota.limit || 15 * bytesPerGb);
+  var driveBytes = Number(quota.usageInDrive || 0);
+  var trashBytes = Number(quota.usageInDriveTrash || 0);
+  var photosMailBytes = Math.max(0, usageBytes - driveBytes);
+
+  var sheetsBytes = 0;
+  var docsBytes = 0;
+  var mediaBytes = 0;
+  var otherBytes = 0;
+
+  try {
+    var pageToken = '';
+    for (var page = 0; page < 3; page++) {
+      var listUrl =
+        'https://www.googleapis.com/drive/v3/files?q=' +
+        encodeURIComponent('trashed = false') +
+        '&fields=' +
+        encodeURIComponent('nextPageToken,files(mimeType,quotaBytesUsed,size)') +
+        '&pageSize=1000' +
+        (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+      var filesRes = UrlFetchApp.fetch(listUrl, {
+        method: 'get',
+        headers: headers,
+        muteHttpExceptions: true,
+      });
+      if (filesRes.getResponseCode() < 200 || filesRes.getResponseCode() >= 300) break;
+      var filesData = JSON.parse(filesRes.getContentText() || '{}');
+      var files = Array.isArray(filesData.files) ? filesData.files : [];
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i] || {};
+        var qBytes = Number(f.quotaBytesUsed);
+        var sBytes = Number(f.size);
+        var b = isFinite(qBytes) && qBytes > 0 ? qBytes : isFinite(sBytes) && sBytes > 0 ? sBytes : 0;
+        if (b <= 0) continue;
+        var mime = String(f.mimeType || '').toLowerCase();
+        if (mime.indexOf('spreadsheet') !== -1 || mime === 'application/vnd.ms-excel') {
+          sheetsBytes += b;
+        } else if (
+          mime === 'application/vnd.google-apps.document' ||
+          mime === 'application/vnd.google-apps.presentation' ||
+          mime === 'application/vnd.google-apps.form' ||
+          mime === 'application/vnd.google-apps.drawing' ||
+          mime.indexOf('wordprocessingml') !== -1
+        ) {
+          docsBytes += b;
+        } else if (mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0) {
+          mediaBytes += b;
+        } else {
+          otherBytes += b;
+        }
+      }
+      pageToken = filesData.nextPageToken ? String(filesData.nextPageToken) : '';
+      if (!pageToken) break;
+    }
+  } catch (ignoreFilesErr) {}
+
+  var now = new Date();
+  var nowIso = now.toISOString();
+  var todayDate = nowIso.slice(0, 10);
+  var ownerEmail = normalizeEmail(user.emailAddress || OWNER_EMAIL);
+
+  var liveQuota = {
+    email: ownerEmail,
+    displayName: String(user.displayName || ''),
+    photoUrl: String(user.photoLink || ''),
+    usedGb: Math.max(0, usageBytes / bytesPerGb),
+    limitGb: limitBytes > 0 ? limitBytes / bytesPerGb : 15,
+    driveGb: Math.max(0, driveBytes / bytesPerGb),
+    trashGb: Math.max(0, trashBytes / bytesPerGb),
+    photosMailGb: Math.max(0, photosMailBytes / bytesPerGb),
+    sheetsGb: Math.max(0, sheetsBytes / bytesPerGb),
+    docsGb: Math.max(0, docsBytes / bytesPerGb),
+    mediaGb: Math.max(0, mediaBytes / bytesPerGb),
+    otherGb: Math.max(0, otherBytes / bytesPerGb),
+    checkedAt: todayDate,
+    checkedIso: nowIso,
+  };
+
+  return {
+    ok: true,
+    quota: liveQuota,
   };
 }
 
@@ -861,7 +1001,13 @@ function handleSaveGoogleAccounts(rawAccounts) {
           storageLimitGb: typeof a.storageLimitGb === 'number' && isFinite(a.storageLimitGb) && a.storageLimitGb > 0 ? a.storageLimitGb : 15,
           storageDriveGb: a.storageDriveGb !== null && typeof a.storageDriveGb === 'number' && isFinite(a.storageDriveGb) ? a.storageDriveGb : '',
           storageTrashGb: a.storageTrashGb !== null && typeof a.storageTrashGb === 'number' && isFinite(a.storageTrashGb) ? a.storageTrashGb : '',
+          storagePhotosMailGb: a.storagePhotosMailGb !== null && typeof a.storagePhotosMailGb === 'number' && isFinite(a.storagePhotosMailGb) ? a.storagePhotosMailGb : '',
+          storageSheetsGb: a.storageSheetsGb !== null && typeof a.storageSheetsGb === 'number' && isFinite(a.storageSheetsGb) ? a.storageSheetsGb : '',
+          storageDocsGb: a.storageDocsGb !== null && typeof a.storageDocsGb === 'number' && isFinite(a.storageDocsGb) ? a.storageDocsGb : '',
+          storageMediaGb: a.storageMediaGb !== null && typeof a.storageMediaGb === 'number' && isFinite(a.storageMediaGb) ? a.storageMediaGb : '',
+          storageOtherGb: a.storageOtherGb !== null && typeof a.storageOtherGb === 'number' && isFinite(a.storageOtherGb) ? a.storageOtherGb : '',
           storageCheckedAt: String(a.storageCheckedAt || ''),
+          storageCheckedIso: String(a.storageCheckedIso || ''),
           notes: String(a.notes || ''),
           updatedAt: String(a.updatedAt || nowIso),
         };

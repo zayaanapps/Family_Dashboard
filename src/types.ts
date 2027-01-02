@@ -147,7 +147,13 @@ export interface ManagedGoogleAccount {
   storageLimitGb: number;
   storageDriveGb?: number | null;
   storageTrashGb?: number | null;
+  storagePhotosMailGb?: number | null;
+  storageSheetsGb?: number | null;
+  storageDocsGb?: number | null;
+  storageMediaGb?: number | null;
+  storageOtherGb?: number | null;
   storageCheckedAt: string | null;
+  storageCheckedIso?: string | null;
   notes: string;
   updatedAt?: string;
 }
