@@ -1108,9 +1108,15 @@ export function GoogleAccountsView({
         return;
       }
       const freeGb = Math.max(0, res.limitGb - res.usedGb);
+      const hasGmailReady =
+        res.gmailGb !== null &&
+        res.gmailGb !== undefined &&
+        Boolean(res.inactivityMailCheckedIso);
       setFeedTestResult({
         ok: true,
-        text: `Verified ${res.email} · ${formatStorageGb(freeGb)} free · ${(res.recentActivity || []).length} recent items found. Tap Save!`,
+        text: hasGmailReady
+          ? `Verified ${res.email} · ${formatStorageGb(freeGb)} free · Gmail/Photos split & 7d mail sync ON. Tap Save!`
+          : `Connected ${res.email} (${formatStorageGb(freeGb)} free), but Gmail isn't enabled yet—in Apps Script tap Services (+) → Gmail API → Add, deploy a New version, then tap Test again.`,
       });
     } catch (err) {
       setFeedTestResult({
@@ -1955,7 +1961,7 @@ export function GoogleAccountsView({
                         ...(residualOtherGb >= 0.0001
                           ? [{name: 'Other quota', gb: residualOtherGb}]
                           : []),
-                      ];
+                      ].sort((a, b) => b.gb - a.gb);
                       const driveDetailParts: NamedStorageItem[] = [
                         ...(acc.storageSheetsGb && acc.storageSheetsGb > 0
                           ? [{name: 'Sheets', gb: acc.storageSheetsGb}]
@@ -1979,42 +1985,158 @@ export function GoogleAccountsView({
                       ) {
                         driveDetailParts.push({name: 'Drive Media', gb: acc.storageMediaGb});
                       }
+                      driveDetailParts.sort((a, b) => b.gb - a.gb);
+
                       const hasAnyDetail =
                         otherQuotaParts.length > 0 || driveDetailParts.length > 0;
+                      const totalUsedGb = acc.storageUsedGb || 0;
+                      const otherQuotaTotal = otherQuotaParts.reduce((s, x) => s + x.gb, 0);
+                      const driveDetailTotal = driveDetailParts.reduce((s, x) => s + x.gb, 0);
+
+                      const getDetailAccent = (name: string, section: 'other' | 'drive') => {
+                        const lower = name.toLowerCase();
+                        if (lower.includes('trash')) return '#dc2626';
+                        if (section === 'other') return '#d97706';
+                        if (lower.includes('sheet')) return '#0f9d58';
+                        if (lower.includes('doc')) return '#2563eb';
+                        if (lower.includes('slide')) return '#f59e0b';
+                        if (lower.includes('pdf')) return '#e11d48';
+                        if (lower.includes('video')) return '#7c3aed';
+                        if (lower.includes('image') || lower.includes('photo') || lower.includes('media')) {
+                          return '#0284c7';
+                        }
+                        if (lower.includes('audio')) return '#9333ea';
+                        if (lower.includes('archive') || lower.includes('zip')) return '#475569';
+                        return '#007a55';
+                      };
+
+                      const renderAlignedRows = (
+                        items: NamedStorageItem[],
+                        section: 'other' | 'drive',
+                        sectionTotal: number,
+                      ) => {
+                        const maxGb = Math.max(...items.map((i) => i.gb), 0.0001);
+                        const singleItem = items.length === 1;
+                        const pctDenom = singleItem && totalUsedGb > 0 ? totalUsedGb : sectionTotal;
+                        return (
+                          <div className="divide-y divide-line-subtle/60">
+                            {items.map((item) => {
+                              const accentHex = getDetailAccent(item.name, section);
+                              const rawBarPct = singleItem && totalUsedGb > 0
+                                ? (item.gb / totalUsedGb) * 100
+                                : (item.gb / maxGb) * 100;
+                              const barWidthPct = Math.max(
+                                item.gb > 0 ? 5 : 0,
+                                Math.min(100, rawBarPct),
+                              );
+                              const sharePct =
+                                pctDenom > 0 ? (item.gb / pctDenom) * 100 : 0;
+                              const shareLabel =
+                                item.gb > 0 && sharePct < 1
+                                  ? '<1%'
+                                  : `${Math.round(sharePct)}%`;
+                              const isTrash = item.name.toLowerCase().includes('trash');
+                              return (
+                                <div
+                                  key={`${section}-${item.name}`}
+                                  className="grid grid-cols-[minmax(0,1fr)_48px_54px_28px] items-center gap-1.5 px-2 py-1 text-[9.5px] leading-tight"
+                                >
+                                  <div className="flex min-w-0 items-center gap-1.5">
+                                    {isTrash ? (
+                                      <Trash2
+                                        className="h-2.5 w-2.5 shrink-0"
+                                        style={{color: accentHex}}
+                                      />
+                                    ) : section === 'other' ? (
+                                      <Database
+                                        className="h-2.5 w-2.5 shrink-0"
+                                        style={{color: accentHex}}
+                                      />
+                                    ) : (
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full"
+                                        style={{backgroundColor: accentHex}}
+                                      />
+                                    )}
+                                    <span className="truncate font-medium text-ink">
+                                      {item.name}
+                                    </span>
+                                    {typeof item.count === 'number' && item.count > 0 && (
+                                      <span className="shrink-0 text-[8.5px] text-ink-soft tabular-nums">
+                                        · {item.count}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas ring-1 ring-line-subtle/60">
+                                    <div
+                                      className="h-full rounded-full transition-all duration-300"
+                                      style={{
+                                        width: `${barWidthPct}%`,
+                                        backgroundColor: accentHex,
+                                      }}
+                                    />
+                                  </div>
+
+                                  <span className="text-right font-bold text-ink tabular-nums">
+                                    {formatStorageGb(item.gb)}
+                                  </span>
+
+                                  <span className="text-right text-[8.5px] font-medium text-ink-soft tabular-nums">
+                                    {shareLabel}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      };
+
                       return (
-                        <div className="space-y-1 rounded-md border border-line bg-surface px-1.5 py-1 text-[8.5px] leading-tight">
+                        <div className="overflow-hidden rounded-lg border-[1.5px] border-[#d97706]/50 bg-surface">
                           {otherQuotaParts.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <span className="font-semibold text-[#b45309]">Other:</span>
-                              {otherQuotaParts.map((item) => (
-                                <span
-                                  key={item.name}
-                                  className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1 py-0 text-ink-muted tabular-nums"
-                                >
-                                  <span className="font-medium text-ink">{item.name}</span>
-                                  <span>{formatStorageGb(item.gb)}</span>
+                            <section>
+                              <div className="flex items-center justify-between gap-2 border-b border-[#f5d08a]/80 bg-[#fff8eb] px-2 py-1 text-[9px] leading-none">
+                                <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wide text-[#92400e]">
+                                  <FolderOpen className="h-2.5 w-2.5 shrink-0 text-[#d97706]" />
+                                  <span>Other Quota</span>
                                 </span>
-                              ))}
-                            </div>
+                                <span className="font-semibold text-[#92400e] tabular-nums">
+                                  {otherQuotaParts.length > 1
+                                    ? formatStorageGb(otherQuotaTotal)
+                                    : totalUsedGb > 0
+                                      ? '% of used'
+                                      : ''}
+                                </span>
+                              </div>
+                              {renderAlignedRows(otherQuotaParts, 'other', otherQuotaTotal)}
+                            </section>
                           )}
+
                           {driveDetailParts.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <span className="font-semibold text-accent">Inside Drive:</span>
-                              {driveDetailParts.map((item) => (
-                                <span
-                                  key={item.name}
-                                  className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1 py-0 text-ink-muted tabular-nums"
-                                >
-                                  <span className="font-medium text-ink">{item.name}</span>
-                                  <span>{formatStorageGb(item.gb)}</span>
+                            <section className={otherQuotaParts.length > 0 ? 'border-t border-line' : ''}>
+                              <div className="flex items-center justify-between gap-2 border-b border-line-subtle bg-[#eef8f3] px-2 py-1 text-[9px] leading-none">
+                                <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wide text-accent">
+                                  <HardDrive className="h-2.5 w-2.5 shrink-0 text-accent" />
+                                  <span>Inside Drive</span>
                                 </span>
-                              ))}
-                            </div>
+                                <span className="font-semibold text-accent tabular-nums">
+                                  {driveDetailParts.length > 1
+                                    ? formatStorageGb(driveDetailTotal)
+                                    : totalUsedGb > 0
+                                      ? '% of used'
+                                      : ''}
+                                </span>
+                              </div>
+                              {renderAlignedRows(driveDetailParts, 'drive', driveDetailTotal)}
+                            </section>
                           )}
+
                           {!hasAnyDetail && (
-                            <span className="text-ink-soft">
-                              No trash or extra file details found.
-                            </span>
+                            <div className="flex items-center justify-center gap-1.5 px-2 py-2 text-[9.5px] text-ink-soft">
+                              <FolderOpen className="h-3 w-3 shrink-0 text-[#d97706]/70" />
+                              <span>No trash or extra file details found.</span>
+                            </div>
                           )}
                         </div>
                       );
@@ -2459,10 +2581,9 @@ export function GoogleAccountsView({
                   <strong className="font-semibold text-ink">
                     {(editingAccount?.email || emailDraft || 'this Gmail').trim() || 'this Gmail'}
                   </strong>{' '}
-                  · 2. New Project → replace <code className="text-ink">Code.gs</code> →{' '}
-                  <strong className="font-semibold text-ink">Deploy → Web app</strong> (Execute as:{' '}
+                  · 2. New Project → replace <code className="text-ink">Code.gs</code> &amp; save · 3. Left menu <strong className="font-semibold text-ink">Services (+) → Gmail API → Add</strong> (enables Gmail/Photos split &amp; mail scan) · 4. <strong className="font-semibold text-ink">Deploy → Web app</strong> (Execute as:{' '}
                   <strong className="font-semibold text-ink">Me</strong>, Who has access:{' '}
-                  <strong className="font-semibold text-ink">Anyone</strong>) · 3. Paste{' '}
+                  <strong className="font-semibold text-ink">Anyone</strong>) · 5. Paste{' '}
                   <code className="text-ink">/exec</code> URL below &amp; tap Test:
                 </p>
 

@@ -1326,7 +1326,6 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
   try {
     var pRes = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/profile', { headers: headers, muteHttpExceptions: true });
     if (pRes.getResponseCode() >= 200 && pRes.getResponseCode() < 300) {
-      mailCheckedIso = new Date().toISOString();
       var prof = JSON.parse(pRes.getContentText() || '{}');
       var mTotal = Number(prof.messagesTotal || 0), hId = String(prof.historyId || '');
       var sc = CacheService.getScriptCache(), sp = PropertiesService.getScriptProperties(), nowT = Date.now();
