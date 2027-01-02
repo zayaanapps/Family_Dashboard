@@ -1,10 +1,12 @@
 import {
   AlarmClock,
+  AlertCircle,
   BatteryCharging,
   Bell,
   CheckCircle2,
   Download,
   Image as ImageIcon,
+  ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
@@ -102,27 +104,39 @@ export function StartupPermissionsSheet({
     <BottomSheet
       open={open}
       title="App Permissions"
-      subtitle="Allow alarms & alerts so prayer reminders ring on time"
+      subtitle={
+        missingCount > 0
+          ? `${missingCount} permission${missingCount === 1 ? '' : 's'} left to allow`
+          : 'All permissions allowed'
+      }
+      icon={
+        missingCount > 0 ? (
+          <ShieldAlert className="h-4 w-4" />
+        ) : (
+          <ShieldCheck className="h-4 w-4" />
+        )
+      }
+      iconTone={missingCount > 0 ? 'danger' : 'default'}
       onClose={handleDismiss}
     >
-      <div className="space-y-3">
+      <div className="space-y-2">
         {allDoneNotice ? (
-          <div className="flex items-center gap-2.5 rounded-2xl border border-[#b9dfc6] bg-[#eef8f1] p-3.5 text-xs font-semibold text-[#1f6a3c]">
-            <CheckCircle2 className="h-5 w-5 shrink-0" />
-            <span>All required permissions are granted. Prayer alarms are active!</span>
+          <div className="flex items-center gap-2 rounded-xl border border-[#b9dfc6] bg-[#eef8f1] p-2.5 text-xs font-semibold text-[#1f6a3c]">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>All required permissions are granted!</span>
           </div>
         ) : (
-          <div className="flex items-start gap-2.5 rounded-2xl border border-[#eab3ad] bg-[#fef4f3] p-3 text-xs text-[#9b2219]">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#b42318]" />
-            <p className="leading-relaxed">
+          <div className="flex items-center gap-2 rounded-xl border border-[#e69f98] bg-[#fef4f3] p-2.5 text-[11px] leading-snug text-[#9b2219]">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[#b42318]" />
+            <span>
               {snapshot.isApk
-                ? `${missingCount} permission${missingCount === 1 ? '' : 's'} left. Allow the red-marked items below so Adhan alarms, notifications, photo sync & updates work reliably.`
+                ? `${missingCount} permission${missingCount === 1 ? '' : 's'} left. Allow the red items below so alarms, alerts & sync work reliably.`
                 : 'Allow browser alerts so prayer notifications can remind you on time.'}
-            </p>
+            </span>
           </div>
         )}
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {items.map((item) => {
             const Icon = STARTUP_ICONS[item.key];
             const isLeft = !item.granted;
@@ -131,30 +145,32 @@ export function StartupPermissionsSheet({
             return (
               <div
                 key={item.key}
-                className={`flex items-center justify-between gap-2.5 rounded-2xl border p-3 ${
-                  isLeft ? 'border-[#eab3ad] bg-[#fef4f3]' : 'border-line bg-canvas/60'
+                className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${
+                  isLeft ? 'border-[#e69f98] bg-[#fef4f3]' : 'border-line bg-canvas/65'
                 }`}
               >
-                <div className="flex min-w-0 items-start gap-2.5">
+                <div className="flex min-w-0 items-center gap-2">
                   <span
-                    className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${
+                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${
                       isLeft
-                        ? 'border-[#eab3ad] bg-[#fde4e1] text-[#b42318]'
+                        ? 'border-[#e69f98] bg-[#fde4e1] text-[#b42318]'
                         : 'border-[#b9dfc6] bg-[#eef8f1] text-[#1f6a3c]'
                     }`}
                   >
-                    <Icon className="h-4 w-4" />
+                    <Icon className="h-3.5 w-3.5" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-ink">{item.title}</p>
-                    <p className="text-[11px] leading-snug text-ink-muted">
+                    <p className="truncate text-xs font-semibold leading-tight text-ink">
+                      {item.title}
+                    </p>
+                    <p className="truncate text-[10.5px] leading-tight text-ink-muted">
                       {item.description}
                     </p>
                   </div>
                 </div>
                 {item.granted ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#eef8f1] px-2 py-1 text-[11px] font-semibold text-[#1f6a3c]">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#b9dfc6] bg-[#eef8f1] px-2 py-1 text-[10.5px] font-semibold text-[#1f6a3c]">
+                    <CheckCircle2 className="h-3 w-3" />
                     Allowed
                   </span>
                 ) : (
@@ -162,9 +178,9 @@ export function StartupPermissionsSheet({
                     type="button"
                     disabled={busyKey !== null || item.disabled}
                     onClick={() => void requestPermission(item.key)}
-                    className="h-8 shrink-0 rounded-xl bg-[#c62828] px-3 text-[11px] font-semibold text-white hover:bg-[#a91f1f] disabled:opacity-50 cursor-pointer"
+                    className="h-7 shrink-0 rounded-lg bg-[#c62828] px-2.5 text-[11px] font-semibold text-white hover:bg-[#a91f1f] disabled:opacity-50 cursor-pointer"
                   >
-                    {item.disabled ? 'Blocked' : isBusy ? 'Opening…' : 'Allow'}
+                    {item.disabled ? 'Blocked' : isBusy ? 'Opening…' : 'Set'}
                   </button>
                 )}
               </div>
@@ -172,11 +188,11 @@ export function StartupPermissionsSheet({
           })}
         </div>
 
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex items-center gap-2 pt-0.5">
           <button
             type="button"
             onClick={handleDismiss}
-            className="h-10 flex-1 rounded-xl border border-line bg-surface px-3 text-xs font-medium text-ink-muted hover:bg-surface-muted cursor-pointer"
+            className="h-9 flex-1 rounded-xl border border-line bg-surface px-3 text-xs font-medium text-ink-muted hover:bg-surface-muted cursor-pointer"
           >
             Not now
           </button>
@@ -185,7 +201,7 @@ export function StartupPermissionsSheet({
               type="button"
               disabled={busyKey !== null}
               onClick={() => void grantNextMissing()}
-              className="h-10 flex-[1.5] rounded-xl bg-[#c62828] px-4 text-xs font-semibold text-white shadow-[0_4px_12px_-5px_rgba(198,40,40,0.5)] hover:bg-[#a91f1f] disabled:opacity-60 cursor-pointer"
+              className="h-9 flex-[1.5] rounded-xl bg-[#c62828] px-3 text-xs font-semibold text-white hover:bg-[#a91f1f] disabled:opacity-60 cursor-pointer"
             >
               Allow {nextActionable.title}
             </button>

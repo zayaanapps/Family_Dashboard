@@ -34,15 +34,20 @@ interface FamilyViewProps {
 
 export function FamilyView({state, onSelectMember}: FamilyViewProps) {
   return (
-    <div className="space-y-3">
-      <section className="rounded-2xl border border-line bg-surface overflow-hidden">
-        <div className="flex items-center justify-between border-b border-line-subtle px-3.5 py-2.5">
-          <h2 className="text-xs font-semibold text-ink">Household Members</h2>
+    <div className="space-y-2.5">
+      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="flex items-center justify-between border-b border-line-subtle px-3 py-2">
+          <span className="inline-flex items-center gap-2">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+              <Users className="h-3.5 w-3.5" />
+            </span>
+            <h2 className="text-xs font-semibold text-ink">Household Members</h2>
+          </span>
           <span className="text-[11px] text-ink-soft tabular-nums">
             {state.members.length} members
           </span>
         </div>
-        <ul className="divide-y divide-line-subtle">
+        <ul className="space-y-1.5 p-2">
           {state.members.map((member) => {
             const openCount = state.tasks.filter(
               (t) => t.assigneeId === member.id && !t.completed,
@@ -53,24 +58,24 @@ export function FamilyView({state, onSelectMember}: FamilyViewProps) {
                 <button
                   type="button"
                   onClick={() => onSelectMember(member)}
-                  className="flex w-full min-h-[56px] items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-canvas/70 cursor-pointer"
+                  className="flex w-full min-h-[46px] items-center gap-2.5 rounded-xl border border-line bg-canvas/55 px-2.5 py-1.5 text-left transition-colors hover:border-accent/40 hover:bg-[#f4fbf7] cursor-pointer"
                 >
                   <Avatar member={member} size="md" active={isActive} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold text-ink">
+                      <span className="truncate text-xs font-semibold text-ink">
                         {member.name}
                       </span>
-                      <span className="text-xs text-ink-soft">· {member.role}</span>
+                      <span className="text-[11px] text-ink-soft">· {member.role}</span>
                     </div>
-                    <p className="truncate text-xs text-ink-muted">
+                    <p className="truncate text-[11px] text-ink-muted">
                       {member.note || (isActive ? 'Active profile' : 'Tap to view or add note')}
                     </p>
                   </div>
-                  <span className="shrink-0 text-xs text-ink-soft tabular-nums">
+                  <span className="shrink-0 rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10px] font-medium text-ink-soft tabular-nums">
                     {openCount} open
                   </span>
-                  <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
                 </button>
               </li>
             );
@@ -641,98 +646,100 @@ export function MoreView({
   ];
 
   return (
-    <div className="mx-auto max-w-[460px] space-y-3">
-      <section className="overflow-hidden rounded-[20px] border border-line border-t-[4px] border-t-accent bg-surface shadow-[0_8px_24px_-12px_rgba(0,122,85,0.2)]">
-        <div className="flex items-center justify-between gap-2 border-b border-line-subtle px-3.5 py-2.5">
+    <div className="mx-auto max-w-[460px] space-y-2.5">
+      <section className="overflow-hidden rounded-2xl border border-line border-t-[3px] border-t-accent bg-surface shadow-[0_6px_18px_-10px_rgba(0,122,85,0.18)]">
+        <div className="flex items-center justify-between gap-2 border-b border-line-subtle px-3 py-2">
           <span className="inline-flex items-center gap-2">
-            <LayoutGrid className="h-4 w-4 text-accent" strokeWidth={2.2} />
-            <h2 className="font-display text-[14px] font-bold tracking-tight text-ink">
+            <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+              <LayoutGrid className="h-3.5 w-3.5" strokeWidth={2.2} />
+            </span>
+            <h2 className="font-display text-[13px] font-bold tracking-tight text-ink">
               Menu
             </h2>
           </span>
           <span className="text-[11px] font-medium text-ink-soft tabular-nums">
-            {primaryItems.length} shortcuts
+            {primaryItems.length} items
           </span>
         </div>
 
-        <div className="p-2.5">
-          <div className="divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface">
-            {primaryItems.map(({id, label, desc, badge, icon: Icon, onClick, tone}) => (
-              <button
-                key={id}
-                type="button"
-                onClick={onClick}
-                className={`group flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-left text-ink transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+        <div className="space-y-1.5 p-2">
+          {primaryItems.map(({id, label, desc, badge, icon: Icon, onClick, tone}) => (
+            <button
+              key={id}
+              type="button"
+              onClick={onClick}
+              className={`group flex min-h-[44px] w-full items-center gap-2.5 rounded-xl border px-2.5 py-1.5 text-left text-ink transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                tone === 'danger'
+                  ? 'border-[#e69f98] bg-[#fef4f3] hover:bg-[#fdebe9] active:bg-[#fde4e1]'
+                  : 'border-line bg-canvas/55 hover:border-accent/40 hover:bg-[#f4fbf7] active:bg-accent-soft/60'
+              }`}
+            >
+              <span
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-transform duration-150 group-hover:scale-105 ${
                   tone === 'danger'
-                    ? 'bg-[#fef4f3] hover:bg-[#fdebe9] active:bg-[#fde4e1]'
-                    : 'hover:bg-[#f4fbf7] active:bg-accent-soft/60'
+                    ? 'border-[#e69f98] bg-[#fde4e1] text-[#b42318]'
+                    : tone === 'warm'
+                      ? 'border-[#e4d2b4] bg-[#fdf4e6] text-[#8a5724]'
+                      : 'border-line bg-accent-soft text-accent'
                 }`}
+                aria-hidden="true"
               >
-                <span
-                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-transform duration-150 group-hover:scale-105 ${
+                <Icon className="h-3.5 w-3.5" strokeWidth={2} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[12.5px] font-semibold leading-tight tracking-tight text-ink">
+                    {label}
+                  </span>
+                  {tone === 'danger' && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#dc2626]"
+                      aria-hidden="true"
+                    />
+                  )}
+                </div>
+                <div
+                  className={`mt-0.5 truncate text-[10.5px] leading-tight ${
                     tone === 'danger'
-                      ? 'border-[#eab3ad] bg-[#fde4e1] text-[#b42318]'
-                      : tone === 'warm'
-                        ? 'border-[#e4d2b4] bg-[#fdf4e6] text-[#8a5724]'
+                      ? 'font-medium text-[#b42318]'
+                      : 'text-ink-muted'
+                  }`}
+                >
+                  {desc}
+                </div>
+              </div>
+              {badge !== undefined && (
+                <span
+                  className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    tone === 'danger'
+                      ? 'border-[#c62828] bg-[#c62828] text-white'
+                      : tone === 'ok'
+                        ? 'border-[#b9dfc6] bg-[#eef8f1] text-[#1f6a3c]'
                         : 'border-line bg-accent-soft text-accent'
                   }`}
-                  aria-hidden="true"
                 >
-                  <Icon className="h-4 w-4" strokeWidth={2} />
+                  {badge}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[13px] font-semibold leading-tight tracking-tight text-ink">
-                      {label}
-                    </span>
-                    {tone === 'danger' && (
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-[#dc2626]"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                  <div
-                    className={`mt-0.5 truncate text-[11px] leading-tight ${
-                      tone === 'danger'
-                        ? 'font-medium text-[#b42318]'
-                        : 'text-ink-muted'
-                    }`}
-                  >
-                    {desc}
-                  </div>
-                </div>
-                {badge !== undefined && (
-                  <span
-                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                      tone === 'danger'
-                        ? 'bg-[#c62828] text-white'
-                        : tone === 'ok'
-                          ? 'bg-[#eef8f1] text-[#1f6a3c]'
-                          : 'bg-accent-soft text-accent'
-                    }`}
-                  >
-                    {badge}
-                  </span>
-                )}
-                <ChevronRight
-                  className={`h-4 w-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 ${
-                    tone === 'danger'
-                      ? 'text-[#b42318]'
-                      : 'text-ink-soft group-hover:text-accent'
-                  }`}
-                  strokeWidth={2}
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
-          </div>
+              )}
+              <ChevronRight
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 ${
+                  tone === 'danger'
+                    ? 'text-[#b42318]'
+                    : 'text-ink-soft group-hover:text-accent'
+                }`}
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            </button>
+          ))}
         </div>
       </section>
 
-      <section className="rounded-2xl border border-line bg-surface p-3 space-y-2 shadow-[0_3px_12px_-6px_rgba(0,122,85,0.14)]">
-        <div className="flex items-center gap-2">
-          <Smartphone className="h-3.5 w-3.5 text-accent" />
+      <section className="rounded-2xl border border-line bg-surface p-2.5 space-y-2 shadow-[0_3px_12px_-6px_rgba(0,122,85,0.14)]">
+        <div className="flex items-center gap-2 px-0.5">
+          <span className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+            <Smartphone className="h-3.5 w-3.5" />
+          </span>
           <h2 className="text-xs font-semibold text-ink">Android App</h2>
         </div>
         {isApk ? <AppUpdateCard appUpdate={appUpdate} /> : <AppDownloadCard />}

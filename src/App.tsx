@@ -1,9 +1,18 @@
 import {
+  Baby,
+  Calendar,
   Check,
+  Cloud,
+  HardDrive,
   Images,
   LogOut,
   MapPin,
+  Megaphone,
+  MoonStar,
   Plus,
+  ShieldAlert,
+  ShieldCheck,
+  ShoppingBasket,
   Trash2,
   User,
 } from 'lucide-react';
@@ -545,6 +554,8 @@ export default function App() {
         open={openModule === 'milestones'}
         title="Milestones & Health"
         subtitle={`${state.milestones.length} record${state.milestones.length === 1 ? '' : 's'} tracked`}
+        icon={<Baby className="h-4 w-4" />}
+        iconTone="warm"
         onClose={() => setOpenModule(null)}
       >
         <MilestonesSheetView
@@ -560,6 +571,7 @@ export default function App() {
         open={openModule === 'prayer'}
         title="Prayer & Adhan"
         subtitle={`Next: ${nextPrayer.prayer.name} ${nextPrayer.remaining}`}
+        icon={<MoonStar className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
         <AdhanAlarmView now={now} onSettingsChange={setAdhanSettings} />
@@ -570,6 +582,7 @@ export default function App() {
         open={openModule === 'accounts'}
         title="Google Account Manager"
         subtitle="Tags, inactivity tracker & storage quota"
+        icon={<HardDrive className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
         <GoogleAccountsView />
@@ -580,6 +593,7 @@ export default function App() {
         open={openModule === 'sync'}
         title="Cloud & Sync"
         subtitle="Google Sheet backup & device data"
+        icon={<Cloud className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
         <CloudSyncCard
@@ -611,6 +625,14 @@ export default function App() {
             ? `${appPermissions.missingCount} permission${appPermissions.missingCount === 1 ? '' : 's'} left to set`
             : `All ${appPermissions.totalCount} permissions allowed`
         }
+        icon={
+          appPermissions.missingCount > 0 ? (
+            <ShieldAlert className="h-4 w-4" />
+          ) : (
+            <ShieldCheck className="h-4 w-4" />
+          )
+        }
+        iconTone={appPermissions.missingCount > 0 ? 'danger' : 'default'}
         onClose={() => setOpenModule(null)}
       >
         <AppPermissionsView permissions={appPermissions} />
@@ -621,6 +643,7 @@ export default function App() {
         open={openModule === 'approvals'}
         title="Approvals"
         subtitle="Approved family email access"
+        icon={<ShieldCheck className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
         <ApprovalsCard
@@ -637,23 +660,24 @@ export default function App() {
         open={openModule === 'events'}
         title="Events"
         subtitle={`${sortedEvents.length} scheduled`}
+        icon={<Calendar className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
-        <form onSubmit={handleQuickEventSubmit} className="mb-3 space-y-2">
-          <div className="flex items-center gap-2">
+        <form onSubmit={handleQuickEventSubmit} className="mb-2.5 space-y-1.5">
+          <div className="flex items-center gap-1.5">
             <input
               type="text"
               value={eventTitle}
               onChange={(e) => setEventTitle(e.target.value)}
               placeholder="New event title…"
               aria-label="New event title"
-              className="min-h-[42px] flex-1 rounded-xl border border-line bg-canvas px-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+              className="h-9 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
             <button
               type="submit"
-              className="inline-flex h-[42px] shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               Add
             </button>
           </div>
@@ -663,14 +687,14 @@ export default function App() {
               value={eventDate}
               onChange={(e) => setEventDate(e.target.value)}
               aria-label="Event date"
-              className="min-h-[38px] rounded-xl border border-line bg-canvas px-2 text-xs text-ink focus:border-accent focus:outline-none"
+              className="h-8 rounded-lg border border-line bg-canvas px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
             />
             <input
               type="time"
               value={eventTime}
               onChange={(e) => setEventTime(e.target.value)}
               aria-label="Event time"
-              className="min-h-[38px] rounded-xl border border-line bg-canvas px-2 text-xs text-ink focus:border-accent focus:outline-none"
+              className="h-8 rounded-lg border border-line bg-canvas px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
             />
             <input
               type="text"
@@ -678,40 +702,48 @@ export default function App() {
               onChange={(e) => setEventLocation(e.target.value)}
               placeholder="Location"
               aria-label="Event location"
-              className="min-h-[38px] rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+              className="h-8 rounded-lg border border-line bg-canvas px-2 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
           </div>
         </form>
 
         {sortedEvents.length === 0 ? (
-          <p className="py-4 text-center text-xs text-ink-muted">
+          <p className="rounded-xl border border-line bg-canvas/55 py-4 text-center text-xs text-ink-muted">
             No events scheduled yet. Add one above.
           </p>
         ) : (
-          <ul className="divide-y divide-line-subtle">
+          <ul className="space-y-1.5">
             {sortedEvents.map((ev) => (
-              <li key={ev.id} className="flex items-center justify-between gap-2 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-sm font-semibold text-ink">{ev.title}</span>
-                    <span className="shrink-0 text-xs font-medium text-accent tabular-nums">
-                      {ev.dayLabel}
-                    </span>
+              <li
+                key={ev.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-2"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+                    <Calendar className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-ink">{ev.title}</span>
+                      <span className="shrink-0 text-[10.5px] font-semibold text-accent tabular-nums">
+                        {ev.dayLabel}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 flex items-center gap-1 text-[10.5px] text-ink-muted tabular-nums">
+                      <span>{ev.timeLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{ev.location}</span>
+                    </p>
                   </div>
-                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-muted tabular-nums">
-                    <span>{ev.timeLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <MapPin className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{ev.location}</span>
-                  </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => deleteEvent(ev.id)}
                   aria-label={`Delete event ${ev.title}`}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </li>
             ))}
@@ -724,16 +756,17 @@ export default function App() {
         open={openModule === 'shopping'}
         title="Shopping List"
         subtitle={`${state.shopping.filter((s) => !s.checked).length} items left`}
+        icon={<ShoppingBasket className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
-        <form onSubmit={handleShoppingSubmit} className="mb-3 flex items-center gap-1.5">
+        <form onSubmit={handleShoppingSubmit} className="mb-2.5 flex items-center gap-1.5">
           <input
             type="text"
             value={shoppingDraft}
             onChange={(e) => setShoppingDraft(e.target.value)}
             placeholder="Item to buy…"
             aria-label="New shopping item"
-            className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+            className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
           />
           <input
             type="text"
@@ -741,30 +774,33 @@ export default function App() {
             onChange={(e) => setShoppingQty(e.target.value)}
             placeholder="Qty"
             aria-label="Quantity"
-            className="min-h-[42px] w-16 shrink-0 rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+            className="h-9 w-14 shrink-0 rounded-xl border border-line bg-canvas px-2 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
           />
           <button
             type="submit"
-            className="inline-flex h-[42px] shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
             Add
           </button>
         </form>
 
         {state.shopping.length === 0 ? (
-          <p className="py-4 text-center text-xs text-ink-muted">
+          <p className="rounded-xl border border-line bg-canvas/55 py-4 text-center text-xs text-ink-muted">
             Your shopping list is empty. Add an item above.
           </p>
         ) : (
           <>
-            <ul className="divide-y divide-line-subtle">
+            <ul className="space-y-1.5">
               {state.shopping.map((item) => (
-                <li key={item.id} className="flex items-center gap-2">
+                <li
+                  key={item.id}
+                  className="flex items-center gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-1.5"
+                >
                   <button
                     type="button"
                     onClick={() => handleToggleShopping(item.id)}
-                    className="flex min-w-0 flex-1 min-h-[46px] items-center gap-3 py-2 text-left cursor-pointer"
+                    className="flex min-w-0 flex-1 min-h-[36px] items-center gap-2.5 text-left cursor-pointer"
                   >
                     <span
                       className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
@@ -774,34 +810,36 @@ export default function App() {
                       }`}
                       aria-hidden="true"
                     >
-                      <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                      <Check className="h-3 w-3" strokeWidth={2.5} />
                     </span>
                     <span
-                      className={`flex-1 truncate text-sm ${
-                        item.checked ? 'text-ink-soft line-through' : 'font-medium text-ink'
+                      className={`flex-1 truncate text-xs ${
+                        item.checked ? 'text-ink-soft line-through' : 'font-semibold text-ink'
                       }`}
                     >
                       {item.label}
                     </span>
-                    <span className="text-xs text-ink-soft tabular-nums">{item.qty}</span>
+                    <span className="rounded-md border border-line bg-surface px-1.5 py-0.5 text-[10.5px] font-medium text-ink-soft tabular-nums">
+                      {item.qty}
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={() => deleteShoppingItem(item.id)}
                     aria-label={`Remove ${item.label}`}
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </li>
               ))}
             </ul>
             {boughtCount > 0 && (
-              <div className="mt-2 border-t border-line-subtle pt-2 text-right">
+              <div className="mt-2 text-right">
                 <button
                   type="button"
                   onClick={clearCheckedShopping}
-                  className="text-xs font-medium text-ink-muted hover:text-ink cursor-pointer"
+                  className="rounded-lg border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-muted hover:text-ink cursor-pointer"
                 >
                   Clear bought ({boughtCount})
                 </button>
@@ -816,58 +854,67 @@ export default function App() {
         open={openModule === 'announcements'}
         title="Family Notes"
         subtitle={`${state.announcements.length} saved notes`}
+        icon={<Megaphone className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
-        <form onSubmit={handleNoteSubmit} className="mb-3 space-y-2">
+        <form onSubmit={handleNoteSubmit} className="mb-2.5 space-y-1.5">
           <input
             type="text"
             value={noteTitle}
             onChange={(e) => setNoteTitle(e.target.value)}
             placeholder="Note title…"
             aria-label="Note title"
-            className="min-h-[40px] w-full rounded-xl border border-line bg-canvas px-3 text-sm text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+            className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
           />
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-1.5">
             <textarea
               rows={2}
               value={noteBody}
               onChange={(e) => setNoteBody(e.target.value)}
               placeholder="Write a family reminder or note…"
               aria-label="Note details"
-              className="flex-1 resize-none rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+              className="flex-1 resize-none rounded-xl border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
             />
             <button
               type="submit"
-              className="inline-flex h-[40px] shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-3.5 w-3.5" />
               Save
             </button>
           </div>
         </form>
 
         {state.announcements.length === 0 ? (
-          <p className="py-4 text-center text-xs text-ink-muted">
+          <p className="rounded-xl border border-line bg-canvas/55 py-4 text-center text-xs text-ink-muted">
             No family notes saved yet. Add one above.
           </p>
         ) : (
-          <ul className="divide-y divide-line-subtle">
+          <ul className="space-y-1.5">
             {state.announcements.map((note) => (
-              <li key={note.id} className="flex items-start justify-between gap-2 py-3">
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold text-ink">{note.title}</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">{note.body}</p>
-                  <p className="mt-1.5 text-[11px] text-ink-soft tabular-nums">
-                    {memberMap.get(note.authorId)?.name ?? 'Family'} · {note.timeLabel}
-                  </p>
+              <li
+                key={note.id}
+                className="flex items-start justify-between gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-2"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+                    <Megaphone className="h-3.5 w-3.5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-xs font-semibold leading-tight text-ink">{note.title}</h3>
+                    <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">{note.body}</p>
+                    <p className="mt-1 text-[10px] text-ink-soft tabular-nums">
+                      {memberMap.get(note.authorId)?.name ?? 'Family'} · {note.timeLabel}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => deleteAnnouncement(note.id)}
                   aria-label={`Delete note ${note.title}`}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </li>
             ))}

@@ -33,19 +33,19 @@ export function AppUpdateCard({appUpdate}: AppUpdateCardProps) {
   const apkSize = formatApkSize(appUpdate.release?.apkSizeBytes);
 
   return (
-    <div className="rounded-2xl border border-line bg-canvas/55 p-3 space-y-2.5">
+    <div className="rounded-xl border border-line bg-canvas/65 p-2.5 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
             {appUpdate.status === 'available' ? (
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-3.5 w-3.5" />
             ) : (
-              <Smartphone className="h-4 w-4" />
+              <Smartphone className="h-3.5 w-3.5" />
             )}
           </span>
           <div className="min-w-0">
-            <h3 className="text-xs font-semibold text-ink">App Updates</h3>
-            <p className="text-[11px] text-ink-soft tabular-nums">
+            <h3 className="text-xs font-semibold leading-tight text-ink">App Updates</h3>
+            <p className="text-[10.5px] leading-tight text-ink-soft tabular-nums">
               Installed v{appUpdate.installedVersion}
               {checkedLabel ? ` · Checked ${checkedLabel}` : ''}
             </p>
@@ -56,10 +56,10 @@ export function AppUpdateCard({appUpdate}: AppUpdateCardProps) {
           type="button"
           onClick={() => void appUpdate.checkForUpdate({manual: true})}
           disabled={appUpdate.status === 'checking' || appUpdate.isDownloading}
-          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer disabled:opacity-60"
+          className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted cursor-pointer disabled:opacity-60"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 text-accent ${
+            className={`h-3 w-3 text-accent ${
               appUpdate.status === 'checking' ? 'animate-spin' : ''
             }`}
           />
@@ -190,18 +190,20 @@ export function AppDownloadCard() {
   const metaParts = [apkInfo.version ? `v${apkInfo.version}` : '', apkSize].filter(Boolean);
 
   return (
-    <div className="rounded-2xl border border-line bg-canvas/55 p-3 space-y-2.5">
-      <div className="flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-            <Smartphone className="h-4 w-4" />
+    <div className="rounded-xl border border-line bg-canvas/65 p-2.5 space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+            <Smartphone className="h-3.5 w-3.5" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-xs font-semibold text-ink">Download Android APK</h3>
-            <p className="text-[11px] text-ink-soft tabular-nums">
+            <h3 className="text-xs font-semibold leading-tight text-ink">
+              Download Android APK
+            </h3>
+            <p className="truncate text-[10.5px] leading-tight text-ink-soft tabular-nums">
               {metaParts.length > 0
                 ? metaParts.join(' · ')
-                : 'Install for faster photos & native Google Drive'}
+                : 'Faster photos & native Google Drive'}
             </p>
           </div>
         </div>
@@ -210,16 +212,12 @@ export function AppDownloadCard() {
           href={apkInfo.downloadUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent-hover active:scale-[0.98]"
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-accent-hover active:scale-[0.98]"
         >
           <Download className="h-3.5 w-3.5" />
           <span>Download</span>
         </a>
       </div>
-
-      <p className="text-[11px] text-ink-muted">
-        Faster viewing, offline-friendly home screen icon, and direct file actions on Android.
-      </p>
     </div>
   );
 }
