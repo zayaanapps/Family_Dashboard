@@ -14,8 +14,6 @@ import {
   Copy,
   Database,
   ExternalLink,
-  FileSpreadsheet,
-  FileText,
   FolderOpen,
   HardDrive,
   Images,
@@ -24,7 +22,6 @@ import {
   Mail,
   Pencil,
   Plus,
-  Presentation,
   Radio,
   RefreshCw,
   Send,
@@ -153,6 +150,7 @@ export function GoogleAccountsView({
   const [activeLoginEmail, setActiveLoginEmail] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [expandedActivityIds, setExpandedActivityIds] = useState<Record<string, boolean>>({});
+  const [expandedOtherIds, setExpandedOtherIds] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState<{type: 'ok' | 'error'; text: string} | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -1385,7 +1383,7 @@ export function GoogleAccountsView({
           </p>
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           {visibleAccounts.map((acc) => {
             const status = getInactivityStatus(acc.lastActiveDateIso);
             const pct =
@@ -1455,32 +1453,6 @@ export function GoogleAccountsView({
                     ? {value: formatStorageGb(photosMailGb), note: 'w/ Gmail'}
                     : {value: '—', note: ''};
 
-            // Others (Name) list & total without double-counting
-            const rawOtherItems = Array.isArray(acc.storageOtherItems) ? acc.storageOtherItems : [];
-            const fallbackOtherItems: NamedStorageItem[] =
-              rawOtherItems.length > 0
-                ? rawOtherItems
-                : [
-                    ...(acc.storageMediaGb && acc.storageMediaGb > 0
-                      ? [{name: 'Drive Media', gb: acc.storageMediaGb}]
-                      : []),
-                    ...(acc.storageOtherGb && acc.storageOtherGb > 0 && (!acc.storageMediaGb || acc.storageOtherGb > acc.storageMediaGb)
-                      ? [
-                          {
-                            name: 'Drive Files',
-                            gb: Math.max(0, acc.storageOtherGb - (acc.storageMediaGb ?? 0)),
-                          },
-                        ]
-                      : []),
-                    ...(trashGb > 0 ? [{name: 'Drive Trash', gb: trashGb}] : []),
-                  ];
-            const othersTotalGb =
-              acc.storageOtherGb !== null && acc.storageOtherGb !== undefined
-                ? acc.storageOtherGb + trashGb
-                : fallbackOtherItems.length > 0
-                  ? fallbackOtherItems.reduce((sum, x) => sum + x.gb, 0)
-                  : null;
-
             const hasExactMailPhotosSplit =
               explicitGmail !== null || explicitPhotos !== null;
             const gmailBarGb =
@@ -1496,17 +1468,29 @@ export function GoogleAccountsView({
                   ? Math.max(0, photosMailGb - explicitGmail)
                   : 0;
 
-            const drivePct = Math.min(100, (driveActiveGb / limitSafe) * 100);
+            const nonDrivePoolGb = hasExactMailPhotosSplit
+              ? gmailBarGb + photosBarGb
+              : photosMailGb;
+            const residualOtherGb =
+              hasSegmentedData && acc.storageUsedGb !== null
+                ? Math.max(0, acc.storageUsedGb - driveActiveGb - nonDrivePoolGb - trashGb)
+                : 0;
+            const otherBreakdownGb = trashGb + residualOtherGb;
+
             const gmailPct = hasExactMailPhotosSplit
-              ? Math.min(100 - drivePct, (gmailBarGb / limitSafe) * 100)
+              ? Math.min(100, (gmailBarGb / limitSafe) * 100)
               : 0;
+            const drivePct = Math.min(100 - gmailPct, (driveActiveGb / limitSafe) * 100);
             const photosPct = hasExactMailPhotosSplit
-              ? Math.min(100 - drivePct - gmailPct, (photosBarGb / limitSafe) * 100)
+              ? Math.min(100 - gmailPct - drivePct, (photosBarGb / limitSafe) * 100)
               : 0;
             const photosMailPct = hasExactMailPhotosSplit
-              ? gmailPct + photosPct
+              ? photosPct
               : Math.min(100 - drivePct, (photosMailGb / limitSafe) * 100);
-            const trashPct = Math.min(100 - drivePct - photosMailPct, (trashGb / limitSafe) * 100);
+            const otherPct = Math.min(
+              100 - gmailPct - drivePct - photosMailPct,
+              (otherBreakdownGb / limitSafe) * 100,
+            );
             const mailFreshness = acc.inactivationAlertCheckedIso
               ? formatFreshnessLabel(acc.inactivationAlertCheckedIso, null, nowMs)
               : null;
@@ -1524,44 +1508,44 @@ export function GoogleAccountsView({
             return (
               <div
                 key={acc.id}
-                className={`rounded-2xl border-[1.5px] bg-surface p-2 space-y-1.5 shadow-2xs ${
+                className={`rounded-xl border-[1.5px] bg-surface px-1.5 py-1.5 space-y-1 shadow-2xs ${
                   status.level === 'urgent' || (pct !== null && pct >= 90)
                     ? 'border-[#d97066]'
                     : 'border-line'
                 }`}
               >
                 {/* Compact Header Row */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
                     {acc.photoUrl ? (
                       <img
                         src={acc.photoUrl}
                         alt=""
-                        className="h-7 w-7 shrink-0 rounded-lg border border-line object-cover"
+                        className="h-6 w-6 shrink-0 rounded-md border border-line object-cover"
                         referrerPolicy="no-referrer"
                       />
                     ) : (
-                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
-                        <Mail className="h-3.5 w-3.5" />
+                      <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-accent-soft text-accent">
+                        <Mail className="h-3 w-3" />
                       </span>
                     )}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[12px] font-bold leading-tight text-ink">
+                    <div className="min-w-0 flex-1 leading-tight">
+                      <div className="flex items-baseline gap-1 min-w-0">
+                        <span className="truncate text-[11px] font-bold text-ink">
                           {primaryTitle}
                         </span>
                         {primaryTitle !== acc.email && (
-                          <span className="hidden sm:inline truncate text-[10px] text-ink-muted">
+                          <span className="hidden sm:inline truncate text-[9.5px] text-ink-muted">
                             · {acc.email}
                           </span>
                         )}
                       </div>
                       {primaryTitle !== acc.email && (
-                        <div className="sm:hidden truncate text-[10px] text-ink-muted">
+                        <div className="sm:hidden truncate text-[9px] text-ink-muted leading-tight">
                           {acc.email}
                         </div>
                       )}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9.5px]">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0 text-[8.5px] leading-tight">
                         <span
                           className={`inline-flex items-center gap-0.5 font-semibold ${
                             status.level === 'urgent'
@@ -1615,7 +1599,7 @@ export function GoogleAccountsView({
                             ? 'Live refresh storage'
                             : 'Refresh via Google Login'
                       }
-                      className="inline-flex h-6.5 items-center gap-1 rounded-lg border border-line bg-accent-soft px-1.5 text-[10px] font-semibold text-accent hover:border-accent/45 disabled:opacity-50 cursor-pointer"
+                      className="inline-flex h-5.5 items-center gap-0.5 rounded-md border border-line bg-accent-soft px-1.5 text-[9px] font-semibold text-accent hover:border-accent/45 disabled:opacity-50 cursor-pointer"
                     >
                       {isRefreshingThis ? (
                         <RefreshCw className="h-2.5 w-2.5 animate-spin" />
@@ -1630,115 +1614,122 @@ export function GoogleAccountsView({
                       type="button"
                       onClick={() => openEdit(acc)}
                       aria-label={`Edit ${acc.email}`}
-                      className="inline-flex h-6.5 w-6.5 items-center justify-center rounded-lg border border-line bg-canvas text-ink-muted hover:text-ink cursor-pointer"
+                      className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md border border-line bg-canvas text-ink-muted hover:text-ink cursor-pointer"
                     >
-                      <Pencil className="h-3 w-3" />
+                      <Pencil className="h-2.5 w-2.5" />
                     </button>
                   </div>
                 </div>
 
-                {/* Purpose, Tags & Required Account Plan Summary */}
-                <div className="space-y-1">
-                  {(acc.purpose || acc.backupMethod || (acc.customFields && acc.customFields.length > 0)) && (
-                    <div className="grid grid-cols-1 gap-1 rounded-xl border border-line-subtle bg-canvas/55 px-2 py-1.5 text-[10px]">
-                      {acc.purpose && (
-                        <div className="flex items-start gap-1.5">
-                          <Bookmark className="mt-0.5 h-2.5 w-2.5 shrink-0 text-accent" />
-                          <div className="min-w-0">
-                            <span className="font-semibold text-ink-muted">Purpose: </span>
-                            <span className="font-semibold text-ink">{acc.purpose}</span>
+                {/* Purpose, Backup, Custom Fields, Inactivation Mail & Tags (all details preserved, compact) */}
+                {(acc.purpose ||
+                  acc.backupMethod ||
+                  (acc.customFields && acc.customFields.length > 0) ||
+                  acc.inactivationAlertDetected ||
+                  acc.inactivationEmailTracked !== false ||
+                  visibleCardTags.length > 0) && (
+                  <div className="space-y-1">
+                    {(acc.purpose || acc.backupMethod || (acc.customFields && acc.customFields.length > 0)) && (
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 rounded-lg border border-line bg-canvas/55 px-1.5 py-0.5 text-[9px] leading-tight">
+                        {acc.purpose && (
+                          <div className="inline-flex min-w-0 items-center gap-1">
+                            <Bookmark className="h-2.5 w-2.5 shrink-0 text-accent" />
+                            <span className="truncate">
+                              <span className="font-semibold text-ink-muted">Purpose: </span>
+                              <span className="font-semibold text-ink">{acc.purpose}</span>
+                            </span>
                           </div>
-                        </div>
-                      )}
-                      {acc.backupMethod && (
-                        <div className="flex items-start gap-1.5">
-                          <ShieldCheck className="mt-0.5 h-2.5 w-2.5 shrink-0 text-accent" />
-                          <div className="min-w-0">
-                            <span className="font-semibold text-ink-muted">Backup: </span>
-                            <span className="text-ink">{acc.backupMethod}</span>
-                          </div>
-                        </div>
-                      )}
-                      {Array.isArray(acc.customFields) &&
-                        acc.customFields.map((cf, cfIdx) => (
-                          <div key={`${cf.key}-${cfIdx}`} className="flex items-start gap-1.5">
-                            <span className="font-semibold text-ink-muted">{cf.key}:</span>
-                            <span className="text-ink">{cf.value}</span>
-                          </div>
-                        ))}
-                    </div>
-                  )}
-
-                  {/* Per-Account Inactivation Email Tracking Status */}
-                  {acc.inactivationAlertDetected ? (
-                    <div className="flex items-start justify-between gap-2 rounded-xl border border-[#e69f98] bg-[#fef2f1] px-2 py-1.5 text-[10px] text-[#9b2219]">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1 font-bold">
-                          <ShieldAlert className="h-3 w-3 shrink-0 text-[#b42318]" />
-                          <span>
-                            Inactivation warning email
-                            {acc.inactivationAlertDateIso ? ` (${acc.inactivationAlertDateIso})` : ''}
-                          </span>
-                        </div>
-                        {acc.inactivationAlertSubject && (
-                          <p className="mt-0.5 truncate font-medium text-[#7a271a]">
-                            {acc.inactivationAlertSubject}
-                          </p>
                         )}
-                        {acc.inactivationAlertSnippet && (
-                          <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-[#9b2219]/90">
-                            {acc.inactivationAlertSnippet}
-                          </p>
+                        {acc.backupMethod && (
+                          <div className="inline-flex min-w-0 items-center gap-1">
+                            <ShieldCheck className="h-2.5 w-2.5 shrink-0 text-accent" />
+                            <span className="truncate">
+                              <span className="font-semibold text-ink-muted">Backup: </span>
+                              <span className="text-ink">{acc.backupMethod}</span>
+                            </span>
+                          </div>
                         )}
+                        {Array.isArray(acc.customFields) &&
+                          acc.customFields.map((cf, cfIdx) => (
+                            <div key={`${cf.key}-${cfIdx}`} className="inline-flex min-w-0 items-center gap-1">
+                              <span className="font-semibold text-ink-muted">{cf.key}:</span>
+                              <span className="truncate text-ink">{cf.value}</span>
+                            </div>
+                          ))}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDismissInactivationAlert(acc.id)}
-                        className="shrink-0 rounded-lg bg-[#b42318] px-2 py-1 text-[9.5px] font-semibold text-white hover:bg-[#991b1b] cursor-pointer"
-                      >
-                        Dismiss
-                      </button>
-                    </div>
-                  ) : (
-                    acc.inactivationEmailTracked !== false && (
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-line-subtle bg-canvas/45 px-2 py-1 text-[9.5px] text-ink-muted">
-                        <span className="inline-flex items-center gap-1">
-                          <Mail className="h-2.5 w-2.5 text-accent" />
-                          <span>
-                            Inactivation Mail:{' '}
-                            <strong className="font-semibold text-accent">
-                              {acc.inactivationAlertCheckedIso ? 'Clear (No warning)' : 'Monitored'}
-                            </strong>
-                          </span>
-                        </span>
-                        {mailFreshness && (!acc.storageCheckedAt || mailFreshness.text !== freshness.text) && (
-                          <span className="tabular-nums text-ink-soft">
-                            {mailFreshness.text}
-                          </span>
-                        )}
-                      </div>
-                    )
-                  )}
+                    )}
 
-                  {visibleCardTags.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      {visibleCardTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="inline-flex items-center gap-0.5 rounded-md border border-line bg-[#f4fbf7] px-1.5 py-0 text-[9.5px] font-medium text-ink-muted"
+                    {/* Per-Account Inactivation Email Tracking Status */}
+                    {acc.inactivationAlertDetected ? (
+                      <div className="flex items-start justify-between gap-1.5 rounded-lg border border-[#d97066] bg-[#fef2f1] px-1.5 py-1 text-[9px] leading-tight text-[#9b2219]">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1 font-bold">
+                            <ShieldAlert className="h-2.5 w-2.5 shrink-0 text-[#b42318]" />
+                            <span>
+                              Inactivation warning email
+                              {acc.inactivationAlertDateIso ? ` (${acc.inactivationAlertDateIso})` : ''}
+                            </span>
+                          </div>
+                          {acc.inactivationAlertSubject && (
+                            <p className="mt-0.5 truncate font-medium text-[#7a271a]">
+                              {acc.inactivationAlertSubject}
+                            </p>
+                          )}
+                          {acc.inactivationAlertSnippet && (
+                            <p className="mt-0.5 line-clamp-1 text-[8.5px] leading-tight text-[#9b2219]/90">
+                              {acc.inactivationAlertSnippet}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDismissInactivationAlert(acc.id)}
+                          className="shrink-0 rounded-md bg-[#b42318] px-1.5 py-0.5 text-[8.5px] font-semibold text-white hover:bg-[#991b1b] cursor-pointer"
                         >
-                          <Tag className="h-2 w-2 text-accent" />
-                          <span>{tag}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : (
+                      acc.inactivationEmailTracked !== false && (
+                        <div className="flex items-center justify-between gap-1.5 rounded-md border border-line bg-canvas/45 px-1.5 py-0.5 text-[9px] leading-tight text-ink-muted">
+                          <span className="inline-flex items-center gap-1">
+                            <Mail className="h-2.5 w-2.5 text-accent" />
+                            <span>
+                              Inactivation Mail:{' '}
+                              <strong className="font-semibold text-accent">
+                                {acc.inactivationAlertCheckedIso ? 'Clear (No warning)' : 'Monitored'}
+                              </strong>
+                            </span>
+                          </span>
+                          {mailFreshness && (!acc.storageCheckedAt || mailFreshness.text !== freshness.text) && (
+                            <span className="tabular-nums text-ink-soft">
+                              {mailFreshness.text}
+                            </span>
+                          )}
+                        </div>
+                      )
+                    )}
+
+                    {visibleCardTags.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {visibleCardTags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-0.5 rounded border border-line bg-[#f4fbf7] px-1 py-0 text-[8.5px] font-medium leading-tight text-ink-muted"
+                          >
+                            <Tag className="h-2 w-2 text-accent" />
+                            <span>{tag}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Compact Separated Storage Quota Breakdown */}
                 {pct !== null && acc.storageUsedGb !== null && freeGb !== null ? (
-                  <div className="space-y-1.5 rounded-xl border border-line bg-canvas/65 p-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums">
+                  <div className="space-y-1 rounded-lg border border-line bg-canvas/65 p-1">
+                    <div className="flex items-center justify-between gap-2 px-0.5 text-[9.5px] leading-none tabular-nums">
                       <span
                         className={`font-bold ${
                           pct >= 90
@@ -1755,16 +1746,9 @@ export function GoogleAccountsView({
                       </span>
                     </div>
 
-                    {/* Segmented Storage Bar */}
+                    {/* Segmented Storage Bar (Gmail · Drive · Photos · Other) */}
                     {hasSegmentedData ? (
-                      <div className="flex h-2 w-full overflow-hidden rounded-full border border-line bg-surface-muted">
-                        {drivePct > 0 && (
-                          <div
-                            className="h-full bg-[#007a55]"
-                            style={{width: `${drivePct}%`}}
-                            title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
-                          />
-                        )}
+                      <div className="flex h-1.5 w-full overflow-hidden rounded-full border border-line bg-surface-muted">
                         {hasExactMailPhotosSplit ? (
                           <>
                             {gmailPct > 0 && (
@@ -1772,6 +1756,13 @@ export function GoogleAccountsView({
                                 className="h-full bg-[#d93025]"
                                 style={{width: `${gmailPct}%`}}
                                 title={`Gmail: ${formatStorageGb(gmailBarGb)}`}
+                              />
+                            )}
+                            {drivePct > 0 && (
+                              <div
+                                className="h-full bg-[#007a55]"
+                                style={{width: `${drivePct}%`}}
+                                title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
                               />
                             )}
                             {photosPct > 0 && (
@@ -1783,24 +1774,33 @@ export function GoogleAccountsView({
                             )}
                           </>
                         ) : (
-                          photosMailPct > 0 && (
-                            <div
-                              className="h-full bg-[#2563eb]"
-                              style={{width: `${photosMailPct}%`}}
-                              title={`Google Photos & Gmail: ${formatStorageGb(photosMailGb)}`}
-                            />
-                          )
+                          <>
+                            {photosMailPct > 0 && (
+                              <div
+                                className="h-full bg-[#2563eb]"
+                                style={{width: `${photosMailPct}%`}}
+                                title={`Gmail & Photos: ${formatStorageGb(photosMailGb)}`}
+                              />
+                            )}
+                            {drivePct > 0 && (
+                              <div
+                                className="h-full bg-[#007a55]"
+                                style={{width: `${drivePct}%`}}
+                                title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
+                              />
+                            )}
+                          </>
                         )}
-                        {trashPct > 0 && (
+                        {otherPct > 0 && (
                           <div
                             className="h-full bg-[#d97706]"
-                            style={{width: `${trashPct}%`}}
-                            title={`Drive Trash: ${formatStorageGb(trashGb)}`}
+                            style={{width: `${otherPct}%`}}
+                            title={`Other: ${formatStorageGb(otherBreakdownGb)}`}
                           />
                         )}
                       </div>
                     ) : (
-                      <div className="h-2 w-full overflow-hidden rounded-full border border-line bg-surface-muted">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full border border-line bg-surface-muted">
                         <div
                           className={`h-full rounded-full transition-all ${
                             pct >= 90
@@ -1814,141 +1814,196 @@ export function GoogleAccountsView({
                       </div>
                     )}
 
-                    {/* Separated Services: Gmail, Google Photos (or single shared tile until split), Drive, Sheets, Docs, Slides */}
-                    <div className="grid grid-cols-3 gap-1 sm:grid-cols-6">
+                    {/* 4-Part Storage Breakdown: Gmail, Drive, Google Photos, Other */}
+                    <div className="grid grid-cols-4 gap-0.5">
                       {hasExactMailPhotosSplit ? (
                         <>
                           {/* 1. Gmail */}
-                          <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
-                            <div className="flex items-center gap-1 text-[#b42318]">
+                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                            <div className="flex items-center gap-0.5 text-[#b42318]">
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d93025]" />
                               <Mail className="h-2.5 w-2.5 shrink-0" />
-                              <span className="truncate text-[9px] font-medium text-ink-soft">Gmail</span>
+                              <span className="truncate text-[8.5px] font-medium text-ink-soft">Gmail</span>
                             </div>
-                            <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
+                            <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
                               {gmailDisplay.value}
                             </div>
                           </div>
 
-                          {/* 2. Google Photos */}
-                          <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
-                            <div className="flex items-center gap-1 text-[#2563eb]">
+                          {/* 2. Google Drive */}
+                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                            <div className="flex items-center gap-0.5 text-[#007a55]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#007a55]" />
+                              <HardDrive className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate text-[8.5px] font-medium text-ink-soft">Drive</span>
+                            </div>
+                            <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
+                              {acc.storageDriveGb !== null && acc.storageDriveGb !== undefined
+                                ? formatStorageGb(driveActiveGb)
+                                : '—'}
+                            </div>
+                          </div>
+
+                          {/* 3. Google Photos */}
+                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                            <div className="flex items-center gap-0.5 text-[#2563eb]">
                               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
                               <Images className="h-2.5 w-2.5 shrink-0" />
-                              <span className="truncate text-[9px] font-medium text-ink-soft">Photos</span>
+                              <span className="truncate text-[8.5px] font-medium text-ink-soft">Photos</span>
                             </div>
-                            <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
+                            <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
                               {photosDisplay.value}
                             </div>
                           </div>
                         </>
                       ) : (
-                        /* Single pooled tile so identical GB is never shown twice before Apps Script splits Gmail & Photos */
-                        <div className="col-span-2 rounded-lg border border-line bg-surface px-1.5 py-1">
-                          <div className="flex items-center gap-1 text-[#2563eb]">
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
-                            <Images className="h-2.5 w-2.5 shrink-0" />
-                            <span className="truncate text-[9px] font-medium text-ink-soft">
-                              Gmail &amp; Photos
-                            </span>
+                        <>
+                          {/* Single pooled tile so identical GB is never shown twice before Apps Script splits Gmail & Photos */}
+                          <div className="col-span-2 rounded-md border border-line bg-surface px-1.5 py-0.5 leading-tight">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="inline-flex min-w-0 items-center gap-0.5 text-[#2563eb]">
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2563eb]" />
+                                <Images className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate text-[8.5px] font-medium text-ink-soft">
+                                  Gmail &amp; Photos
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-[7.5px] text-ink-soft">Shared</span>
+                            </div>
+                            <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
+                              {hasSegmentedData ? formatStorageGb(photosMailGb) : '—'}
+                            </div>
                           </div>
-                          <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                            {hasSegmentedData ? formatStorageGb(photosMailGb) : '—'}
+
+                          {/* Google Drive */}
+                          <div className="rounded-md border border-line bg-surface px-1 py-0.5 leading-tight">
+                            <div className="flex items-center gap-0.5 text-[#007a55]">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#007a55]" />
+                              <HardDrive className="h-2.5 w-2.5 shrink-0" />
+                              <span className="truncate text-[8.5px] font-medium text-ink-soft">Drive</span>
+                            </div>
+                            <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
+                              {acc.storageDriveGb !== null && acc.storageDriveGb !== undefined
+                                ? formatStorageGb(driveActiveGb)
+                                : '—'}
+                            </div>
                           </div>
-                          <div className="truncate text-[8.5px] leading-none text-ink-soft">
-                            Shared · Tap Live to split
-                          </div>
-                        </div>
+                        </>
                       )}
 
-                      {/* 3. Google Drive */}
-                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
-                        <div className="flex items-center gap-1 text-[#007a55]">
-                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#007a55]" />
-                          <HardDrive className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate text-[9px] font-medium text-ink-soft">Drive</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                          {acc.storageDriveGb !== null && acc.storageDriveGb !== undefined
-                            ? formatStorageGb(driveActiveGb)
-                            : '—'}
-                        </div>
-                      </div>
-
-                      {/* 4. Sheets */}
-                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
-                        <div className="flex items-center gap-1 text-[#15803d]">
-                          <FileSpreadsheet className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate text-[9px] font-medium text-ink-soft">Sheets</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                          {acc.storageSheetsGb !== null && acc.storageSheetsGb !== undefined
-                            ? formatStorageGb(acc.storageSheetsGb)
-                            : '—'}
-                        </div>
-                      </div>
-
-                      {/* 5. Docs */}
-                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
-                        <div className="flex items-center gap-1 text-[#4f46e5]">
-                          <FileText className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate text-[9px] font-medium text-ink-soft">Docs</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                          {acc.storageDocsGb !== null && acc.storageDocsGb !== undefined
-                            ? formatStorageGb(acc.storageDocsGb)
-                            : '—'}
-                        </div>
-                      </div>
-
-                      {/* 6. Slides */}
-                      <div className="rounded-lg border border-line bg-surface px-1.5 py-1">
-                        <div className="flex items-center gap-1 text-[#b45309]">
-                          <Presentation className="h-2.5 w-2.5 shrink-0" />
-                          <span className="truncate text-[9px] font-medium text-ink-soft">Slides</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-[10.5px] font-bold leading-tight text-ink tabular-nums">
-                          {acc.storageSlidesGb !== null && acc.storageSlidesGb !== undefined
-                            ? formatStorageGb(acc.storageSlidesGb)
-                            : '—'}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 7. Others (Named categories & files) */}
-                    <div className="rounded-lg border border-line bg-surface px-2 py-1">
-                      <div className="flex items-center justify-between gap-2 text-[9.5px]">
-                        <span className="inline-flex items-center gap-1 font-medium text-ink-muted">
-                          {trashPct > 0 ? (
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d97706]" />
-                          ) : (
-                            <FolderOpen className="h-2.5 w-2.5 text-ink-soft" />
-                          )}
-                          <span>Others</span>
-                        </span>
-                        <span className="font-bold text-ink tabular-nums">
-                          {othersTotalGb !== null ? formatStorageGb(othersTotalGb) : '—'}
-                        </span>
-                      </div>
-                      {fallbackOtherItems.length > 0 && (
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          {fallbackOtherItems.map((item) => (
-                            <span
-                              key={item.name}
-                              className="inline-flex items-center gap-1 rounded border border-line bg-canvas px-1.5 py-0.5 text-[9px] text-ink-muted tabular-nums"
-                            >
-                              <span className="font-medium text-ink">{item.name}</span>
-                              {fallbackOtherItems.length > 1 && (
-                                <span>{formatStorageGb(item.gb)}</span>
+                      {/* 4. Other (clickable to show details: Drive Trash, residual quota & Drive file breakdown) */}
+                      {(() => {
+                        const isOtherExpanded = Boolean(expandedOtherIds[acc.id]);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedOtherIds((prev) => ({
+                                ...prev,
+                                [acc.id]: !prev[acc.id],
+                              }))
+                            }
+                            aria-expanded={isOtherExpanded}
+                            className={`rounded-md border px-1 py-0.5 text-left leading-tight cursor-pointer transition-colors ${
+                              isOtherExpanded
+                                ? 'border-[#d97706] bg-[#fffbeb]'
+                                : 'border-line bg-surface hover:border-[#d97706]/60'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-0.5 text-[#d97706]">
+                              <span className="inline-flex min-w-0 items-center gap-0.5">
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d97706]" />
+                                <FolderOpen className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate text-[8.5px] font-medium text-ink-soft">Other</span>
+                              </span>
+                              {isOtherExpanded ? (
+                                <ChevronUp className="h-2.5 w-2.5 shrink-0 text-ink-soft" />
+                              ) : (
+                                <ChevronDown className="h-2.5 w-2.5 shrink-0 text-ink-soft" />
                               )}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                            </div>
+                            <div className="truncate text-[9.5px] font-bold text-ink tabular-nums">
+                              {hasSegmentedData ? formatStorageGb(otherBreakdownGb) : '—'}
+                            </div>
+                          </button>
+                        );
+                      })()}
                     </div>
+
+                    {/* Expandable Other & Drive File Details */}
+                    {Boolean(expandedOtherIds[acc.id]) && (() => {
+                      const otherQuotaParts: NamedStorageItem[] = [
+                        ...(trashGb > 0 ? [{name: 'Drive Trash', gb: trashGb}] : []),
+                        ...(residualOtherGb >= 0.0001
+                          ? [{name: 'Other quota', gb: residualOtherGb}]
+                          : []),
+                      ];
+                      const driveDetailParts: NamedStorageItem[] = [
+                        ...(acc.storageSheetsGb && acc.storageSheetsGb > 0
+                          ? [{name: 'Sheets', gb: acc.storageSheetsGb}]
+                          : []),
+                        ...(acc.storageDocsGb && acc.storageDocsGb > 0
+                          ? [{name: 'Docs', gb: acc.storageDocsGb}]
+                          : []),
+                        ...(acc.storageSlidesGb && acc.storageSlidesGb > 0
+                          ? [{name: 'Slides', gb: acc.storageSlidesGb}]
+                          : []),
+                        ...(Array.isArray(acc.storageOtherItems)
+                          ? acc.storageOtherItems.filter(
+                              (item) => item.name.trim().toLowerCase() !== 'drive trash',
+                            )
+                          : []),
+                      ];
+                      if (
+                        driveDetailParts.length === 0 &&
+                        acc.storageMediaGb &&
+                        acc.storageMediaGb > 0
+                      ) {
+                        driveDetailParts.push({name: 'Drive Media', gb: acc.storageMediaGb});
+                      }
+                      const hasAnyDetail =
+                        otherQuotaParts.length > 0 || driveDetailParts.length > 0;
+                      return (
+                        <div className="space-y-1 rounded-md border border-line bg-surface px-1.5 py-1 text-[8.5px] leading-tight">
+                          {otherQuotaParts.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="font-semibold text-[#b45309]">Other:</span>
+                              {otherQuotaParts.map((item) => (
+                                <span
+                                  key={item.name}
+                                  className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1 py-0 text-ink-muted tabular-nums"
+                                >
+                                  <span className="font-medium text-ink">{item.name}</span>
+                                  <span>{formatStorageGb(item.gb)}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {driveDetailParts.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="font-semibold text-accent">Inside Drive:</span>
+                              {driveDetailParts.map((item) => (
+                                <span
+                                  key={item.name}
+                                  className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1 py-0 text-ink-muted tabular-nums"
+                                >
+                                  <span className="font-medium text-ink">{item.name}</span>
+                                  <span>{formatStorageGb(item.gb)}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {!hasAnyDetail && (
+                            <span className="text-ink-soft">
+                              No trash or extra file details found.
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between rounded-xl border border-line-subtle bg-canvas/50 px-2.5 py-1.5 text-[10.5px] text-ink-muted">
+                  <div className="flex items-center justify-between rounded-lg border border-line bg-canvas/50 px-2 py-1 text-[9.5px] text-ink-muted">
                     <span>Storage breakdown not checked yet</span>
                     <button
                       type="button"
@@ -1984,8 +2039,8 @@ export function GoogleAccountsView({
                   const isExpanded = Boolean(expandedActivityIds[acc.id]);
                   const shown = isExpanded ? activities : activities.slice(0, 2);
                   return (
-                    <div className="space-y-1 rounded-xl border border-line bg-canvas/55 px-2 py-1.5">
-                      <div className="flex items-center justify-between gap-2 text-[9.5px]">
+                    <div className="space-y-0.5 rounded-lg border border-line bg-canvas/55 px-1.5 py-1">
+                      <div className="flex items-center justify-between gap-2 text-[9px] leading-tight">
                         <span className="inline-flex items-center gap-1 font-semibold text-ink-muted">
                           <Activity className="h-2.5 w-2.5 text-accent" />
                           <span>Recent Activity</span>
@@ -2012,32 +2067,30 @@ export function GoogleAccountsView({
                           </button>
                         )}
                       </div>
-                      <div className="space-y-1">
+                      <div className="space-y-0.5">
                         {shown.map((act) => (
                           <div
                             key={`${act.source}-${act.id}`}
-                            className="flex items-start justify-between gap-2 rounded-lg border border-line bg-surface px-1.5 py-1 text-[9.5px]"
+                            className="flex items-center justify-between gap-1.5 rounded-md border border-line bg-surface px-1 py-0.5 text-[9px] leading-tight"
                           >
-                            <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                            <div className="flex min-w-0 flex-1 items-center gap-1">
                               {act.source === 'drive' ? (
-                                <HardDrive className="mt-0.5 h-2.5 w-2.5 shrink-0 text-[#007a55]" />
+                                <HardDrive className="h-2.5 w-2.5 shrink-0 text-[#007a55]" />
                               ) : act.source === 'gmail_sent' ? (
-                                <Send className="mt-0.5 h-2.5 w-2.5 shrink-0 text-[#2563eb]" />
+                                <Send className="h-2.5 w-2.5 shrink-0 text-[#2563eb]" />
                               ) : act.source === 'security_mail' ? (
-                                <ShieldAlert className="mt-0.5 h-2.5 w-2.5 shrink-0 text-[#b42318]" />
+                                <ShieldAlert className="h-2.5 w-2.5 shrink-0 text-[#b42318]" />
                               ) : (
-                                <Mail className="mt-0.5 h-2.5 w-2.5 shrink-0 text-ink-muted" />
+                                <Mail className="h-2.5 w-2.5 shrink-0 text-ink-muted" />
                               )}
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate font-semibold text-ink">{act.title}</div>
+                              <span className="min-w-0 truncate">
+                                <span className="font-semibold text-ink">{act.title}</span>
                                 {act.detail && (
-                                  <div className="truncate text-[8.5px] text-ink-soft">
-                                    {act.detail}
-                                  </div>
+                                  <span className="text-[8.5px] text-ink-soft"> · {act.detail}</span>
                                 )}
-                              </div>
+                              </span>
                             </div>
-                            <span className="shrink-0 whitespace-nowrap pt-0.5 text-[9px] font-medium text-ink-soft tabular-nums">
+                            <span className="shrink-0 whitespace-nowrap text-[8.5px] font-medium text-ink-soft tabular-nums">
                               {formatActivityTimestamp(act.timestampIso, nowMs)}
                             </span>
                           </div>
@@ -2048,60 +2101,60 @@ export function GoogleAccountsView({
                 })()}
 
                 {acc.notes && (
-                  <div className="rounded-lg border border-line bg-canvas/55 px-2 py-1 text-[10px] leading-snug text-ink-muted">
+                  <div className="rounded-md border border-line bg-canvas/55 px-1.5 py-0.5 text-[9px] leading-tight text-ink-muted">
                     <span className="font-semibold text-ink">Note: </span>
                     <span>{acc.notes}</span>
                   </div>
                 )}
 
                 {/* Compact Footer Actions */}
-                <div className="flex flex-wrap items-center justify-end gap-1 border-t border-line pt-1 text-[9.5px] text-ink-soft">
-                    {acc.email !== OWNER_EMAIL && (
-                      <button
-                        type="button"
-                        onClick={() => openEdit(acc)}
-                        className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 font-medium cursor-pointer ${
-                          hasLiveFeed
-                            ? 'border-accent/40 bg-accent-soft text-accent'
-                            : 'border-line bg-canvas text-ink-muted hover:text-ink'
-                        }`}
-                      >
-                        <Radio className="h-2.5 w-2.5" />
-                        <span>{hasLiveFeed ? '24/7 Live' : 'Setup 24/7'}</span>
-                      </button>
-                    )}
+                <div className="flex flex-wrap items-center justify-end gap-1 border-t border-line pt-1 text-[8.5px] leading-none text-ink-soft">
+                  {acc.email !== OWNER_EMAIL && (
                     <button
                       type="button"
-                      onClick={() => void handleCopyEmail(acc.email)}
-                      className="inline-flex items-center gap-0.5 rounded-md border border-line bg-canvas px-1.5 py-0.5 font-medium text-ink-muted hover:text-ink cursor-pointer"
+                      onClick={() => openEdit(acc)}
+                      className={`inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 font-medium cursor-pointer ${
+                        hasLiveFeed
+                          ? 'border-accent/40 bg-accent-soft text-accent'
+                          : 'border-line bg-canvas text-ink-muted hover:text-ink'
+                      }`}
                     >
-                      {copiedEmail === acc.email ? (
-                        <Check className="h-2.5 w-2.5 text-accent" />
-                      ) : (
-                        <Copy className="h-2.5 w-2.5" />
-                      )}
-                      <span>{copiedEmail === acc.email ? 'Copied' : 'Copy'}</span>
+                      <Radio className="h-2.5 w-2.5" />
+                      <span>{hasLiveFeed ? '24/7 Live' : 'Setup 24/7'}</span>
                     </button>
-                    <a
-                      href="https://one.google.com/storage"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-line bg-canvas px-1.5 py-0.5 font-medium text-accent hover:bg-accent-soft"
-                    >
-                      <span>Google One</span>
-                      <ExternalLink className="h-2.5 w-2.5" />
-                    </a>
-                    <a
-                      href="https://myaccount.google.com/security"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-line bg-canvas px-1.5 py-0.5 font-medium text-ink-muted hover:text-ink"
-                    >
-                      <span>Account</span>
-                      <ExternalLink className="h-2.5 w-2.5" />
-                    </a>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyEmail(acc.email)}
+                    className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1.5 py-0.5 font-medium text-ink-muted hover:text-ink cursor-pointer"
+                  >
+                    {copiedEmail === acc.email ? (
+                      <Check className="h-2.5 w-2.5 text-accent" />
+                    ) : (
+                      <Copy className="h-2.5 w-2.5" />
+                    )}
+                    <span>{copiedEmail === acc.email ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href="https://one.google.com/storage"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1.5 py-0.5 font-medium text-accent hover:bg-accent-soft"
+                  >
+                    <span>Google One</span>
+                    <ExternalLink className="h-2 w-2" />
+                  </a>
+                  <a
+                    href="https://myaccount.google.com/security"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 rounded border border-line bg-canvas px-1.5 py-0.5 font-medium text-ink-muted hover:text-ink"
+                  >
+                    <span>Account</span>
+                    <ExternalLink className="h-2 w-2" />
+                  </a>
                 </div>
+              </div>
             );
           })}
         </div>
