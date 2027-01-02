@@ -1497,8 +1497,31 @@ export function GoogleAccountsView({
                   ? fallbackOtherItems.reduce((sum, x) => sum + x.gb, 0)
                   : null;
 
+            const hasExactMailPhotosSplit =
+              explicitGmail !== null || explicitPhotos !== null;
+            const gmailBarGb =
+              explicitGmail !== null
+                ? Math.max(0, explicitGmail)
+                : explicitPhotos !== null && hasSegmentedData
+                  ? Math.max(0, photosMailGb - explicitPhotos)
+                  : 0;
+            const photosBarGb =
+              explicitPhotos !== null
+                ? Math.max(0, explicitPhotos)
+                : explicitGmail !== null && hasSegmentedData
+                  ? Math.max(0, photosMailGb - explicitGmail)
+                  : 0;
+
             const drivePct = Math.min(100, (driveActiveGb / limitSafe) * 100);
-            const photosMailPct = Math.min(100 - drivePct, (photosMailGb / limitSafe) * 100);
+            const gmailPct = hasExactMailPhotosSplit
+              ? Math.min(100 - drivePct, (gmailBarGb / limitSafe) * 100)
+              : 0;
+            const photosPct = hasExactMailPhotosSplit
+              ? Math.min(100 - drivePct - gmailPct, (photosBarGb / limitSafe) * 100)
+              : 0;
+            const photosMailPct = hasExactMailPhotosSplit
+              ? gmailPct + photosPct
+              : Math.min(100 - drivePct, (photosMailGb / limitSafe) * 100);
             const trashPct = Math.min(100 - drivePct - photosMailPct, (trashGb / limitSafe) * 100);
 
             return (
@@ -1734,28 +1757,78 @@ export function GoogleAccountsView({
 
                     {/* Segmented Storage Bar */}
                     {hasSegmentedData ? (
-                      <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
-                        {drivePct > 0 && (
-                          <div
-                            className="h-full bg-[#007a55]"
-                            style={{width: `${drivePct}%`}}
-                            title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
-                          />
-                        )}
-                        {photosMailPct > 0 && (
-                          <div
-                            className="h-full bg-[#2563eb]"
-                            style={{width: `${photosMailPct}%`}}
-                            title={`Google Photos & Gmail: ${formatStorageGb(photosMailGb)}`}
-                          />
-                        )}
-                        {trashPct > 0 && (
-                          <div
-                            className="h-full bg-[#d97706]"
-                            style={{width: `${trashPct}%`}}
-                            title={`Drive Trash: ${formatStorageGb(trashGb)}`}
-                          />
-                        )}
+                      <div className="space-y-1">
+                        <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">
+                          {drivePct > 0 && (
+                            <div
+                              className="h-full bg-[#007a55]"
+                              style={{width: `${drivePct}%`}}
+                              title={`Google Drive: ${formatStorageGb(driveActiveGb)}`}
+                            />
+                          )}
+                          {hasExactMailPhotosSplit ? (
+                            <>
+                              {gmailPct > 0 && (
+                                <div
+                                  className="h-full bg-[#d93025]"
+                                  style={{width: `${gmailPct}%`}}
+                                  title={`Gmail: ${formatStorageGb(gmailBarGb)}`}
+                                />
+                              )}
+                              {photosPct > 0 && (
+                                <div
+                                  className="h-full bg-[#2563eb]"
+                                  style={{width: `${photosPct}%`}}
+                                  title={`Google Photos: ${formatStorageGb(photosBarGb)}`}
+                                />
+                              )}
+                            </>
+                          ) : (
+                            photosMailPct > 0 && (
+                              <div
+                                className="h-full bg-[#2563eb]"
+                                style={{width: `${photosMailPct}%`}}
+                                title={`Google Photos & Gmail: ${formatStorageGb(photosMailGb)}`}
+                              />
+                            )
+                          )}
+                          {trashPct > 0 && (
+                            <div
+                              className="h-full bg-[#d97706]"
+                              style={{width: `${trashPct}%`}}
+                              title={`Drive Trash: ${formatStorageGb(trashGb)}`}
+                            />
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9px] font-medium text-ink-soft">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#007a55]" />
+                            Drive
+                          </span>
+                          {hasExactMailPhotosSplit ? (
+                            <>
+                              <span className="inline-flex items-center gap-1">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#d93025]" />
+                                Gmail
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#2563eb]" />
+                                Photos
+                              </span>
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#2563eb]" />
+                              Photos &amp; Gmail (shared)
+                            </span>
+                          )}
+                          {trashPct > 0 && (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#d97706]" />
+                              Trash
+                            </span>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-muted">

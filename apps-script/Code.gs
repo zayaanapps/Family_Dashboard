@@ -979,6 +979,92 @@ function handleGetGoogleAccounts() {
   };
 }
 
+function listGmailIdsQuery_(headers, queryStr, maxPages) {
+  var ids = [];
+  var pageToken = '';
+  var complete = true;
+  var pages = maxPages || 7;
+  for (var page = 0; page < pages; page++) {
+    var listUrl =
+      'https://www.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=500' +
+      (queryStr ? '&q=' + encodeURIComponent(queryStr) : '') +
+      (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+    var listRes = UrlFetchApp.fetch(listUrl, {
+      method: 'get',
+      headers: headers,
+      muteHttpExceptions: true,
+    });
+    if (listRes.getResponseCode() < 200 || listRes.getResponseCode() >= 300) {
+      complete = false;
+      break;
+    }
+    var listData = JSON.parse(listRes.getContentText() || '{}');
+    var msgs = Array.isArray(listData.messages) ? listData.messages : [];
+    for (var i = 0; i < msgs.length; i++) {
+      if (msgs[i] && msgs[i].id) ids.push(msgs[i].id);
+    }
+    pageToken = listData.nextPageToken ? String(listData.nextPageToken) : '';
+    if (!pageToken) break;
+  }
+  return {ids: ids, complete: complete && !pageToken};
+}
+
+function sumGmailIdsViaBatch_(headers, ids) {
+  if (!ids || ids.length === 0) return {ok: true, bytes: 0, count: 0};
+  var totalBytes = 0;
+  var counted = 0;
+  var chunkSize = 40; // 40 * 5 units = 200 units <= 250/sec Gmail per-user limit
+  for (var start = 0; start < ids.length; start += chunkSize) {
+    var slice = ids.slice(start, start + chunkSize);
+    var boundary = 'zb_' + start + '_' + Date.now();
+    var parts = [];
+    for (var j = 0; j < slice.length; j++) {
+      parts.push(
+        '--' +
+          boundary +
+          '\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\nGET /gmail/v1/users/me/messages/' +
+          encodeURIComponent(slice[j]) +
+          '?format=minimal&fields=sizeEstimate\r\n',
+      );
+    }
+    var payload = parts.join('\r\n') + '\r\n--' + boundary + '--\r\n';
+    var res = null;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      res = UrlFetchApp.fetch('https://www.googleapis.com/batch/gmail/v1', {
+        method: 'post',
+        contentType: 'multipart/mixed; boundary=' + boundary,
+        headers: headers,
+        payload: payload,
+        muteHttpExceptions: true,
+      });
+      var code = res.getResponseCode();
+      var body = res.getContentText() || '';
+      if (code === 429 || (code >= 200 && code < 300 && /HTTP\/1\.[01]\s+429/i.test(body))) {
+        Utilities.sleep(1000);
+        continue;
+      }
+      break;
+    }
+    if (!res || res.getResponseCode() < 200 || res.getResponseCode() >= 300) {
+      return {ok: false, bytes: 0, count: 0};
+    }
+    var text = res.getContentText() || '';
+    var rx = /"sizeEstimate"\s*:\s*(\d+)/g;
+    var m;
+    while ((m = rx.exec(text)) !== null) {
+      var sz = Number(m[1]);
+      if (isFinite(sz) && sz >= 0) {
+        totalBytes += sz;
+        counted += 1;
+      }
+    }
+    if (start + chunkSize < ids.length) {
+      Utilities.sleep(220);
+    }
+  }
+  return {ok: counted > 0 || ids.length === 0, bytes: totalBytes, count: counted};
+}
+
 function measureExactGmailBytes_(headers) {
   try {
     if (false) {
@@ -999,93 +1085,75 @@ function measureExactGmailBytes_(headers) {
     }
 
     var cache = CacheService.getScriptCache();
-    var cacheKey = 'gmail_exact_bytes_v1';
+    var props = PropertiesService.getScriptProperties();
+    var cacheKey = 'gmail_exact_bytes_v2';
+    var propKey = 'GMAIL_EXACT_V2';
+    var nowMs = Date.now();
     try {
-      var cachedRaw = cache.get(cacheKey);
+      var cachedRaw = cache.get(cacheKey) || props.getProperty(propKey);
       if (cachedRaw) {
         var cached = JSON.parse(cachedRaw);
-        if (
-          cached &&
-          cached.historyId === historyId &&
-          cached.messagesTotal === messagesTotal &&
-          typeof cached.gmailBytes === 'number'
-        ) {
-          return cached.gmailBytes;
+        if (cached && typeof cached.gmailBytes === 'number') {
+          var sameState = cached.historyId === historyId && cached.messagesTotal === messagesTotal;
+          var recentLarge =
+            messagesTotal > 3000 && cached.ts && nowMs - Number(cached.ts) < 15 * 60 * 1000;
+          if (sameState || recentLarge) {
+            return cached.gmailBytes;
+          }
         }
       }
     } catch (ignoreCacheErr) {}
 
-    // Respect free UrlFetchApp daily limits: exact per-message scan up to 2,000 messages.
-    if (!isFinite(messagesTotal) || messagesTotal > 2000) {
+    var totalBytes = null;
+    if (isFinite(messagesTotal) && messagesTotal <= 3000) {
+      var exactList = listGmailIdsQuery_(headers, '', 7);
+      if (exactList.complete && exactList.ids.length > 0) {
+        var batchRes = sumGmailIdsViaBatch_(headers, exactList.ids);
+        if (batchRes.ok) {
+          totalBytes = batchRes.bytes;
+        }
+      }
+    } else if (isFinite(messagesTotal) && messagesTotal > 3000) {
+      // For >3,000 messages: exact batch sum of all messages >=100KB + sampled average of <100KB messages
+      var largeList = listGmailIdsQuery_(headers, 'larger:100K', 5);
+      var largeSum = sumGmailIdsViaBatch_(headers, largeList.ids);
+      var avgSmall = 22000;
+      try {
+        var smRes = UrlFetchApp.fetch(
+          'https://www.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=40&q=' +
+            encodeURIComponent('smaller:100K'),
+          {method: 'get', headers: headers, muteHttpExceptions: true},
+        );
+        if (smRes.getResponseCode() >= 200 && smRes.getResponseCode() < 300) {
+          var smData = JSON.parse(smRes.getContentText() || '{}');
+          var smIds = (smData.messages || []).map(function (x) { return x.id; }).filter(Boolean);
+          if (smIds.length > 0) {
+            var smBatch = sumGmailIdsViaBatch_(headers, smIds);
+            if (smBatch.ok && smBatch.count > 0) {
+              avgSmall = smBatch.bytes / smBatch.count;
+            }
+          }
+        }
+      } catch (ignoreSampleErr) {}
+      if (largeSum.ok) {
+        var remCount = Math.max(0, messagesTotal - largeList.ids.length);
+        totalBytes = Math.round(largeSum.bytes + remCount * avgSmall);
+      }
+    }
+
+    if (totalBytes === null) {
       return null;
     }
 
-    var ids = [];
-    var pageToken = '';
-    var completeList = true;
-    for (var page = 0; page < 5; page++) {
-      var listUrl =
-        'https://www.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=500' +
-        (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
-      var listRes = UrlFetchApp.fetch(listUrl, {
-        method: 'get',
-        headers: headers,
-        muteHttpExceptions: true,
-      });
-      if (listRes.getResponseCode() < 200 || listRes.getResponseCode() >= 300) {
-        completeList = false;
-        break;
-      }
-      var listData = JSON.parse(listRes.getContentText() || '{}');
-      var msgs = Array.isArray(listData.messages) ? listData.messages : [];
-      for (var i = 0; i < msgs.length; i++) {
-        if (msgs[i] && msgs[i].id) ids.push(msgs[i].id);
-      }
-      pageToken = listData.nextPageToken ? String(listData.nextPageToken) : '';
-      if (!pageToken) break;
-    }
-    if (!completeList || pageToken) {
-      return null;
-    }
-
-    var totalBytes = 0;
-    for (var start = 0; start < ids.length; start += 100) {
-      var slice = ids.slice(start, start + 100);
-      var reqs = [];
-      for (var j = 0; j < slice.length; j++) {
-        reqs.push({
-          url:
-            'https://www.googleapis.com/gmail/v1/users/me/messages/' +
-            encodeURIComponent(slice[j]) +
-            '?format=minimal&fields=sizeEstimate',
-          method: 'get',
-          headers: headers,
-          muteHttpExceptions: true,
-        });
-      }
-      var responses = UrlFetchApp.fetchAll(reqs);
-      for (var k = 0; k < responses.length; k++) {
-        if (responses[k].getResponseCode() < 200 || responses[k].getResponseCode() >= 300) {
-          return null;
-        }
-        var msgJson = JSON.parse(responses[k].getContentText() || '{}');
-        var sz = Number(msgJson.sizeEstimate || 0);
-        if (isFinite(sz) && sz > 0) {
-          totalBytes += sz;
-        }
-      }
-    }
-
+    var recordStr = JSON.stringify({
+      historyId: historyId,
+      messagesTotal: messagesTotal,
+      gmailBytes: totalBytes,
+      ts: nowMs,
+    });
     try {
-      cache.put(
-        cacheKey,
-        JSON.stringify({
-          historyId: historyId,
-          messagesTotal: messagesTotal,
-          gmailBytes: totalBytes,
-        }),
-        21600,
-      );
+      cache.put(cacheKey, recordStr, 21600);
+      props.setProperty(propKey, recordStr);
     } catch (ignorePutErr) {}
 
     return totalBytes;
