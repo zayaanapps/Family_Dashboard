@@ -141,14 +141,49 @@ export interface NamedStorageItem {
   count?: number;
 }
 
+export interface AccountCustomField {
+  key: string;
+  value: string;
+}
+
+export interface InactivationMailWarning {
+  id: string;
+  accountEmail: string;
+  subject: string;
+  from: string;
+  dateIso: string;
+  snippet: string;
+  sourceInbox: string;
+}
+
+export interface AccountActivityEntry {
+  id: string;
+  source: 'drive' | 'gmail_sent' | 'gmail_received' | 'security_mail';
+  title: string;
+  detail?: string;
+  timestampIso: string;
+}
+
 export interface ManagedGoogleAccount {
   id: string;
   email: string;
   displayName?: string;
   photoUrl?: string;
   label: string;
+  purpose?: string;
+  backupMethod?: string;
+  customFields?: AccountCustomField[];
   tags: string[];
   lastActiveDateIso: string; // YYYY-MM-DD
+  inactivationEmailTracked?: boolean;
+  inactivationAlertDetected?: boolean;
+  inactivationAlertSubject?: string;
+  inactivationAlertDateIso?: string;
+  inactivationAlertSnippet?: string;
+  inactivationAlertCheckedIso?: string | null;
+  inactivationAlertDismissedAt?: string | null;
+  recentActivity?: AccountActivityEntry[];
+  recentActivityCheckedIso?: string | null;
   storageUsedGb: number | null;
   storageLimitGb: number;
   storageDriveGb?: number | null;

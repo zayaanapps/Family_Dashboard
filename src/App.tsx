@@ -59,10 +59,19 @@ import {
   googleSignOut,
 } from './services/googleAuth';
 import {
+  applyInactivityWarningsToAccounts,
+  loadManagedAccounts,
+  saveManagedAccounts,
+} from './services/googleAccountManagerService';
+import {
+  fetchOwnerInactivityMailAlerts,
+  OWNER_EMAIL,
+} from './services/sheetSyncService';
+import {
   hydrateUserWorkspace,
   syncUserWorkspacePatch,
 } from './services/userWorkspaceSyncService';
-import type {FamilyMember, NavTab, QuickModule} from './types';
+import type {FamilyMember, ManagedGoogleAccount, NavTab, QuickModule} from './types';
 import {
   dispatchBackNavigation,
   exitNativeApp,
@@ -157,6 +166,10 @@ export default function App() {
   const [adhanSettings, setAdhanSettings] = useState<AdhanAlarmSettings>(() =>
     loadAdhanSettings(googleAuth.user?.email),
   );
+  const [inactivityAlertAccounts, setInactivityAlertAccounts] = useState<ManagedGoogleAccount[]>(() =>
+    loadManagedAccounts(googleAuth.user?.email).filter((a) => Boolean(a.inactivationAlertDetected)),
+  );
+  const lastBgMailCheckRef = useRef<number>(0);
 
   // Hydrate all per-user data (profile, Google vault, settings, session, personal state) on login/switch.
   useEffect(() => {
@@ -210,6 +223,52 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [googleAuth.user?.email]);
+
+  useEffect(() => {
+    const email = googleAuth.user?.email;
+    const syncAlertsFromLocal = () => {
+      setInactivityAlertAccounts(
+        loadManagedAccounts(email).filter((a) => Boolean(a.inactivationAlertDetected)),
+      );
+    };
+    syncAlertsFromLocal();
+
+    const normalized = (email || '').trim().toLowerCase();
+    const isOwnerUser = isOwner || normalized === OWNER_EMAIL;
+    if (!normalized || !isOwnerUser) return;
+
+    const runMailCheck = () => {
+      const nowTs = Date.now();
+      if (nowTs - lastBgMailCheckRef.current < 180_000) return;
+      lastBgMailCheckRef.current = nowTs;
+      void fetchOwnerInactivityMailAlerts(normalized)
+        .then((res) => {
+          if (!res.mailAuthorized || !res.checkedIso) return;
+          const current = loadManagedAccounts(email);
+          const next = applyInactivityWarningsToAccounts(
+            current,
+            res.warnings,
+            [OWNER_EMAIL],
+            res.checkedIso,
+          );
+          saveManagedAccounts(next, email);
+          setInactivityAlertAccounts(next.filter((a) => Boolean(a.inactivationAlertDetected)));
+        })
+        .catch(() => {});
+    };
+
+    const timer = window.setTimeout(runMailCheck, 2200);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        runMailCheck();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [googleAuth.user?.email, isOwner, userScopeVersion]);
 
   useEffect(() => {
     if (!isApk || googleAuth.isChecking) return;
@@ -500,6 +559,32 @@ export default function App() {
           />
         )}
 
+        {inactivityAlertAccounts.length > 0 && activeTab !== 'google' && (
+          <div className="shrink-0 px-2 pt-1.5 sm:px-4 lg:mx-auto lg:w-full lg:max-w-5xl lg:px-5">
+            <button
+              type="button"
+              onClick={() => handleSelectTab('google')}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#e69f98] bg-[#fef2f1] px-2.5 py-1.5 text-left text-[#9b2219] shadow-sm transition-colors hover:bg-[#fde8e6] cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-[#b42318]" />
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-bold leading-tight">
+                    Inactivation Email Alert ({inactivityAlertAccounts.length}{' '}
+                    {inactivityAlertAccounts.length === 1 ? 'account' : 'accounts'})
+                  </p>
+                  <p className="truncate text-[10px] text-[#a63a31]">
+                    {inactivityAlertAccounts.map((a) => a.email).join(', ')} · Tap to inspect &amp; verify
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-md bg-[#b42318] px-2 py-0.5 text-[10px] font-semibold text-white">
+                Check
+              </span>
+            </button>
+          </div>
+        )}
+
         <main
           className={
             isHomeView
@@ -567,11 +652,14 @@ export default function App() {
                   isOwner={isOwner}
                   workspaceVersion={userScopeVersion}
                   onBack={() => handleBackStep(false)}
-                  onAccountsChanged={(nextAccounts) =>
+                  onAccountsChanged={(nextAccounts) => {
+                    setInactivityAlertAccounts(
+                      nextAccounts.filter((a) => Boolean(a.inactivationAlertDetected)),
+                    );
                     syncUserWorkspacePatch(googleAuth.user?.email, {
                       googleAccounts: nextAccounts,
-                    })
-                  }
+                    });
+                  }}
                 />
               )}
               {activeTab === 'more' && (
@@ -679,7 +767,9 @@ export default function App() {
         subtitle={
           appPermissions.missingCount > 0
             ? `${appPermissions.missingCount} permission${appPermissions.missingCount === 1 ? '' : 's'} left to set`
-            : `All ${appPermissions.totalCount} permissions allowed`
+            : appPermissions.totalCount === 0
+              ? 'Not needed on web (APK only)'
+              : `All ${appPermissions.totalCount} permissions allowed`
         }
         icon={
           appPermissions.missingCount > 0 ? (

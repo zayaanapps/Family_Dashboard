@@ -37,6 +37,9 @@ var SHEET_SCHEMAS = {
     'displayName',
     'photoUrl',
     'label',
+    'purpose',
+    'backupMethod',
+    'customFieldsJson',
     'tagsJson',
     'lastActiveDateIso',
     'storageUsedGb',
@@ -56,6 +59,15 @@ var SHEET_SCHEMAS = {
     'storageCheckedIso',
     'liveFeedUrl',
     'notes',
+    'inactivationEmailTracked',
+    'inactivationAlertDetected',
+    'inactivationAlertSubject',
+    'inactivationAlertDateIso',
+    'inactivationAlertSnippet',
+    'inactivationAlertCheckedIso',
+    'inactivationAlertDismissedAt',
+    'recentActivityJson',
+    'recentActivityCheckedIso',
     'updatedAt',
   ],
   UserWorkspaces: [
@@ -157,6 +169,18 @@ function doGet(e) {
         });
       }
       return jsonOut(handleGetOwnerLiveQuota());
+    }
+
+    if (action === 'inactivity_mail_alerts') {
+      var mailEmail = normalizeEmail(params.email);
+      if (!isOwnerEmail(mailEmail)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can check inactivation mail alerts.',
+        });
+      }
+      return jsonOut(handleGetInactivityMailAlerts());
     }
 
     if (action === 'user_workspace_get') {
@@ -331,6 +355,17 @@ function doPost(e) {
         });
       }
       return jsonOut(handleGetOwnerLiveQuota());
+    }
+
+    if (action === 'inactivity_mail_alerts') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can check inactivation mail alerts.',
+        });
+      }
+      return jsonOut(handleGetInactivityMailAlerts());
     }
 
     return jsonOut({ok: false, error: 'Unknown POST action.'});
@@ -869,6 +904,20 @@ function readGoogleAccountsFromSheet(ss) {
         if (Array.isArray(parsedItems)) otherItems = parsedItems;
       }
     } catch (e2) {}
+    var customFields = [];
+    try {
+      if (r.customFieldsJson) {
+        var parsedFields = JSON.parse(String(r.customFieldsJson));
+        if (Array.isArray(parsedFields)) customFields = parsedFields;
+      }
+    } catch (e3) {}
+    var recentActivity = [];
+    try {
+      if (r.recentActivityJson) {
+        var parsedAct = JSON.parse(String(r.recentActivityJson));
+        if (Array.isArray(parsedAct)) recentActivity = parsedAct;
+      }
+    } catch (e4) {}
     var usedGb = parseOptionalGb(r.storageUsedGb);
     var limitGbRaw = parseOptionalGb(r.storageLimitGb);
     var driveGb = parseOptionalGb(r.storageDriveGb);
@@ -879,6 +928,9 @@ function readGoogleAccountsFromSheet(ss) {
       displayName: String(r.displayName || ''),
       photoUrl: String(r.photoUrl || ''),
       label: String(r.label || ''),
+      purpose: String(r.purpose || ''),
+      backupMethod: String(r.backupMethod || ''),
+      customFields: customFields,
       tags: tags,
       lastActiveDateIso: safeDateIso(r.lastActiveDateIso) || '',
       storageUsedGb: usedGb,
@@ -898,6 +950,19 @@ function readGoogleAccountsFromSheet(ss) {
       storageCheckedIso: String(r.storageCheckedIso || '') || null,
       liveFeedUrl: String(r.liveFeedUrl || ''),
       notes: String(r.notes || ''),
+      inactivationEmailTracked:
+        r.inactivationEmailTracked === false || String(r.inactivationEmailTracked).toLowerCase() === 'false'
+          ? false
+          : true,
+      inactivationAlertDetected:
+        r.inactivationAlertDetected === true || String(r.inactivationAlertDetected).toLowerCase() === 'true',
+      inactivationAlertSubject: String(r.inactivationAlertSubject || ''),
+      inactivationAlertDateIso: String(r.inactivationAlertDateIso || ''),
+      inactivationAlertSnippet: String(r.inactivationAlertSnippet || ''),
+      inactivationAlertCheckedIso: String(r.inactivationAlertCheckedIso || '') || null,
+      inactivationAlertDismissedAt: String(r.inactivationAlertDismissedAt || '') || null,
+      recentActivity: recentActivity,
+      recentActivityCheckedIso: String(r.recentActivityCheckedIso || '') || null,
       updatedAt: String(r.updatedAt || ''),
     };
   }).filter(function (x) { return x.email; });
@@ -912,6 +977,379 @@ function handleGetGoogleAccounts() {
     sheetUrl: ss.getUrl(),
     accounts: accounts,
   };
+}
+
+function measureExactGmailBytes_(headers) {
+  try {
+    if (false) {
+      GmailApp.getInboxThreads(0, 1);
+    }
+    var profRes = UrlFetchApp.fetch(
+      'https://www.googleapis.com/gmail/v1/users/me/profile',
+      {method: 'get', headers: headers, muteHttpExceptions: true},
+    );
+    if (profRes.getResponseCode() < 200 || profRes.getResponseCode() >= 300) {
+      return null;
+    }
+    var prof = JSON.parse(profRes.getContentText() || '{}');
+    var messagesTotal = Number(prof.messagesTotal || 0);
+    var historyId = String(prof.historyId || '');
+    if (messagesTotal === 0) {
+      return 0;
+    }
+
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'gmail_exact_bytes_v1';
+    try {
+      var cachedRaw = cache.get(cacheKey);
+      if (cachedRaw) {
+        var cached = JSON.parse(cachedRaw);
+        if (
+          cached &&
+          cached.historyId === historyId &&
+          cached.messagesTotal === messagesTotal &&
+          typeof cached.gmailBytes === 'number'
+        ) {
+          return cached.gmailBytes;
+        }
+      }
+    } catch (ignoreCacheErr) {}
+
+    // Respect free UrlFetchApp daily limits: exact per-message scan up to 2,000 messages.
+    if (!isFinite(messagesTotal) || messagesTotal > 2000) {
+      return null;
+    }
+
+    var ids = [];
+    var pageToken = '';
+    var completeList = true;
+    for (var page = 0; page < 5; page++) {
+      var listUrl =
+        'https://www.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=500' +
+        (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+      var listRes = UrlFetchApp.fetch(listUrl, {
+        method: 'get',
+        headers: headers,
+        muteHttpExceptions: true,
+      });
+      if (listRes.getResponseCode() < 200 || listRes.getResponseCode() >= 300) {
+        completeList = false;
+        break;
+      }
+      var listData = JSON.parse(listRes.getContentText() || '{}');
+      var msgs = Array.isArray(listData.messages) ? listData.messages : [];
+      for (var i = 0; i < msgs.length; i++) {
+        if (msgs[i] && msgs[i].id) ids.push(msgs[i].id);
+      }
+      pageToken = listData.nextPageToken ? String(listData.nextPageToken) : '';
+      if (!pageToken) break;
+    }
+    if (!completeList || pageToken) {
+      return null;
+    }
+
+    var totalBytes = 0;
+    for (var start = 0; start < ids.length; start += 100) {
+      var slice = ids.slice(start, start + 100);
+      var reqs = [];
+      for (var j = 0; j < slice.length; j++) {
+        reqs.push({
+          url:
+            'https://www.googleapis.com/gmail/v1/users/me/messages/' +
+            encodeURIComponent(slice[j]) +
+            '?format=minimal&fields=sizeEstimate',
+          method: 'get',
+          headers: headers,
+          muteHttpExceptions: true,
+        });
+      }
+      var responses = UrlFetchApp.fetchAll(reqs);
+      for (var k = 0; k < responses.length; k++) {
+        if (responses[k].getResponseCode() < 200 || responses[k].getResponseCode() >= 300) {
+          return null;
+        }
+        var msgJson = JSON.parse(responses[k].getContentText() || '{}');
+        var sz = Number(msgJson.sizeEstimate || 0);
+        if (isFinite(sz) && sz > 0) {
+          totalBytes += sz;
+        }
+      }
+    }
+
+    try {
+      cache.put(
+        cacheKey,
+        JSON.stringify({
+          historyId: historyId,
+          messagesTotal: messagesTotal,
+          gmailBytes: totalBytes,
+        }),
+        21600,
+      );
+    } catch (ignorePutErr) {}
+
+    return totalBytes;
+  } catch (gmailErr) {
+    return null;
+  }
+}
+
+function scanInactivityWarningEmails_(headers, inboxEmail) {
+  var checkedIso = new Date().toISOString();
+  try {
+    if (false) {
+      GmailApp.getInboxThreads(0, 1);
+    }
+    var profRes = UrlFetchApp.fetch(
+      'https://www.googleapis.com/gmail/v1/users/me/profile',
+      {method: 'get', headers: headers, muteHttpExceptions: true},
+    );
+    if (profRes.getResponseCode() < 200 || profRes.getResponseCode() >= 300) {
+      return {mailAuthorized: false, warnings: [], checkedIso: null};
+    }
+    var prof = JSON.parse(profRes.getContentText() || '{}');
+    var messagesTotal = Number(prof.messagesTotal || 0);
+    var historyId = String(prof.historyId || '');
+    var resolvedInbox = normalizeEmail(inboxEmail || prof.emailAddress || OWNER_EMAIL);
+
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'inact_mail_scan_v1';
+    try {
+      var cachedRaw = cache.get(cacheKey);
+      if (cachedRaw) {
+        var cached = JSON.parse(cachedRaw);
+        if (
+          cached &&
+          cached.historyId === historyId &&
+          cached.messagesTotal === messagesTotal &&
+          Array.isArray(cached.warnings)
+        ) {
+          return {mailAuthorized: true, warnings: cached.warnings, checkedIso: checkedIso};
+        }
+      }
+    } catch (ignoreCacheErr) {}
+
+    var qStr =
+      '(from:accounts.google.com OR "Inactive Google Account" OR "account will be deleted") ("inactive" OR "inactivity" OR "deleted")';
+    var searchRes = UrlFetchApp.fetch(
+      'https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=' +
+        encodeURIComponent(qStr),
+      {method: 'get', headers: headers, muteHttpExceptions: true},
+    );
+    if (searchRes.getResponseCode() < 200 || searchRes.getResponseCode() >= 300) {
+      return {mailAuthorized: false, warnings: [], checkedIso: null};
+    }
+    var searchData = JSON.parse(searchRes.getContentText() || '{}');
+    var msgs = Array.isArray(searchData.messages) ? searchData.messages : [];
+    var warnings = [];
+
+    if (msgs.length > 0) {
+      var reqs = [];
+      for (var i = 0; i < msgs.length; i++) {
+        if (!msgs[i] || !msgs[i].id) continue;
+        reqs.push({
+          url:
+            'https://www.googleapis.com/gmail/v1/users/me/messages/' +
+            encodeURIComponent(msgs[i].id) +
+            '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date',
+          method: 'get',
+          headers: headers,
+          muteHttpExceptions: true,
+        });
+      }
+      if (reqs.length > 0) {
+        var responses = UrlFetchApp.fetchAll(reqs);
+        for (var j = 0; j < responses.length; j++) {
+          if (responses[j].getResponseCode() < 200 || responses[j].getResponseCode() >= 300) {
+            continue;
+          }
+          var md = JSON.parse(responses[j].getContentText() || '{}');
+          var hdrs = (md.payload && md.payload.headers) || [];
+          var subj = '';
+          var frm = '';
+          var dtStr = '';
+          for (var h = 0; h < hdrs.length; h++) {
+            var hn = String(hdrs[h].name || '').toLowerCase();
+            if (hn === 'subject') subj = String(hdrs[h].value || '');
+            else if (hn === 'from') frm = String(hdrs[h].value || '');
+            else if (hn === 'date') dtStr = String(hdrs[h].value || '');
+          }
+          var snip = String(md.snippet || '');
+          var emlMatch = (subj + ' ' + snip).match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+          var mentioned = emlMatch ? normalizeEmail(emlMatch[0]) : resolvedInbox;
+          var dIso = '';
+          try {
+            if (md.internalDate) dIso = new Date(Number(md.internalDate)).toISOString().slice(0, 10);
+          } catch (e1) {}
+          if (!dIso && dtStr) {
+            try {
+              dIso = new Date(dtStr).toISOString().slice(0, 10);
+            } catch (e2) {}
+          }
+          warnings.push({
+            id: String(md.id || ''),
+            accountEmail: mentioned,
+            subject: subj,
+            from: frm,
+            dateIso: dIso,
+            snippet: snip,
+            sourceInbox: resolvedInbox,
+          });
+        }
+      }
+    }
+
+    try {
+      cache.put(
+        cacheKey,
+        JSON.stringify({
+          historyId: historyId,
+          messagesTotal: messagesTotal,
+          warnings: warnings,
+        }),
+        21600,
+      );
+    } catch (ignorePutErr) {}
+
+    return {mailAuthorized: true, warnings: warnings, checkedIso: checkedIso};
+  } catch (err) {
+    return {mailAuthorized: false, warnings: [], checkedIso: null};
+  }
+}
+
+function handleGetInactivityMailAlerts() {
+  var token = ScriptApp.getOAuthToken();
+  var headers = {Authorization: 'Bearer ' + token};
+  var res = scanInactivityWarningEmails_(headers, OWNER_EMAIL);
+  return {
+    ok: true,
+    mailAuthorized: res.mailAuthorized,
+    warnings: res.warnings,
+    checkedIso: res.checkedIso,
+  };
+}
+
+function readLatestGmailActivity_(headers, queryStr, sourceType, fallbackTitle, maxResults) {
+  try {
+    var searchRes = UrlFetchApp.fetch(
+      'https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=' +
+        (maxResults || 1) +
+        '&q=' +
+        encodeURIComponent(queryStr),
+      {method: 'get', headers: headers, muteHttpExceptions: true},
+    );
+    if (searchRes.getResponseCode() < 200 || searchRes.getResponseCode() >= 300) return [];
+    var searchData = JSON.parse(searchRes.getContentText() || '{}');
+    var list = Array.isArray(searchData.messages) ? searchData.messages : [];
+    if (list.length === 0) return [];
+    var reqs = [];
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i] || !list[i].id) continue;
+      reqs.push({
+        url:
+          'https://www.googleapis.com/gmail/v1/users/me/messages/' +
+          encodeURIComponent(list[i].id) +
+          '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date',
+        method: 'get',
+        headers: headers,
+        muteHttpExceptions: true,
+      });
+    }
+    if (reqs.length === 0) return [];
+    var rps = UrlFetchApp.fetchAll(reqs);
+    var out = [];
+    for (var j = 0; j < rps.length; j++) {
+      if (rps[j].getResponseCode() < 200 || rps[j].getResponseCode() >= 300) continue;
+      var md = JSON.parse(rps[j].getContentText() || '{}');
+      var hdrs = (md.payload && md.payload.headers) || [];
+      var subj = '';
+      var frm = '';
+      var to = '';
+      for (var h = 0; h < hdrs.length; h++) {
+        var hn = String(hdrs[h].name || '').toLowerCase();
+        if (hn === 'subject') subj = String(hdrs[h].value || '');
+        else if (hn === 'from') frm = String(hdrs[h].value || '');
+        else if (hn === 'to') to = String(hdrs[h].value || '');
+      }
+      var tsIso = '';
+      try {
+        if (md.internalDate) tsIso = new Date(Number(md.internalDate)).toISOString();
+      } catch (ignoreDt) {}
+      if (!tsIso) continue;
+      var detail =
+        sourceType === 'gmail_sent'
+          ? 'Sent' + (to ? ' to ' + to.replace(/<[^>]+>/g, '').trim().slice(0, 28) : '')
+          : sourceType === 'security_mail'
+            ? 'Google Security Email'
+            : 'Inbox' + (frm ? ' · ' + frm.replace(/<[^>]+>/g, '').trim().slice(0, 28) : '');
+      out.push({
+        id: String(md.id || ''),
+        source: sourceType,
+        title: subj || fallbackTitle,
+        detail: detail,
+        timestampIso: tsIso,
+      });
+    }
+    return out;
+  } catch (err) {
+    return [];
+  }
+}
+
+function collectRecentGmailActivity_(headers) {
+  try {
+    if (false) {
+      GmailApp.getInboxThreads(0, 1);
+    }
+    var profRes = UrlFetchApp.fetch(
+      'https://www.googleapis.com/gmail/v1/users/me/profile',
+      {method: 'get', headers: headers, muteHttpExceptions: true},
+    );
+    if (profRes.getResponseCode() < 200 || profRes.getResponseCode() >= 300) return [];
+    var prof = JSON.parse(profRes.getContentText() || '{}');
+    var messagesTotal = Number(prof.messagesTotal || 0);
+    var historyId = String(prof.historyId || '');
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'owner_recent_act_v1';
+    try {
+      var cachedRaw = cache.get(cacheKey);
+      if (cachedRaw) {
+        var cached = JSON.parse(cachedRaw);
+        if (
+          cached &&
+          cached.historyId === historyId &&
+          cached.messagesTotal === messagesTotal &&
+          Array.isArray(cached.items)
+        ) {
+          return cached.items;
+        }
+      }
+    } catch (ignoreCacheErr) {}
+
+    var items = []
+      .concat(readLatestGmailActivity_(headers, 'in:sent', 'gmail_sent', 'Sent email', 1))
+      .concat(readLatestGmailActivity_(headers, 'in:inbox', 'gmail_received', 'Received email', 1))
+      .concat(
+        readLatestGmailActivity_(
+          headers,
+          'from:no-reply@accounts.google.com ("security alert" OR "new sign-in" OR "signed in")',
+          'security_mail',
+          'Google security alert',
+          2,
+        ),
+      );
+
+    try {
+      cache.put(
+        cacheKey,
+        JSON.stringify({historyId: historyId, messagesTotal: messagesTotal, items: items}),
+        21600,
+      );
+    } catch (ignorePutErr) {}
+    return items;
+  } catch (err) {
+    return [];
+  }
 }
 
 function handleGetOwnerLiveQuota() {
@@ -939,6 +1377,10 @@ function handleGetOwnerLiveQuota() {
   var driveBytes = Number(quota.usageInDrive || 0);
   var trashBytes = Number(quota.usageInDriveTrash || 0);
   var photosMailBytes = Math.max(0, usageBytes - driveBytes);
+  var exactGmailBytes = measureExactGmailBytes_(headers);
+  var ownerResolvedEmail = normalizeEmail(user.emailAddress || OWNER_EMAIL);
+  var inactivityMail = scanInactivityWarningEmails_(headers, ownerResolvedEmail);
+  var gmailRecentActivity = collectRecentGmailActivity_(headers);
 
   var sheetsBytes = 0;
   var docsBytes = 0;
@@ -946,6 +1388,7 @@ function handleGetOwnerLiveQuota() {
   var mediaBytes = 0;
   var otherTotalBytes = 0;
   var otherBuckets = {};
+  var recentDriveCandidates = [];
 
   function addBucket_(label, bytes) {
     if (!bytes || bytes <= 0) return;
@@ -963,7 +1406,7 @@ function handleGetOwnerLiveQuota() {
         'https://www.googleapis.com/drive/v3/files?q=' +
         encodeURIComponent('trashed = false') +
         '&fields=' +
-        encodeURIComponent('nextPageToken,files(name,mimeType,quotaBytesUsed,size)') +
+        encodeURIComponent('nextPageToken,files(id,name,mimeType,quotaBytesUsed,size,modifiedTime)') +
         '&pageSize=1000' +
         (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
       var filesRes = UrlFetchApp.fetch(listUrl, {
@@ -976,12 +1419,26 @@ function handleGetOwnerLiveQuota() {
       var files = Array.isArray(filesData.files) ? filesData.files : [];
       for (var i = 0; i < files.length; i++) {
         var f = files[i] || {};
+        var mimeRaw = String(f.mimeType || '').toLowerCase();
+        var fileNameRaw = String(f.name || '').trim();
+        if (fileNameRaw && f.modifiedTime && mimeRaw !== 'application/vnd.google-apps.folder') {
+          var modMs = Date.parse(f.modifiedTime);
+          if (isFinite(modMs)) {
+            recentDriveCandidates.push({
+              id: String(f.id || fileNameRaw),
+              name: fileNameRaw,
+              mime: mimeRaw,
+              modifiedTime: String(f.modifiedTime),
+              ms: modMs,
+            });
+          }
+        }
         var qBytes = Number(f.quotaBytesUsed);
         var sBytes = Number(f.size);
         var b = isFinite(qBytes) && qBytes > 0 ? qBytes : isFinite(sBytes) && sBytes > 0 ? sBytes : 0;
         if (b <= 0) continue;
-        var mime = String(f.mimeType || '').toLowerCase();
-        var fName = String(f.name || '').trim();
+        var mime = mimeRaw;
+        var fName = fileNameRaw;
         var lowerName = fName.toLowerCase();
         if (
           mime.indexOf('spreadsheet') !== -1 ||
@@ -1060,6 +1517,32 @@ function handleGetOwnerLiveQuota() {
     .sort(function (a, b) { return b.gb - a.gb; })
     .slice(0, 8);
 
+  recentDriveCandidates.sort(function (a, b) { return b.ms - a.ms; });
+  var recentActivity = recentDriveCandidates
+    .slice(0, 4)
+    .map(function (d) {
+      var det =
+        d.mime.indexOf('spreadsheet') !== -1
+          ? 'Google Sheets · Updated'
+          : d.mime === 'application/vnd.google-apps.document'
+            ? 'Google Docs · Updated'
+            : d.mime === 'application/vnd.google-apps.presentation'
+              ? 'Google Slides · Updated'
+              : 'Drive · Edited/Added';
+      return {
+        id: d.id,
+        source: 'drive',
+        title: d.name,
+        detail: det,
+        timestampIso: d.modifiedTime,
+      };
+    })
+    .concat(gmailRecentActivity);
+  recentActivity.sort(function (a, b) {
+    return (Date.parse(b.timestampIso) || 0) - (Date.parse(a.timestampIso) || 0);
+  });
+  recentActivity = recentActivity.slice(0, 8);
+
   var now = new Date();
   var nowIso = now.toISOString();
   var todayDate = nowIso.slice(0, 10);
@@ -1074,14 +1557,21 @@ function handleGetOwnerLiveQuota() {
     driveGb: Math.max(0, driveBytes / bytesPerGb),
     trashGb: Math.max(0, trashBytes / bytesPerGb),
     photosMailGb: Math.max(0, photosMailBytes / bytesPerGb),
-    gmailGb: null,
-    photosGb: null,
+    gmailGb: exactGmailBytes !== null ? Math.max(0, exactGmailBytes / bytesPerGb) : null,
+    photosGb:
+      exactGmailBytes !== null
+        ? Math.max(0, photosMailBytes - exactGmailBytes) / bytesPerGb
+        : null,
     sheetsGb: Math.max(0, sheetsBytes / bytesPerGb),
     docsGb: Math.max(0, docsBytes / bytesPerGb),
     slidesGb: Math.max(0, slidesBytes / bytesPerGb),
     mediaGb: Math.max(0, mediaBytes / bytesPerGb),
     otherGb: Math.max(0, otherTotalBytes / bytesPerGb),
     otherItems: otherItems,
+    inactivityWarnings: inactivityMail.warnings,
+    inactivityMailCheckedIso: inactivityMail.checkedIso,
+    recentActivity: recentActivity,
+    recentActivityCheckedIso: nowIso,
     checkedAt: todayDate,
     checkedIso: nowIso,
   };
@@ -1105,12 +1595,16 @@ function handleSaveGoogleAccounts(rawAccounts) {
       .map(function (a) {
         var tags = Array.isArray(a.tags) ? a.tags : [];
         var otherItems = Array.isArray(a.storageOtherItems) ? a.storageOtherItems : [];
+        var customFields = Array.isArray(a.customFields) ? a.customFields : [];
         return {
           id: String(a.id || ''),
           email: normalizeEmail(a.email),
           displayName: String(a.displayName || ''),
           photoUrl: String(a.photoUrl || ''),
           label: String(a.label || ''),
+          purpose: String(a.purpose || ''),
+          backupMethod: String(a.backupMethod || ''),
+          customFieldsJson: customFields.length > 0 ? JSON.stringify(customFields) : '',
           tagsJson: tags.length > 0 ? JSON.stringify(tags) : '',
           lastActiveDateIso: String(a.lastActiveDateIso || ''),
           storageUsedGb: a.storageUsedGb !== null && typeof a.storageUsedGb === 'number' && isFinite(a.storageUsedGb) ? a.storageUsedGb : '',
@@ -1130,6 +1624,18 @@ function handleSaveGoogleAccounts(rawAccounts) {
           storageCheckedIso: String(a.storageCheckedIso || ''),
           liveFeedUrl: String(a.liveFeedUrl || ''),
           notes: String(a.notes || ''),
+          inactivationEmailTracked: a.inactivationEmailTracked === false ? false : true,
+          inactivationAlertDetected: Boolean(a.inactivationAlertDetected),
+          inactivationAlertSubject: String(a.inactivationAlertSubject || ''),
+          inactivationAlertDateIso: String(a.inactivationAlertDateIso || ''),
+          inactivationAlertSnippet: String(a.inactivationAlertSnippet || ''),
+          inactivationAlertCheckedIso: String(a.inactivationAlertCheckedIso || ''),
+          inactivationAlertDismissedAt: String(a.inactivationAlertDismissedAt || ''),
+          recentActivityJson:
+            Array.isArray(a.recentActivity) && a.recentActivity.length > 0
+              ? JSON.stringify(a.recentActivity)
+              : '',
+          recentActivityCheckedIso: String(a.recentActivityCheckedIso || ''),
           updatedAt: String(a.updatedAt || nowIso),
         };
       });

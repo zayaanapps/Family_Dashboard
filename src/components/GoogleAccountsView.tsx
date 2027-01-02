@@ -1,10 +1,15 @@
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Bell,
+  Bookmark,
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   Database,
@@ -21,6 +26,7 @@ import {
   Presentation,
   Radio,
   RefreshCw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   Tag,
@@ -28,11 +34,14 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {
+  applyInactivityWarningsToAccounts,
   fetchQuotaFromLiveFeedUrl,
+  formatActivityTimestamp,
   formatFreshnessLabel,
   formatStorageGb,
   getActiveSessionTokenCount,
   getInactivityStatus,
+  getMostRecentRealActivityDateIso,
   getTodayIsoDate,
   hasActiveSessionToken,
   isValidLiveFeedUrl,
@@ -40,17 +49,25 @@ import {
   loadManagedAccounts,
   loginAndCheckGoogleAccount,
   mergeManagedAccounts,
+  normalizeInactivityWarnings,
+  normalizeRecentActivity,
   PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET,
+  PRESET_ACCOUNT_PURPOSES,
   PRESET_ACCOUNT_TAGS,
+  PRESET_BACKUP_METHODS,
   refreshAccountViaSessionToken,
   saveAccountsLastSyncedAt,
   saveManagedAccounts,
+  type AccountActivityEntry,
+  type AccountCustomField,
   type DriveAccountLoginResult,
+  type InactivationMailWarning,
   type ManagedGoogleAccount,
   type NamedStorageItem,
 } from '../services/googleAccountManagerService';
 import {
   fetchOwnerGoogleAccounts,
+  fetchOwnerInactivityMailAlerts,
   fetchOwnerLiveDriveQuota,
   OWNER_EMAIL,
   saveOwnerGoogleAccounts,
@@ -66,6 +83,59 @@ interface GoogleAccountsViewProps {
   onAccountsChanged?: (accounts: ManagedGoogleAccount[]) => void;
 }
 
+const LIVE_POLL_INTERVAL_MS = 10_000;
+const NOW_TICK_INTERVAL_MS = 5_000;
+const CLOUD_HEARTBEAT_INTERVAL_MS = 120_000;
+
+function roundStorageMetric(v: number | null | undefined): number | null {
+  if (v === null || v === undefined || !Number.isFinite(v)) return null;
+  return Math.round(v * 10000);
+}
+
+function hasAccountsQuotaChanged(
+  prev: ManagedGoogleAccount[],
+  next: ManagedGoogleAccount[],
+): boolean {
+  if (prev.length !== next.length) return true;
+  const prevMap = new Map(prev.map((a) => [a.email, a]));
+  for (const n of next) {
+    const p = prevMap.get(n.email);
+    if (!p) return true;
+    if (
+      p.displayName !== n.displayName ||
+      p.photoUrl !== n.photoUrl ||
+      p.label !== n.label ||
+      (p.purpose || '') !== (n.purpose || '') ||
+      (p.backupMethod || '') !== (n.backupMethod || '') ||
+      JSON.stringify(p.customFields || []) !== JSON.stringify(n.customFields || []) ||
+      (p.inactivationEmailTracked !== false) !== (n.inactivationEmailTracked !== false) ||
+      Boolean(p.inactivationAlertDetected) !== Boolean(n.inactivationAlertDetected) ||
+      (p.inactivationAlertSubject || '') !== (n.inactivationAlertSubject || '') ||
+      (p.inactivationAlertDateIso || '') !== (n.inactivationAlertDateIso || '') ||
+      (p.inactivationAlertDismissedAt || '') !== (n.inactivationAlertDismissedAt || '') ||
+      p.lastActiveDateIso !== n.lastActiveDateIso ||
+      (p.liveFeedUrl || '') !== (n.liveFeedUrl || '') ||
+      p.notes !== n.notes ||
+      roundStorageMetric(p.storageUsedGb) !== roundStorageMetric(n.storageUsedGb) ||
+      roundStorageMetric(p.storageLimitGb) !== roundStorageMetric(n.storageLimitGb) ||
+      roundStorageMetric(p.storageDriveGb) !== roundStorageMetric(n.storageDriveGb) ||
+      roundStorageMetric(p.storageTrashGb) !== roundStorageMetric(n.storageTrashGb) ||
+      roundStorageMetric(p.storagePhotosMailGb) !== roundStorageMetric(n.storagePhotosMailGb) ||
+      roundStorageMetric(p.storageGmailGb) !== roundStorageMetric(n.storageGmailGb) ||
+      roundStorageMetric(p.storagePhotosGb) !== roundStorageMetric(n.storagePhotosGb) ||
+      roundStorageMetric(p.storageSheetsGb) !== roundStorageMetric(n.storageSheetsGb) ||
+      roundStorageMetric(p.storageDocsGb) !== roundStorageMetric(n.storageDocsGb) ||
+      roundStorageMetric(p.storageSlidesGb) !== roundStorageMetric(n.storageSlidesGb) ||
+      roundStorageMetric(p.storageOtherGb) !== roundStorageMetric(n.storageOtherGb) ||
+      JSON.stringify((p.recentActivity || []).slice(0, 8)) !==
+        JSON.stringify((n.recentActivity || []).slice(0, 8))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function GoogleAccountsView({
   userEmail,
   isOwner = false,
@@ -73,12 +143,15 @@ export function GoogleAccountsView({
   onBack,
   onAccountsChanged,
 }: GoogleAccountsViewProps) {
+  const isOwnerEffective =
+    isOwner || (userEmail || '').trim().toLowerCase() === OWNER_EMAIL;
   const [accounts, setAccounts] = useState<ManagedGoogleAccount[]>(() =>
     loadManagedAccounts(userEmail),
   );
   const [filterTag, setFilterTag] = useState<'all' | 'needs_check' | 'near_full' | string>('all');
   const [activeLoginEmail, setActiveLoginEmail] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+  const [expandedActivityIds, setExpandedActivityIds] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState<{type: 'ok' | 'error'; text: string} | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -88,6 +161,8 @@ export function GoogleAccountsView({
     loadAccountsLastSyncedAt(userEmail),
   );
   const hasPulledOwnerSheetRef = useRef(false);
+  const inFlightRefreshRef = useRef(false);
+  const lastCloudPersistAtRef = useRef(0);
   const accountsRef = useRef<ManagedGoogleAccount[]>(accounts);
   const onAccountsChangedRef = useRef(onAccountsChanged);
   accountsRef.current = accounts;
@@ -99,6 +174,14 @@ export function GoogleAccountsView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [emailDraft, setEmailDraft] = useState('');
   const [labelDraft, setLabelDraft] = useState('');
+  const [purposeDraft, setPurposeDraft] = useState('');
+  const [backupMethodDraft, setBackupMethodDraft] = useState('');
+  const [customFieldsDraft, setCustomFieldsDraft] = useState<AccountCustomField[]>([]);
+  const [inactivationTrackedDraft, setInactivationTrackedDraft] = useState(true);
+  const [inactivationAlertDetectedDraft, setInactivationAlertDetectedDraft] = useState(false);
+  const [inactivationAlertSubjectDraft, setInactivationAlertSubjectDraft] = useState('');
+  const [inactivationAlertDateDraft, setInactivationAlertDateDraft] = useState('');
+  const [checkingMailNow, setCheckingMailNow] = useState(false);
   const [tagsDraft, setTagsDraft] = useState<string[]>([]);
   const [customTagDraft, setCustomTagDraft] = useState('');
   const [lastActiveDraft, setLastActiveDraft] = useState(getTodayIsoDate());
@@ -117,20 +200,22 @@ export function GoogleAccountsView({
     setAccounts(scoped);
     setLastSyncedAt(loadAccountsLastSyncedAt(userEmail));
     hasPulledOwnerSheetRef.current = false;
+    lastCloudPersistAtRef.current = 0;
   }, [userEmail, workspaceVersion]);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    const id = window.setInterval(() => setNowMs(Date.now()), NOW_TICK_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, []);
 
   const pushToOwnerSheet = useCallback(
     async (nextAccounts: ManagedGoogleAccount[]) => {
-      if (!isOwner || !userEmail) return;
+      if (!isOwnerEffective || !userEmail) return;
       setSheetSyncing(true);
       setSheetSyncError(null);
       try {
         const res = await saveOwnerGoogleAccounts(userEmail, nextAccounts);
+        lastCloudPersistAtRef.current = Date.now();
         saveAccountsLastSyncedAt(res.savedAt, userEmail);
         setLastSyncedAt(res.savedAt);
       } catch (err) {
@@ -141,7 +226,7 @@ export function GoogleAccountsView({
         setSheetSyncing(false);
       }
     },
-    [isOwner, userEmail],
+    [isOwnerEffective, userEmail],
   );
 
   const persist = useCallback(
@@ -150,24 +235,43 @@ export function GoogleAccountsView({
       setAccounts(next);
       saveManagedAccounts(next, userEmail);
       onAccountsChangedRef.current?.(next);
-      if (isOwner && userEmail) {
+      lastCloudPersistAtRef.current = Date.now();
+      if (isOwnerEffective && userEmail) {
         void pushToOwnerSheet(next);
       }
     },
-    [isOwner, userEmail, pushToOwnerSheet],
+    [isOwnerEffective, userEmail, pushToOwnerSheet],
   );
 
   const mergeQuotaIntoAccount = (
     acc: ManagedGoogleAccount,
     q: DriveAccountLoginResult,
+    options?: {preserveManualLastActive?: boolean},
   ): ManagedGoogleAccount => {
     const today = getTodayIsoDate();
     const nowIso = q.checkedIso || new Date().toISOString();
+    const nextActivity =
+      Array.isArray(q.recentActivity) && q.recentActivity.length > 0
+        ? normalizeRecentActivity(q.recentActivity)
+        : acc.recentActivity || [];
+    const realActDate = getMostRecentRealActivityDateIso(nextActivity);
+    let nextLastActive = today;
+    if (options?.preserveManualLastActive) {
+      const existingDate = acc.lastActiveDateIso || '';
+      if (realActDate && (!existingDate || realActDate > existingDate)) {
+        nextLastActive = realActDate;
+      } else {
+        nextLastActive = existingDate || today;
+      }
+    }
     return {
       ...acc,
       displayName: q.displayName || acc.displayName || '',
       photoUrl: q.photoUrl || acc.photoUrl || '',
-      lastActiveDateIso: today,
+      lastActiveDateIso: nextLastActive,
+      recentActivity: nextActivity,
+      recentActivityCheckedIso:
+        q.recentActivityCheckedIso || acc.recentActivityCheckedIso || nowIso,
       storageUsedGb: q.usedGb,
       storageLimitGb: q.limitGb,
       storageDriveGb: q.driveGb,
@@ -195,6 +299,9 @@ export function GoogleAccountsView({
     const today = q.checkedAt || getTodayIsoDate();
     const nowIso = q.checkedIso || new Date().toISOString();
     const otherItems: NamedStorageItem[] = Array.isArray(q.otherItems) ? q.otherItems : [];
+    const ownerActivity: AccountActivityEntry[] = Array.isArray(q.recentActivity)
+      ? normalizeRecentActivity(q.recentActivity)
+      : [];
     const existing = current.find((a) => a.email === targetEmail);
     if (existing) {
       return current.map((a) =>
@@ -204,6 +311,10 @@ export function GoogleAccountsView({
               displayName: q.displayName || a.displayName || '',
               photoUrl: q.photoUrl || a.photoUrl || '',
               lastActiveDateIso: today,
+              recentActivity:
+                ownerActivity.length > 0 ? ownerActivity : a.recentActivity || [],
+              recentActivityCheckedIso:
+                q.recentActivityCheckedIso || a.recentActivityCheckedIso || nowIso,
               storageUsedGb: q.usedGb,
               storageLimitGb: q.limitGb,
               storageDriveGb: q.driveGb,
@@ -234,6 +345,8 @@ export function GoogleAccountsView({
       label: 'Primary Owner',
       tags: ['Primary', 'Drive', 'Photos'],
       lastActiveDateIso: today,
+      recentActivity: ownerActivity,
+      recentActivityCheckedIso: q.recentActivityCheckedIso || nowIso,
       storageUsedGb: q.usedGb,
       storageLimitGb: q.limitGb,
       storageDriveGb: q.driveGb,
@@ -256,15 +369,22 @@ export function GoogleAccountsView({
   };
 
   const refreshLiveStorageAll = useCallback(
-    async (options?: {pullSheetFirst?: boolean}) => {
+    async (options?: {pullSheetFirst?: boolean; manual?: boolean}) => {
+      if (inFlightRefreshRef.current) return;
+      inFlightRefreshRef.current = true;
       setSheetSyncing(true);
       setSheetSyncError(null);
       try {
+        const baseline = accountsRef.current;
         let working = loadManagedAccounts(userEmail);
         let remoteCount = 0;
 
         let ownerQuotaUpdated = false;
-        if (isOwner && userEmail) {
+        const collectedWarnings: InactivationMailWarning[] = [];
+        const checkedMailInboxes: string[] = [];
+        let mailCheckedIso: string | null = null;
+
+        if (isOwnerEffective && userEmail) {
           if (options?.pullSheetFirst) {
             const remote = await fetchOwnerGoogleAccounts(userEmail);
             remoteCount = remote.accounts.length;
@@ -275,8 +395,17 @@ export function GoogleAccountsView({
             const ownerQuota = await fetchOwnerLiveDriveQuota(userEmail);
             working = applyOwnerQuotaToList(working, ownerQuota);
             ownerQuotaUpdated = true;
+            if (ownerQuota.inactivityMailCheckedIso) {
+              mailCheckedIso = ownerQuota.inactivityMailCheckedIso;
+              checkedMailInboxes.push(ownerQuota.email || OWNER_EMAIL);
+            }
+            if (Array.isArray(ownerQuota.inactivityWarnings)) {
+              collectedWarnings.push(
+                ...normalizeInactivityWarnings(ownerQuota.inactivityWarnings),
+              );
+            }
           } catch (quotaErr) {
-            if (options?.pullSheetFirst) {
+            if (options?.pullSheetFirst || options?.manual) {
               setSheetSyncError(
                 quotaErr instanceof Error
                   ? quotaErr.message
@@ -297,14 +426,14 @@ export function GoogleAccountsView({
                 if (res.email && res.email !== acc.email) {
                   return null;
                 }
-                return {email: acc.email, res};
+                return {email: acc.email, res, fromLiveFeed: true};
               } catch {
                 // Fall back to RAM token if live feed temporarily failed
               }
             }
             if (!hasActiveSessionToken(acc.email)) return null;
             const res = await refreshAccountViaSessionToken(acc.email);
-            return res ? {email: acc.email, res} : null;
+            return res ? {email: acc.email, res, fromLiveFeed: false} : null;
           }),
         );
 
@@ -313,39 +442,71 @@ export function GoogleAccountsView({
           if (!item) continue;
           liveRefreshedCount += 1;
           working = working.map((a) =>
-            a.email === item.email ? mergeQuotaIntoAccount(a, item.res) : a,
+            a.email === item.email
+              ? mergeQuotaIntoAccount(a, item.res, {preserveManualLastActive: true})
+              : a,
+          );
+          if (item.res.inactivityMailCheckedIso) {
+            mailCheckedIso = item.res.inactivityMailCheckedIso;
+            checkedMailInboxes.push(item.email);
+          }
+          if (Array.isArray(item.res.inactivityWarnings)) {
+            collectedWarnings.push(
+              ...normalizeInactivityWarnings(item.res.inactivityWarnings),
+            );
+          }
+        }
+
+        if (checkedMailInboxes.length > 0 && mailCheckedIso) {
+          working = applyInactivityWarningsToAccounts(
+            working,
+            collectedWarnings,
+            checkedMailInboxes,
+            mailCheckedIso,
           );
         }
+
+        const dataChanged = hasAccountsQuotaChanged(baseline, working);
+        const now = Date.now();
+        const heartbeatDue = now - lastCloudPersistAtRef.current >= CLOUD_HEARTBEAT_INTERVAL_MS;
+        const shouldPersistCloud =
+          dataChanged ||
+          Boolean(options?.pullSheetFirst) ||
+          Boolean(options?.manual) ||
+          (working.length > remoteCount && remoteCount > 0) ||
+          ((ownerQuotaUpdated || liveRefreshedCount > 0) && heartbeatDue);
 
         accountsRef.current = working;
         setAccounts(working);
         saveManagedAccounts(working, userEmail);
-        if (ownerQuotaUpdated || liveRefreshedCount > 0 || options?.pullSheetFirst) {
-          onAccountsChangedRef.current?.(working);
-        }
-        setNowMs(Date.now());
+        setNowMs(now);
 
-        if (
-          isOwner &&
-          userEmail &&
-          (working.length > remoteCount ||
-            ownerQuotaUpdated ||
-            liveRefreshedCount > 0 ||
-            options?.pullSheetFirst)
-        ) {
-          const saved = await saveOwnerGoogleAccounts(userEmail, working);
-          saveAccountsLastSyncedAt(saved.savedAt, userEmail);
-          setLastSyncedAt(saved.savedAt);
+        if (shouldPersistCloud) {
+          lastCloudPersistAtRef.current = now;
+          onAccountsChangedRef.current?.(working);
+          if (
+            isOwnerEffective &&
+            userEmail &&
+            (working.length > remoteCount ||
+              ownerQuotaUpdated ||
+              liveRefreshedCount > 0 ||
+              options?.pullSheetFirst)
+          ) {
+            const saved = await saveOwnerGoogleAccounts(userEmail, working);
+            saveAccountsLastSyncedAt(saved.savedAt, userEmail);
+            setLastSyncedAt(saved.savedAt);
+          }
         }
       } catch (err) {
         setSheetSyncError(
           err instanceof Error ? err.message : 'Unable to sync real-time Google storage.',
         );
       } finally {
+        inFlightRefreshRef.current = false;
         setSheetSyncing(false);
       }
     },
-    [isOwner, userEmail],
+    [isOwnerEffective, userEmail],
   );
 
   const hasLiveFeedAccounts = useMemo(
@@ -354,7 +515,7 @@ export function GoogleAccountsView({
   );
 
   useEffect(() => {
-    if (isOwner && userEmail) {
+    if (isOwnerEffective && userEmail) {
       if (hasPulledOwnerSheetRef.current) return;
       hasPulledOwnerSheetRef.current = true;
       void refreshLiveStorageAll({pullSheetFirst: true});
@@ -364,21 +525,35 @@ export function GoogleAccountsView({
     if (hasLiveFeedAccounts) {
       void refreshLiveStorageAll({pullSheetFirst: false});
     }
-  }, [isOwner, userEmail, hasLiveFeedAccounts, refreshLiveStorageAll]);
+  }, [isOwnerEffective, userEmail, hasLiveFeedAccounts, refreshLiveStorageAll]);
 
   useEffect(() => {
     const hasAutoSources =
-      (isOwner && Boolean(userEmail)) ||
+      (isOwnerEffective && Boolean(userEmail)) ||
       getActiveSessionTokenCount() > 0 ||
       hasLiveFeedAccounts;
     if (!hasAutoSources) return;
+
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshLiveStorageAll({pullSheetFirst: false});
       }
-    }, 30_000);
-    return () => window.clearInterval(id);
-  }, [isOwner, userEmail, hasLiveFeedAccounts, refreshLiveStorageAll]);
+    }, LIVE_POLL_INTERVAL_MS);
+
+    const triggerImmediateRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshLiveStorageAll({pullSheetFirst: false});
+      }
+    };
+    window.addEventListener('focus', triggerImmediateRefresh);
+    document.addEventListener('visibilitychange', triggerImmediateRefresh);
+
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', triggerImmediateRefresh);
+      document.removeEventListener('visibilitychange', triggerImmediateRefresh);
+    };
+  }, [isOwnerEffective, userEmail, hasLiveFeedAccounts, refreshLiveStorageAll]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -397,9 +572,11 @@ export function GoogleAccountsView({
     let totalFree = 0;
     let nearFullCount = 0;
     let needsCheckCount = 0;
+    let mailWarningsCount = 0;
 
     for (const acc of accounts) {
       const needsCheck = getInactivityStatus(acc.lastActiveDateIso).level !== 'active';
+      const hasMailWarning = Boolean(acc.inactivationAlertDetected);
       const pct =
         acc.storageUsedGb !== null && acc.storageLimitGb > 0
           ? (acc.storageUsedGb / acc.storageLimitGb) * 100
@@ -407,7 +584,8 @@ export function GoogleAccountsView({
       const isNearFull = acc.storageUsedGb !== null && pct >= 80;
       if (needsCheck) needsCheckCount += 1;
       if (isNearFull) nearFullCount += 1;
-      if (needsCheck || isNearFull) alertsCount += 1;
+      if (hasMailWarning) mailWarningsCount += 1;
+      if (needsCheck || isNearFull || hasMailWarning) alertsCount += 1;
       totalUsed += acc.storageUsedGb ?? 0;
       totalLimit += acc.storageLimitGb;
       if (acc.storageUsedGb !== null) {
@@ -420,16 +598,25 @@ export function GoogleAccountsView({
       alertsCount,
       needsCheckCount,
       nearFullCount,
+      mailWarningsCount,
       totalUsed,
       totalLimit,
       totalFree,
     };
   }, [accounts]);
 
+  const mailWarningAccounts = useMemo(
+    () => accounts.filter((a) => Boolean(a.inactivationAlertDetected)),
+    [accounts],
+  );
+
   const visibleAccounts = useMemo(() => {
     return [...accounts]
       .filter((acc) => {
         if (filterTag === 'all') return true;
+        if (filterTag === 'mail_alert') {
+          return Boolean(acc.inactivationAlertDetected);
+        }
         if (filterTag === 'needs_check') {
           return getInactivityStatus(acc.lastActiveDateIso).level !== 'active';
         }
@@ -443,6 +630,9 @@ export function GoogleAccountsView({
         return acc.tags.includes(filterTag);
       })
       .sort((a, b) => {
+        if (Boolean(a.inactivationAlertDetected) !== Boolean(b.inactivationAlertDetected)) {
+          return a.inactivationAlertDetected ? -1 : 1;
+        }
         const sa = getInactivityStatus(a.lastActiveDateIso).daysSinceActive;
         const sb = getInactivityStatus(b.lastActiveDateIso).daysSinceActive;
         return sb - sa;
@@ -454,6 +644,13 @@ export function GoogleAccountsView({
     setConfirmDeleteId(null);
     setEmailDraft('');
     setLabelDraft('');
+    setPurposeDraft('');
+    setBackupMethodDraft('');
+    setCustomFieldsDraft([]);
+    setInactivationTrackedDraft(true);
+    setInactivationAlertDetectedDraft(false);
+    setInactivationAlertSubjectDraft('');
+    setInactivationAlertDateDraft('');
     setTagsDraft(['Backup']);
     setCustomTagDraft('');
     setLastActiveDraft(getTodayIsoDate());
@@ -472,6 +669,13 @@ export function GoogleAccountsView({
     setConfirmDeleteId(null);
     setEmailDraft(acc.email);
     setLabelDraft(acc.label);
+    setPurposeDraft(acc.purpose || '');
+    setBackupMethodDraft(acc.backupMethod || '');
+    setCustomFieldsDraft(Array.isArray(acc.customFields) ? acc.customFields.map((f) => ({...f})) : []);
+    setInactivationTrackedDraft(acc.inactivationEmailTracked !== false);
+    setInactivationAlertDetectedDraft(Boolean(acc.inactivationAlertDetected));
+    setInactivationAlertSubjectDraft(acc.inactivationAlertSubject || '');
+    setInactivationAlertDateDraft(acc.inactivationAlertDateIso || '');
     setTagsDraft(acc.tags);
     setCustomTagDraft('');
     setLastActiveDraft(acc.lastActiveDateIso);
@@ -497,6 +701,35 @@ export function GoogleAccountsView({
     setTagsDraft((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
     );
+  };
+
+  const insertPresetIntoText = (
+    current: string,
+    token: string,
+    setter: (next: string) => void,
+  ) => {
+    const clean = current.trim();
+    if (!clean) {
+      setter(token);
+      return;
+    }
+    const parts = clean.split(/[,/·]/).map((s) => s.trim().toLowerCase());
+    if (parts.includes(token.toLowerCase())) return;
+    setter(`${clean} · ${token}`);
+  };
+
+  const handleAddCustomFieldRow = () => {
+    setCustomFieldsDraft((prev) => [...prev, {key: '', value: ''}]);
+  };
+
+  const handleUpdateCustomFieldRow = (idx: number, field: 'key' | 'value', val: string) => {
+    setCustomFieldsDraft((prev) =>
+      prev.map((item, i) => (i === idx ? {...item, [field]: val} : item)),
+    );
+  };
+
+  const handleRemoveCustomFieldRow = (idx: number) => {
+    setCustomFieldsDraft((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleAddCustomTag = () => {
@@ -539,14 +772,32 @@ export function GoogleAccountsView({
       ? accounts.find((a) => a.id === editingId)
       : accounts.find((a) => a.email === email);
 
+    const cleanedCustomFields = customFieldsDraft
+      .map((f) => ({key: f.key.trim(), value: f.value.trim()}))
+      .filter((f) => f.key || f.value);
+
     const entry: ManagedGoogleAccount = {
       id: existing?.id || editingId || `ga-${Date.now()}`,
       email,
       displayName: existing?.displayName || '',
       photoUrl: existing?.photoUrl || '',
       label: labelDraft.trim(),
+      purpose: purposeDraft.trim(),
+      backupMethod: backupMethodDraft.trim(),
+      customFields: cleanedCustomFields,
       tags: tagsDraft,
       lastActiveDateIso: lastActiveDraft || getTodayIsoDate(),
+      inactivationEmailTracked: inactivationTrackedDraft,
+      inactivationAlertDetected: inactivationTrackedDraft ? inactivationAlertDetectedDraft : false,
+      inactivationAlertSubject: inactivationAlertSubjectDraft.trim(),
+      inactivationAlertDateIso: inactivationAlertDateDraft.trim(),
+      inactivationAlertSnippet: existing?.inactivationAlertSnippet || '',
+      inactivationAlertCheckedIso: existing?.inactivationAlertCheckedIso ?? null,
+      inactivationAlertDismissedAt: !inactivationAlertDetectedDraft
+        ? inactivationAlertDateDraft.trim() || getTodayIsoDate()
+        : null,
+      recentActivity: existing?.recentActivity ?? [],
+      recentActivityCheckedIso: existing?.recentActivityCheckedIso ?? null,
       storageUsedGb: safeUsed,
       storageLimitGb: safeLimit,
       storageDriveGb: existing?.storageDriveGb ?? null,
@@ -586,11 +837,108 @@ export function GoogleAccountsView({
     const target = accounts.find((a) => a.id === id);
     persist(
       accounts.map((a) =>
-        a.id === id ? {...a, lastActiveDateIso: today, updatedAt: new Date().toISOString()} : a,
+        a.id === id
+          ? {
+              ...a,
+              lastActiveDateIso: today,
+              inactivationAlertDetected: false,
+              inactivationAlertDismissedAt: a.inactivationAlertDateIso || today,
+              updatedAt: new Date().toISOString(),
+            }
+          : a,
       ),
     );
     if (target) {
-      setNotice({type: 'ok', text: `Marked ${target.email} active today.`});
+      setNotice({
+        type: 'ok',
+        text: target.inactivationAlertDetected
+          ? `Marked ${target.email} active today & resolved inactivation alert.`
+          : `Marked ${target.email} active today.`,
+      });
+    }
+  };
+
+  const handleCheckInactivityMailNow = async () => {
+    if (checkingMailNow) return;
+    setCheckingMailNow(true);
+    setNotice(null);
+    try {
+      const warnings: InactivationMailWarning[] = [];
+      const checkedInboxes: string[] = [];
+      let latestCheckedIso: string | null = null;
+
+      if (isOwnerEffective && userEmail) {
+        const res = await fetchOwnerInactivityMailAlerts(userEmail);
+        if (!res.mailAuthorized) {
+          throw new Error(
+            'Redeploy & authorize updated Apps Script once so Gmail inactivation scan can run.',
+          );
+        }
+        if (res.checkedIso) {
+          latestCheckedIso = res.checkedIso;
+          checkedInboxes.push(OWNER_EMAIL);
+        }
+        warnings.push(...normalizeInactivityWarnings(res.warnings));
+      }
+
+      const feedResults = await Promise.all(
+        accountsRef.current
+          .filter((a) => a.email !== OWNER_EMAIL && isValidLiveFeedUrl(a.liveFeedUrl || ''))
+          .map(async (acc) => {
+            try {
+              const res = await fetchQuotaFromLiveFeedUrl(acc.liveFeedUrl!);
+              return {email: acc.email, res};
+            } catch {
+              return null;
+            }
+          }),
+      );
+
+      for (const item of feedResults) {
+        if (!item) continue;
+        if (item.res.inactivityMailCheckedIso) {
+          latestCheckedIso = item.res.inactivityMailCheckedIso;
+          checkedInboxes.push(item.email);
+        }
+        if (Array.isArray(item.res.inactivityWarnings)) {
+          warnings.push(...normalizeInactivityWarnings(item.res.inactivityWarnings));
+        }
+      }
+
+      if (checkedInboxes.length === 0) {
+        setNotice({
+          type: 'error',
+          text: 'Connect Apps Script (or Setup 24/7 on an account) to scan Gmail for inactivation warnings.',
+        });
+        return;
+      }
+
+      const next = applyInactivityWarningsToAccounts(
+        accountsRef.current,
+        warnings,
+        checkedInboxes,
+        latestCheckedIso || new Date().toISOString(),
+      );
+      persist(next);
+      const flagged = next.filter((a) => Boolean(a.inactivationAlertDetected));
+      setNotice(
+        flagged.length > 0
+          ? {
+              type: 'error',
+              text: `Inactivation warning email found for ${flagged.map((a) => a.email).join(', ')}!`,
+            }
+          : {
+              type: 'ok',
+              text: `Mail checked (${checkedInboxes.length} inbox${checkedInboxes.length === 1 ? '' : 'es'}) — no Google inactivation warning emails found.`,
+            },
+      );
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to check inactivation emails.',
+      });
+    } finally {
+      setCheckingMailNow(false);
     }
   };
 
@@ -609,7 +957,7 @@ export function GoogleAccountsView({
       const normalizedHint = loginHint?.trim().toLowerCase();
 
       // 1. Instant real-time refresh for owner account via Apps Script
-      if (normalizedHint && normalizedHint === OWNER_EMAIL && isOwner && userEmail) {
+      if (normalizedHint && normalizedHint === OWNER_EMAIL && isOwnerEffective && userEmail) {
         try {
           const ownerQuota = await fetchOwnerLiveDriveQuota(userEmail);
           const next = applyOwnerQuotaToList(accountsRef.current, ownerQuota);
@@ -639,7 +987,9 @@ export function GoogleAccountsView({
         }
         const freeGb = Math.max(0, liveQuota.limitGb - liveQuota.usedGb);
         const next = accountsRef.current.map((a) =>
-          a.id === targetAccount.id ? mergeQuotaIntoAccount(a, liveQuota) : a,
+          a.id === targetAccount.id
+            ? mergeQuotaIntoAccount(a, liveQuota, {preserveManualLastActive: true})
+            : a,
         );
         persist(next);
         setNowMs(Date.now());
@@ -694,6 +1044,8 @@ export function GoogleAccountsView({
           label: quota.displayName || '',
           tags: ['Backup'],
           lastActiveDateIso: today,
+          recentActivity: quota.recentActivity || [],
+          recentActivityCheckedIso: quota.recentActivityCheckedIso || nowIso,
           storageUsedGb: quota.usedGb,
           storageLimitGb: quota.limitGb,
           storageDriveGb: quota.driveGb,
@@ -786,25 +1138,35 @@ export function GoogleAccountsView({
                 ? sheetSyncError
                 : userEmail
                   ? sheetSyncing
-                    ? 'Syncing live quota…'
-                    : syncedTimeLabel
-                      ? `Saved for ${userEmail} · ${syncedTimeLabel}`
-                      : `Saved for ${userEmail}`
+                    ? 'Refreshing live data…'
+                    : isOwnerEffective || hasLiveFeedAccounts || getActiveSessionTokenCount() > 0
+                      ? syncedTimeLabel
+                        ? `Live every 10s · ${userEmail} · ${syncedTimeLabel}`
+                        : `Live every 10s · ${userEmail}`
+                      : syncedTimeLabel
+                        ? `Saved for ${userEmail} · ${syncedTimeLabel}`
+                        : `Saved for ${userEmail}`
                   : hasLiveFeedAccounts
-                    ? '24/7 live feeds · Sign in to sync across devices'
+                    ? 'Live every 10s (Apps Script) · Sign in to sync'
                     : 'Quota & 2-yr activity · Sign in to sync'}
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {(isOwner || getActiveSessionTokenCount() > 0 || hasLiveFeedAccounts) && (
+          {(isOwnerEffective || getActiveSessionTokenCount() > 0 || hasLiveFeedAccounts) && (
             <button
               type="button"
               disabled={sheetSyncing}
-              onClick={() => void refreshLiveStorageAll({pullSheetFirst: isOwner})}
+              onClick={() =>
+                void refreshLiveStorageAll({pullSheetFirst: isOwnerEffective, manual: true})
+              }
               className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-accent-soft px-2 text-[10.5px] font-semibold text-accent hover:border-accent/45 cursor-pointer disabled:opacity-55"
             >
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent" />
+              </span>
               <RefreshCw className={`h-3 w-3 ${sheetSyncing ? 'animate-spin' : ''}`} />
               <span>Live</span>
             </button>
@@ -822,6 +1184,58 @@ export function GoogleAccountsView({
           )}
         </div>
       </div>
+
+      {/* Active Inactivation Email Notification Banner */}
+      {mailWarningAccounts.length > 0 && (
+        <div
+          role="alert"
+          className="space-y-1.5 rounded-2xl border border-[#e69f98] bg-[#fef2f1] p-2.5 text-[#9b2219]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold">
+              <Bell className="h-3.5 w-3.5 shrink-0 text-[#b42318]" />
+              <span>
+                Inactivation Email Detected ({mailWarningAccounts.length}{' '}
+                {mailWarningAccounts.length === 1 ? 'account' : 'accounts'})
+              </span>
+            </div>
+            <a
+              href="https://mail.google.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg bg-[#b42318] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#991b1b]"
+            >
+              <span>Open Mail</span>
+              <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          </div>
+          <div className="space-y-1">
+            {mailWarningAccounts.map((w) => (
+              <div
+                key={w.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#f2c4bf] bg-white px-2 py-1.5 text-[10.5px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-bold text-[#9b2219]">{w.email}</div>
+                  {w.inactivationAlertSubject && (
+                    <div className="truncate text-[10px] text-[#7a271a]">
+                      {w.inactivationAlertSubject}
+                      {w.inactivationAlertDateIso ? ` · ${w.inactivationAlertDateIso}` : ''}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleMarkActiveToday(w.id)}
+                  className="shrink-0 rounded-lg border border-[#e69f98] bg-[#fef2f1] px-2 py-0.5 text-[10px] font-semibold text-[#b42318] hover:bg-[#fde4e1] cursor-pointer"
+                >
+                  Mark Active
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Ultra-compact 3-tile Summary Bar + Primary Buttons */}
       <div className="grid grid-cols-3 gap-1.5">
@@ -893,6 +1307,22 @@ export function GoogleAccountsView({
             {activeLoginEmail === '__new__' ? 'Checking quota…' : 'Add via Google Login'}
           </span>
         </button>
+        {(isOwnerEffective || hasLiveFeedAccounts) && (
+          <button
+            type="button"
+            disabled={checkingMailNow}
+            onClick={() => void handleCheckInactivityMailNow()}
+            title="Check Gmail for Google inactivation warning emails"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-line bg-surface px-2.5 text-[11.5px] font-semibold text-ink hover:border-accent/45 hover:bg-accent-soft/50 disabled:opacity-55 cursor-pointer"
+          >
+            {checkingMailNow ? (
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-accent" />
+            ) : (
+              <Mail className="h-3.5 w-3.5 text-accent" />
+            )}
+            <span>Check Mail</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={openAdd}
@@ -908,6 +1338,9 @@ export function GoogleAccountsView({
         <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {[
             {id: 'all', label: `All (${accounts.length})`},
+            ...(stats.mailWarningsCount > 0
+              ? [{id: 'mail_alert', label: `Mail Alert (${stats.mailWarningsCount})`}]
+              : []),
             {
               id: 'needs_check',
               label:
@@ -969,7 +1402,8 @@ export function GoogleAccountsView({
             const primaryTitle = acc.label || acc.displayName || acc.email;
             const freshness = formatFreshnessLabel(acc.storageCheckedIso, acc.storageCheckedAt, nowMs);
             const hasLiveFeed = isValidLiveFeedUrl(acc.liveFeedUrl || '');
-            const isOwnerAutoAccount = acc.email === OWNER_EMAIL && isOwner && Boolean(userEmail);
+            const isOwnerAutoAccount =
+              acc.email === OWNER_EMAIL && isOwnerEffective && Boolean(userEmail);
             const canSilentRefresh =
               isOwnerAutoAccount || hasLiveFeed || hasActiveSessionToken(acc.email);
 
@@ -988,7 +1422,7 @@ export function GoogleAccountsView({
             const hasSegmentedData =
               acc.storageDriveGb !== null && acc.storageDriveGb !== undefined;
 
-            // Compute separated Gmail & Google Photos values (exact if user saved split; otherwise honest shared pool)
+            // Compute separated Gmail & Google Photos values (exact live Apps Script or manual split; otherwise honest shared pool)
             const explicitGmail =
               acc.storageGmailGb !== null && acc.storageGmailGb !== undefined
                 ? acc.storageGmailGb
@@ -997,10 +1431,11 @@ export function GoogleAccountsView({
               acc.storagePhotosGb !== null && acc.storagePhotosGb !== undefined
                 ? acc.storagePhotosGb
                 : null;
+            const autoSplitSource = isOwnerAutoAccount || hasLiveFeed;
 
             const gmailDisplay =
               explicitGmail !== null
-                ? {value: formatStorageGb(explicitGmail), note: 'Saved'}
+                ? {value: formatStorageGb(explicitGmail), note: autoSplitSource ? 'Live' : 'Saved'}
                 : explicitPhotos !== null && hasSegmentedData
                   ? {
                       value: formatStorageGb(Math.max(0, photosMailGb - explicitPhotos)),
@@ -1012,7 +1447,7 @@ export function GoogleAccountsView({
 
             const photosDisplay =
               explicitPhotos !== null
-                ? {value: formatStorageGb(explicitPhotos), note: 'Saved'}
+                ? {value: formatStorageGb(explicitPhotos), note: autoSplitSource ? 'Live' : 'Saved'}
                 : explicitGmail !== null && hasSegmentedData
                   ? {
                       value: formatStorageGb(Math.max(0, photosMailGb - explicitGmail)),
@@ -1174,20 +1609,103 @@ export function GoogleAccountsView({
                   </div>
                 </div>
 
-                {/* Compact Tags */}
-                {acc.tags.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1">
-                    {acc.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="inline-flex items-center gap-0.5 rounded-md border border-line-subtle bg-[#f4fbf7] px-1.5 py-0 text-[9.5px] font-medium text-ink-muted"
+                {/* Purpose, Tags & Required Account Plan Summary */}
+                <div className="space-y-1">
+                  {(acc.purpose || acc.backupMethod || (acc.customFields && acc.customFields.length > 0)) && (
+                    <div className="grid grid-cols-1 gap-1 rounded-xl border border-line-subtle bg-canvas/55 px-2 py-1.5 text-[10px]">
+                      {acc.purpose && (
+                        <div className="flex items-start gap-1.5">
+                          <Bookmark className="mt-0.5 h-2.5 w-2.5 shrink-0 text-accent" />
+                          <div className="min-w-0">
+                            <span className="font-semibold text-ink-muted">Purpose: </span>
+                            <span className="font-semibold text-ink">{acc.purpose}</span>
+                          </div>
+                        </div>
+                      )}
+                      {acc.backupMethod && (
+                        <div className="flex items-start gap-1.5">
+                          <ShieldCheck className="mt-0.5 h-2.5 w-2.5 shrink-0 text-accent" />
+                          <div className="min-w-0">
+                            <span className="font-semibold text-ink-muted">Backup: </span>
+                            <span className="text-ink">{acc.backupMethod}</span>
+                          </div>
+                        </div>
+                      )}
+                      {Array.isArray(acc.customFields) &&
+                        acc.customFields.map((cf, cfIdx) => (
+                          <div key={`${cf.key}-${cfIdx}`} className="flex items-start gap-1.5">
+                            <span className="font-semibold text-ink-muted">{cf.key}:</span>
+                            <span className="text-ink">{cf.value}</span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  {/* Per-Account Inactivation Email Tracking Status */}
+                  {acc.inactivationAlertDetected ? (
+                    <div className="flex items-start justify-between gap-2 rounded-xl border border-[#e69f98] bg-[#fef2f1] px-2 py-1.5 text-[10px] text-[#9b2219]">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1 font-bold">
+                          <ShieldAlert className="h-3 w-3 shrink-0 text-[#b42318]" />
+                          <span>
+                            Inactivation warning email
+                            {acc.inactivationAlertDateIso ? ` (${acc.inactivationAlertDateIso})` : ''}
+                          </span>
+                        </div>
+                        {acc.inactivationAlertSubject && (
+                          <p className="mt-0.5 truncate font-medium text-[#7a271a]">
+                            {acc.inactivationAlertSubject}
+                          </p>
+                        )}
+                        {acc.inactivationAlertSnippet && (
+                          <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-[#9b2219]/90">
+                            {acc.inactivationAlertSnippet}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleMarkActiveToday(acc.id)}
+                        className="shrink-0 rounded-lg bg-[#b42318] px-2 py-1 text-[9.5px] font-semibold text-white hover:bg-[#991b1b] cursor-pointer"
                       >
-                        <Tag className="h-2 w-2 text-accent" />
-                        <span>{tag}</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
+                        Resolve
+                      </button>
+                    </div>
+                  ) : (
+                    acc.inactivationEmailTracked !== false && (
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-line-subtle bg-canvas/45 px-2 py-1 text-[9.5px] text-ink-muted">
+                        <span className="inline-flex items-center gap-1">
+                          <Mail className="h-2.5 w-2.5 text-accent" />
+                          <span>
+                            Inactivation Mail:{' '}
+                            <strong className="font-semibold text-accent">
+                              {acc.inactivationAlertCheckedIso ? 'Clear (No warning)' : 'Monitored'}
+                            </strong>
+                          </span>
+                        </span>
+                        {acc.inactivationAlertCheckedIso && (
+                          <span className="tabular-nums text-ink-soft">
+                            {formatFreshnessLabel(acc.inactivationAlertCheckedIso, null, nowMs).text}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  )}
+
+                  {acc.tags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {acc.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-0.5 rounded-md border border-line-subtle bg-[#f4fbf7] px-1.5 py-0 text-[9.5px] font-medium text-ink-muted"
+                        >
+                          <Tag className="h-2 w-2 text-accent" />
+                          <span>{tag}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
                 {/* Compact Separated Storage Quota Breakdown */}
                 {pct !== null && acc.storageUsedGb !== null && freeGb !== null ? (
@@ -1377,7 +1895,82 @@ export function GoogleAccountsView({
                   </div>
                 )}
 
-                {acc.notes && <p className="text-[10.5px] text-ink-soft">{acc.notes}</p>}
+                {/* Compact Recent Account Activity Feed (Apps Script & Live Drive) */}
+                {(() => {
+                  const activities = Array.isArray(acc.recentActivity) ? acc.recentActivity : [];
+                  if (activities.length === 0) return null;
+                  const isExpanded = Boolean(expandedActivityIds[acc.id]);
+                  const shown = isExpanded ? activities : activities.slice(0, 2);
+                  return (
+                    <div className="space-y-1 rounded-xl border border-line-subtle bg-canvas/55 px-2 py-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[9.5px]">
+                        <span className="inline-flex items-center gap-1 font-semibold text-ink-muted">
+                          <Activity className="h-2.5 w-2.5 text-accent" />
+                          <span>Recent Activity</span>
+                        </span>
+                        {activities.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedActivityIds((prev) => ({
+                                ...prev,
+                                [acc.id]: !prev[acc.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-0.5 font-semibold text-accent hover:underline cursor-pointer"
+                          >
+                            <span>
+                              {isExpanded ? 'Show less' : `All (${activities.length})`}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronUp className="h-2.5 w-2.5" />
+                            ) : (
+                              <ChevronDown className="h-2.5 w-2.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        {shown.map((act) => (
+                          <div
+                            key={`${act.source}-${act.id}`}
+                            className="flex items-start justify-between gap-2 rounded-lg border border-line-subtle bg-surface px-1.5 py-1 text-[9.5px]"
+                          >
+                            <div className="flex min-w-0 flex-1 items-start gap-1.5">
+                              {act.source === 'drive' ? (
+                                <HardDrive className="mt-0.5 h-2.5 w-2.5 shrink-0 text-[#007a55]" />
+                              ) : act.source === 'gmail_sent' ? (
+                                <Send className="mt-0.5 h-2.5 w-2.5 shrink-0 text-[#2563eb]" />
+                              ) : act.source === 'security_mail' ? (
+                                <ShieldAlert className="mt-0.5 h-2.5 w-2.5 shrink-0 text-[#b42318]" />
+                              ) : (
+                                <Mail className="mt-0.5 h-2.5 w-2.5 shrink-0 text-ink-muted" />
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-semibold text-ink">{act.title}</div>
+                                {act.detail && (
+                                  <div className="truncate text-[8.5px] text-ink-soft">
+                                    {act.detail}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <span className="shrink-0 whitespace-nowrap pt-0.5 text-[9px] font-medium text-ink-soft tabular-nums">
+                              {formatActivityTimestamp(act.timestampIso, nowMs)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {acc.notes && (
+                  <div className="rounded-lg border border-line-subtle bg-canvas/55 px-2 py-1 text-[10px] leading-snug text-ink-muted">
+                    <span className="font-semibold text-ink">Note: </span>
+                    <span>{acc.notes}</span>
+                  </div>
+                )}
 
                 {/* Compact Footer Actions */}
                 <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-line-subtle pt-1 text-[9.5px] text-ink-soft">
@@ -1439,9 +2032,11 @@ export function GoogleAccountsView({
       <div className="flex items-start gap-2 rounded-xl border border-line bg-surface px-2.5 py-2 text-[10px] leading-snug text-ink-muted">
         <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
         <span>
-          Drive, Sheets, Docs, Slides &amp; named Others update live via Drive API. Google combines
-          Gmail + Google Photos together — tap <strong className="font-semibold text-ink">Google One</strong>{' '}
-          or Edit an account to enter exact Gmail/Photos GB.
+          Live updates poll every 10s when active. Apps Script feeds automatically separate exact{' '}
+          <strong className="font-semibold text-ink">Gmail &amp; Google Photos</strong> alongside Drive,
+          Sheets, Docs, Slides &amp; named Others — tap{' '}
+          <strong className="font-semibold text-ink">Setup 24/7</strong> on any extra account when ready to
+          connect its own Apps Script.
         </span>
       </div>
 
@@ -1467,211 +2062,380 @@ export function GoogleAccountsView({
       <BottomSheet
         open={editorOpen}
         title={editingId ? 'Edit account' : 'Add Google account'}
-        subtitle="Tags, inactivity & separated storage quota"
+        subtitle="Purpose, Storage, Backup Method, Inactivation Mail & Notes"
         icon={<HardDrive className="h-4 w-4" />}
         onClose={() => {
           setEditorOpen(false);
           setConfirmDeleteId(null);
         }}
       >
-        <form onSubmit={handleSaveAccount} className="space-y-2.5">
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-ink-muted">Google Email</label>
-            <input
-              type="email"
-              required
-              value={emailDraft}
-              onChange={(e) => setEmailDraft(e.target.value)}
-              placeholder="name@gmail.com"
-              className="h-9 w-full rounded-xl border border-line bg-canvas px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-ink-muted">Label (optional)</label>
-            <input
-              type="text"
-              value={labelDraft}
-              onChange={(e) => setLabelDraft(e.target.value)}
-              placeholder="e.g. Zayaan Photos Backup"
-              className="h-9 w-full rounded-xl border border-line bg-canvas px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-semibold text-ink-muted">Usage Tags</label>
-            <div className="flex flex-wrap gap-1.5">
-              {Array.from(new Set([...PRESET_ACCOUNT_TAGS, ...tagsDraft])).map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleDraftTag(tag)}
-                  className={`rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                    tagsDraft.includes(tag)
-                      ? 'border-accent bg-accent-soft text-accent font-semibold'
-                      : 'border-line bg-canvas text-ink-muted'
-                  }`}
-                >
-                  {tag}
-                </button>
-              ))}
+        <form onSubmit={handleSaveAccount} className="space-y-3">
+          {/* 1. Account & Purpose */}
+          <div className="space-y-2 rounded-xl border border-line bg-canvas/45 p-2.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+              1. Account &amp; Purpose
             </div>
-            <div className="flex items-center gap-1.5 pt-0.5">
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Google Email</label>
+                <input
+                  type="email"
+                  required
+                  value={emailDraft}
+                  onChange={(e) => setEmailDraft(e.target.value)}
+                  placeholder="name@gmail.com"
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Account Name / Label</label>
+                <input
+                  type="text"
+                  value={labelDraft}
+                  onChange={(e) => setLabelDraft(e.target.value)}
+                  placeholder="e.g. Zayaan Photos 2"
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-ink-muted">
+                Purpose (photos, backup, primary, etc. — as you write)
+              </label>
               <input
                 type="text"
-                value={customTagDraft}
-                onChange={(e) => setCustomTagDraft(e.target.value)}
-                placeholder="Custom tag…"
-                className="h-8 flex-1 rounded-lg border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                value={purposeDraft}
+                onChange={(e) => setPurposeDraft(e.target.value)}
+                placeholder="e.g. Zayaan Photos Backup · Secondary Drive"
+                className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
               />
-              <button
-                type="button"
-                onClick={handleAddCustomTag}
-                className="h-8 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-accent hover:bg-accent-soft cursor-pointer"
-              >
-                Add
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-ink-muted">Last Active</label>
-              <input
-                type="date"
-                value={lastActiveDraft}
-                onChange={(e) => setLastActiveDraft(e.target.value)}
-                className="h-9 w-full rounded-xl border border-line bg-canvas px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-ink-muted">Used (GB)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={usedGbDraft}
-                onChange={(e) => setUsedGbDraft(e.target.value)}
-                placeholder="e.g. 4.2"
-                className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-ink-muted">Limit (GB)</label>
-              <input
-                type="number"
-                step="1"
-                min="1"
-                value={limitGbDraft}
-                onChange={(e) => setLimitGbDraft(e.target.value)}
-                className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Optional exact Gmail / Google Photos split from Google One */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-ink-muted">Gmail (GB, optional)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={gmailGbDraft}
-                onChange={(e) => setGmailGbDraft(e.target.value)}
-                placeholder="From Google One"
-                className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-ink-muted">Google Photos (GB, optional)</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={photosGbDraft}
-                onChange={(e) => setPhotosGbDraft(e.target.value)}
-                placeholder="From Google One"
-                className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* 24/7 Live Quota Feed */}
-          {emailDraft.trim().toLowerCase() !== OWNER_EMAIL && (
-            <div className="space-y-2 rounded-xl border border-line bg-canvas/70 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
-                    <Radio className="h-3.5 w-3.5" />
-                  </span>
-                  <div>
-                    <div className="text-[11px] font-semibold text-ink">
-                      24/7 Live Quota Feed (Optional)
-                    </div>
-                    <div className="text-[10px] text-ink-muted">
-                      Auto-updates storage on Android &amp; Web without re-login
-                    </div>
-                  </div>
-                </div>
-                {isValidLiveFeedUrl(liveFeedUrlDraft) && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                    <Check className="h-2.5 w-2.5" />
-                    <span>Connected</span>
-                  </span>
-                )}
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {PRESET_ACCOUNT_PURPOSES.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => insertPresetIntoText(purposeDraft, p, setPurposeDraft)}
+                    className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-muted hover:border-accent/50 hover:text-accent cursor-pointer"
+                  >
+                    + {p}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              <div className="flex items-center gap-1.5">
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-ink-muted">Filter Tags</label>
+              <div className="flex flex-wrap gap-1">
+                {Array.from(new Set([...PRESET_ACCOUNT_TAGS, ...tagsDraft])).map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleDraftTag(tag)}
+                    className={`rounded-lg border px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                      tagsDraft.includes(tag)
+                        ? 'border-accent bg-accent-soft text-accent font-semibold'
+                        : 'border-line bg-surface text-ink-muted'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <input
+                  type="text"
+                  value={customTagDraft}
+                  onChange={(e) => setCustomTagDraft(e.target.value)}
+                  placeholder="Custom filter tag…"
+                  className="h-8 flex-1 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                />
                 <button
                   type="button"
-                  onClick={() => void handleCopyQuotaScript()}
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent-soft cursor-pointer"
+                  onClick={handleAddCustomTag}
+                  className="h-8 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-accent hover:bg-accent-soft cursor-pointer"
                 >
-                  {copiedScript ? (
-                    <Check className="h-3 w-3" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
-                  )}
-                  <span>{copiedScript ? 'Script Copied!' : 'Copy Quota Script'}</span>
+                  Add
                 </button>
-                <a
-                  href="https://script.google.com/home/start"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink"
-                >
-                  <span>script.google.com</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
               </div>
+            </div>
+          </div>
 
-              <p className="text-[10px] leading-snug text-ink-muted">
-                1. Open <strong className="font-semibold text-ink">script.google.com</strong> signed
-                into this Gmail · 2. Paste script → <strong className="font-semibold text-ink">Deploy → Web app</strong>{' '}
-                (Access: <strong className="font-semibold text-ink">Anyone</strong>) · 3. Paste{' '}
-                <code className="text-ink">/exec</code> URL below:
-              </p>
+          {/* 2. Storage */}
+          <div className="space-y-2 rounded-xl border border-line bg-canvas/45 p-2.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+              2. Storage &amp; 24/7 Live Feed
+            </div>
 
+            <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Last Active</label>
+                <input
+                  type="date"
+                  value={lastActiveDraft}
+                  onChange={(e) => setLastActiveDraft(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Used (GB)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={usedGbDraft}
+                  onChange={(e) => setUsedGbDraft(e.target.value)}
+                  placeholder="e.g. 4.2"
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Limit (GB)</label>
+                <input
+                  type="number"
+                  step="1"
+                  min="1"
+                  value={limitGbDraft}
+                  onChange={(e) => setLimitGbDraft(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Gmail (GB, optional)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={gmailGbDraft}
+                  onChange={(e) => setGmailGbDraft(e.target.value)}
+                  placeholder="Auto via script or manual"
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-muted">Google Photos (GB, optional)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={photosGbDraft}
+                  onChange={(e) => setPhotosGbDraft(e.target.value)}
+                  placeholder="Auto via script or manual"
+                  className="h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {emailDraft.trim().toLowerCase() !== OWNER_EMAIL && (
+              <div className="space-y-2 rounded-xl border border-line bg-surface/80 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+                      <Radio className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <div className="text-[11px] font-semibold text-ink">
+                        24/7 Live Quota, Activity &amp; Mail Feed (Optional)
+                      </div>
+                      <div className="text-[10px] text-ink-muted">
+                        Auto-updates storage, recent Drive/Gmail activity &amp; inactivation mail on Android &amp; Web
+                      </div>
+                    </div>
+                  </div>
+                  {isValidLiveFeedUrl(liveFeedUrlDraft) && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                      <Check className="h-2.5 w-2.5" />
+                      <span>Connected</span>
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyQuotaScript()}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent-soft cursor-pointer"
+                  >
+                    {copiedScript ? (
+                      <Check className="h-3 w-3" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedScript ? 'Script Copied!' : 'Copy Quota Script'}</span>
+                  </button>
+                  <a
+                    href="https://script.google.com/home/start"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-canvas px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink"
+                  >
+                    <span>script.google.com</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+
+                <p className="text-[10px] leading-snug text-ink-muted">
+                  1. Open <strong className="font-semibold text-ink">script.google.com</strong> signed
+                  into this Gmail · 2. Paste script → <strong className="font-semibold text-ink">Deploy → Web app</strong>{' '}
+                  (Access: <strong className="font-semibold text-ink">Anyone</strong>) · 3. Paste{' '}
+                  <code className="text-ink">/exec</code> URL below:
+                </p>
+
+                <input
+                  type="url"
+                  value={liveFeedUrlDraft}
+                  onChange={(e) => setLiveFeedUrlDraft(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="h-9 w-full rounded-xl border border-line bg-canvas px-3 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* 3. Account Backup Method */}
+          <div className="space-y-2 rounded-xl border border-line bg-canvas/45 p-2.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+              3. Account Backup Method
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-ink-muted">
+                How this account is backed up / recovered (as you write)
+              </label>
               <input
-                type="url"
-                value={liveFeedUrlDraft}
-                onChange={(e) => setLiveFeedUrlDraft(e.target.value)}
-                placeholder="https://script.google.com/macros/s/.../exec"
-                className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                type="text"
+                value={backupMethodDraft}
+                onChange={(e) => setBackupMethodDraft(e.target.value)}
+                placeholder="e.g. Google Photos Auto + Recovery Phone + Takeout"
+                className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+              />
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {PRESET_BACKUP_METHODS.map((bm) => (
+                  <button
+                    key={bm}
+                    type="button"
+                    onClick={() => insertPresetIntoText(backupMethodDraft, bm, setBackupMethodDraft)}
+                    className="rounded-md border border-line bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-muted hover:border-accent/50 hover:text-accent cursor-pointer"
+                  >
+                    + {bm}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Inactivation Email Tracking */}
+          <div className="space-y-2 rounded-xl border border-line bg-canvas/45 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+                4. Inactivation Warning Email Track
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={inactivationTrackedDraft}
+                  onChange={(e) => setInactivationTrackedDraft(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#007a55]"
+                />
+                <span>Monitor mail</span>
+              </label>
+            </div>
+
+            {inactivationTrackedDraft && (
+              <div className="space-y-2">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={inactivationAlertDetectedDraft}
+                    onChange={(e) => setInactivationAlertDetectedDraft(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#b42318]"
+                  />
+                  <span>Inactivation warning email received (flag alert)</span>
+                </label>
+                {inactivationAlertDetectedDraft && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      value={inactivationAlertSubjectDraft}
+                      onChange={(e) => setInactivationAlertSubjectDraft(e.target.value)}
+                      placeholder="Email subject (e.g. Inactive Google Account)"
+                      className="h-8 rounded-lg border border-line bg-surface px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none sm:col-span-2"
+                    />
+                    <input
+                      type="date"
+                      value={inactivationAlertDateDraft}
+                      onChange={(e) => setInactivationAlertDateDraft(e.target.value)}
+                      className="h-8 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 5. Account Note & Custom Details */}
+          <div className="space-y-2 rounded-xl border border-line bg-canvas/45 p-2.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-accent">
+              5. Account Note &amp; Extra Details
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-ink-muted">
+                Account Note (no passwords)
+              </label>
+              <textarea
+                rows={2}
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                placeholder="e.g. Recovery set to main phone, stores Zayaan 2026 baby videos"
+                className="w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
               />
             </div>
-          )}
 
-          <div className="space-y-1">
-            <label className="text-[11px] font-semibold text-ink-muted">Notes (no passwords)</label>
-            <textarea
-              rows={2}
-              value={notesDraft}
-              onChange={(e) => setNotesDraft(e.target.value)}
-              placeholder="e.g. Recovery set to main phone, stores baby videos"
-              className="w-full resize-none rounded-xl border border-line bg-canvas px-3 py-2 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-            />
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-ink-muted">
+                  Custom Details (Optional)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddCustomFieldRow}
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-0.5 text-[10.5px] font-semibold text-accent hover:bg-accent-soft cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Add field</span>
+                </button>
+              </div>
+              {customFieldsDraft.map((cf, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={cf.key}
+                    onChange={(e) => handleUpdateCustomFieldRow(idx, 'key', e.target.value)}
+                    placeholder="Field (e.g. Recovery)"
+                    className="h-8 w-2/5 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={cf.value}
+                    onChange={(e) => handleUpdateCustomFieldRow(idx, 'value', e.target.value)}
+                    placeholder="Value"
+                    className="h-8 flex-1 rounded-lg border border-line bg-surface px-2 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCustomFieldRow(idx)}
+                    aria-label="Remove custom field"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-soft hover:text-[#b42318] cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="flex items-center justify-between border-t border-line-subtle pt-2.5">

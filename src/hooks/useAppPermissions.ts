@@ -104,10 +104,7 @@ export function useAppPermissions(options?: {
     batteryUnrestricted: true,
     photosAllowed: true,
     installPackagesAllowed: true,
-    webPermission:
-      typeof window !== 'undefined' && 'Notification' in window
-        ? Notification.permission
-        : 'unsupported',
+    webPermission: 'unsupported',
   });
 
   const refreshPermissions = useCallback(
@@ -206,23 +203,17 @@ export function useAppPermissions(options?: {
         return next;
       }
 
-      // Web browser check
-      const webPermission: NotificationPermission | 'unsupported' =
-        typeof window !== 'undefined' && 'Notification' in window
-          ? Notification.permission
-          : 'unsupported';
-
+      // Web browser check — no notification permission needed on web
       const next: PermissionCheckSnapshot = {
         checked: true,
         isApk: false,
         alarmAllowed: true,
-        notificationsAllowed: webPermission === 'granted' || webPermission === 'unsupported',
-        notificationRuntimeGranted:
-          webPermission === 'granted' || webPermission === 'unsupported',
+        notificationsAllowed: true,
+        notificationRuntimeGranted: true,
         batteryUnrestricted: true,
         photosAllowed: true,
         installPackagesAllowed: true,
-        webPermission,
+        webPermission: 'unsupported',
       };
       setSnapshot(next);
       return next;
@@ -356,7 +347,7 @@ export function useAppPermissions(options?: {
           return;
         }
 
-        // Notifications (APK or Web)
+        // Notifications (APK only)
         if (isApk) {
           const bridge = getNativeUpdaterBridge();
           if (
@@ -370,10 +361,6 @@ export function useAppPermissions(options?: {
             }
           } else if (bridge && typeof bridge.openNotificationSettings === 'function') {
             await bridge.openNotificationSettings();
-          }
-        } else if (typeof window !== 'undefined' && 'Notification' in window) {
-          if (Notification.permission !== 'denied') {
-            await Notification.requestPermission();
           }
         }
       } catch {
@@ -456,39 +443,7 @@ export function useAppPermissions(options?: {
           disabled: false,
         },
       ]
-    : [
-        {
-          key: 'notifications',
-          title: 'Browser Notifications',
-          description:
-            snapshot.webPermission === 'denied'
-              ? 'Blocked in browser site settings — tap lock icon in address bar to allow.'
-              : snapshot.webPermission === 'unsupported'
-                ? 'Browser notifications are not supported on this browser.'
-                : 'Allows prayer & reminder notifications in your browser.',
-          granted:
-            snapshot.webPermission === 'granted' ||
-            snapshot.webPermission === 'unsupported',
-          statusLabel:
-            snapshot.webPermission === 'granted'
-              ? 'Allowed'
-              : snapshot.webPermission === 'denied'
-                ? 'Blocked'
-                : snapshot.webPermission === 'unsupported'
-                  ? 'Unavailable'
-                  : 'Left · Not set',
-          actionLabel:
-            snapshot.webPermission === 'denied' ? 'Blocked in Browser' : 'Allow',
-          grantedActionLabel: null,
-          disabled:
-            snapshot.webPermission === 'denied' ||
-            snapshot.webPermission === 'unsupported',
-          hint:
-            snapshot.webPermission === 'denied'
-              ? 'Open your browser Site Settings for this page, set Notifications to Allow, then tap Refresh.'
-              : undefined,
-        },
-      ];
+    : [];
 
   const missingItems = items.filter((item) => !item.granted);
   const missingCount = snapshot.checked ? missingItems.length : 0;

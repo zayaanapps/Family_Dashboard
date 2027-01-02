@@ -8,7 +8,13 @@ import {
   signOut,
 } from 'firebase/auth';
 import {familyFirebaseConfig} from '../config/firebase';
-import type {ManagedGoogleAccount, NamedStorageItem} from '../types';
+import type {
+  AccountActivityEntry,
+  AccountCustomField,
+  InactivationMailWarning,
+  ManagedGoogleAccount,
+  NamedStorageItem,
+} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
 import {
   getActiveUserEmail,
@@ -16,7 +22,13 @@ import {
   writeUserScopedItem,
 } from '../utils/userStorage';
 
-export type {ManagedGoogleAccount, NamedStorageItem};
+export type {
+  AccountActivityEntry,
+  AccountCustomField,
+  InactivationMailWarning,
+  ManagedGoogleAccount,
+  NamedStorageItem,
+};
 
 export const PRESET_ACCOUNT_TAGS = [
   'Primary',
@@ -26,6 +38,26 @@ export const PRESET_ACCOUNT_TAGS = [
   'Family',
   'Work',
   'Archive',
+] as const;
+
+export const PRESET_ACCOUNT_PURPOSES = [
+  'Primary',
+  'Photos',
+  'Backup',
+  'Drive',
+  'Gmail',
+  'Family',
+  'Work',
+  'Archive',
+] as const;
+
+export const PRESET_BACKUP_METHODS = [
+  'Google Photos Auto',
+  'Drive Auto Sync',
+  'Apps Script 24/7',
+  'Recovery Email + Phone',
+  'Google Takeout',
+  'Manual Upload',
 ] as const;
 
 export const INACTIVITY_LIMIT_DAYS = 730; // Google's 2-year inactivity policy
@@ -56,6 +88,10 @@ export interface DriveAccountLoginResult {
   mediaGb: number | null;
   otherGb: number | null;
   otherItems: NamedStorageItem[];
+  inactivityWarnings?: InactivationMailWarning[];
+  inactivityMailCheckedIso?: string | null;
+  recentActivity?: AccountActivityEntry[];
+  recentActivityCheckedIso?: string | null;
   checkedIso: string;
 }
 
@@ -123,7 +159,8 @@ export function formatFreshnessLabel(
     const ts = Date.parse(checkedIso);
     if (Number.isFinite(ts)) {
       const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-      if (diffSec < 60) return {text: 'Live · Just now', isLive: true};
+      if (diffSec < 12) return {text: 'Live · Just now', isLive: true};
+      if (diffSec < 60) return {text: `Live · ${diffSec}s ago`, isLive: true};
       const diffMin = Math.floor(diffSec / 60);
       if (diffMin < 60) return {text: `Live · ${diffMin}m ago`, isLive: diffMin <= 10};
       const diffHr = Math.floor(diffMin / 60);
@@ -165,6 +202,88 @@ function normalizeOtherItems(raw: unknown): NamedStorageItem[] {
   return out.slice(0, 8);
 }
 
+function normalizeCustomFields(raw: unknown): AccountCustomField[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AccountCustomField[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<AccountCustomField>;
+    const key = typeof rec.key === 'string' ? rec.key.trim() : '';
+    const value = typeof rec.value === 'string' ? rec.value.trim() : '';
+    if (!key && !value) continue;
+    out.push({key: key || 'Detail', value});
+  }
+  return out.slice(0, 10);
+}
+
+export function normalizeRecentActivity(raw: unknown): AccountActivityEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const validSources = new Set<AccountActivityEntry['source']>([
+    'drive',
+    'gmail_sent',
+    'gmail_received',
+    'security_mail',
+  ]);
+  const out: AccountActivityEntry[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<AccountActivityEntry>;
+    const source = validSources.has(rec.source as AccountActivityEntry['source'])
+      ? (rec.source as AccountActivityEntry['source'])
+      : 'drive';
+    const title = typeof rec.title === 'string' ? rec.title.trim() : '';
+    const timestampIso = typeof rec.timestampIso === 'string' ? rec.timestampIso.trim() : '';
+    if (!title || !timestampIso) continue;
+    const id =
+      typeof rec.id === 'string' && rec.id.trim()
+        ? rec.id.trim()
+        : `${source}-${timestampIso}-${title.slice(0, 18)}`;
+    const dedupeKey = `${source}:${id}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const detail = typeof rec.detail === 'string' ? rec.detail.trim() : '';
+    out.push(detail ? {id, source, title, detail, timestampIso} : {id, source, title, timestampIso});
+  }
+  out.sort((a, b) => (Date.parse(b.timestampIso) || 0) - (Date.parse(a.timestampIso) || 0));
+  return out.slice(0, 8);
+}
+
+export function getMostRecentRealActivityDateIso(
+  entries?: AccountActivityEntry[] | null,
+): string | null {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  let newestMs = 0;
+  for (const entry of entries) {
+    if (entry.source !== 'drive' && entry.source !== 'gmail_sent') continue;
+    const ts = Date.parse(entry.timestampIso);
+    if (Number.isFinite(ts) && ts > newestMs) {
+      newestMs = ts;
+    }
+  }
+  if (!newestMs) return null;
+  const d = new Date(newestMs);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function formatActivityTimestamp(iso: string, nowMs = Date.now()): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso.slice(0, 10);
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+}
+
 export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): ManagedGoogleAccount | null {
   if (!item || typeof item.email !== 'string') return null;
   const email = item.email.trim().toLowerCase();
@@ -177,6 +296,9 @@ export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): Ma
     displayName: typeof item.displayName === 'string' ? item.displayName.trim() : '',
     photoUrl: typeof item.photoUrl === 'string' ? item.photoUrl.trim() : '',
     label: typeof item.label === 'string' ? item.label.trim() : '',
+    purpose: typeof item.purpose === 'string' ? item.purpose.trim() : '',
+    backupMethod: typeof item.backupMethod === 'string' ? item.backupMethod.trim() : '',
+    customFields: normalizeCustomFields(item.customFields),
     tags: Array.isArray(item.tags)
       ? item.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
       : [],
@@ -184,6 +306,27 @@ export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): Ma
       typeof item.lastActiveDateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.lastActiveDateIso)
         ? item.lastActiveDateIso
         : getTodayIsoDate(),
+    inactivationEmailTracked: item.inactivationEmailTracked !== false,
+    inactivationAlertDetected: Boolean(item.inactivationAlertDetected),
+    inactivationAlertSubject:
+      typeof item.inactivationAlertSubject === 'string' ? item.inactivationAlertSubject.trim() : '',
+    inactivationAlertDateIso:
+      typeof item.inactivationAlertDateIso === 'string' ? item.inactivationAlertDateIso.trim() : '',
+    inactivationAlertSnippet:
+      typeof item.inactivationAlertSnippet === 'string' ? item.inactivationAlertSnippet.trim() : '',
+    inactivationAlertCheckedIso:
+      typeof item.inactivationAlertCheckedIso === 'string' && item.inactivationAlertCheckedIso
+        ? item.inactivationAlertCheckedIso
+        : null,
+    inactivationAlertDismissedAt:
+      typeof item.inactivationAlertDismissedAt === 'string' && item.inactivationAlertDismissedAt
+        ? item.inactivationAlertDismissedAt
+        : null,
+    recentActivity: normalizeRecentActivity(item.recentActivity),
+    recentActivityCheckedIso:
+      typeof item.recentActivityCheckedIso === 'string' && item.recentActivityCheckedIso
+        ? item.recentActivityCheckedIso
+        : null,
     storageUsedGb: parseOptionalNumber(item.storageUsedGb),
     storageLimitGb: limit && limit > 0 ? limit : 15,
     storageDriveGb: parseOptionalNumber(item.storageDriveGb),
@@ -283,8 +426,36 @@ export function mergeManagedAccounts(
       displayName: winner.displayName || loser.displayName || '',
       photoUrl: winner.photoUrl || loser.photoUrl || '',
       label: winner.label || loser.label || '',
+      purpose: winner.purpose || loser.purpose || '',
+      backupMethod: winner.backupMethod || loser.backupMethod || '',
+      customFields:
+        winner.customFields && winner.customFields.length > 0
+          ? winner.customFields
+          : loser.customFields || [],
       tags: winner.tags.length > 0 ? winner.tags : loser.tags,
       notes: winner.notes || loser.notes || '',
+      inactivationEmailTracked:
+        winner.inactivationEmailTracked !== undefined
+          ? winner.inactivationEmailTracked
+          : loser.inactivationEmailTracked !== false,
+      inactivationAlertDetected:
+        winner.inactivationAlertDetected ?? loser.inactivationAlertDetected ?? false,
+      inactivationAlertSubject:
+        winner.inactivationAlertSubject || loser.inactivationAlertSubject || '',
+      inactivationAlertDateIso:
+        winner.inactivationAlertDateIso || loser.inactivationAlertDateIso || '',
+      inactivationAlertSnippet:
+        winner.inactivationAlertSnippet || loser.inactivationAlertSnippet || '',
+      inactivationAlertCheckedIso:
+        winner.inactivationAlertCheckedIso || loser.inactivationAlertCheckedIso || null,
+      inactivationAlertDismissedAt:
+        winner.inactivationAlertDismissedAt || loser.inactivationAlertDismissedAt || null,
+      recentActivity:
+        winner.recentActivity && winner.recentActivity.length > 0
+          ? winner.recentActivity
+          : loser.recentActivity || [],
+      recentActivityCheckedIso:
+        winner.recentActivityCheckedIso || loser.recentActivityCheckedIso || null,
       storageUsedGb: winner.storageUsedGb !== null ? winner.storageUsedGb : loser.storageUsedGb,
       storageDriveGb: winner.storageDriveGb ?? loser.storageDriveGb ?? null,
       storageTrashGb: winner.storageTrashGb ?? loser.storageTrashGb ?? null,
@@ -356,10 +527,13 @@ export function getInactivityStatus(lastActiveDateIso: string): InactivityStatus
 }
 
 export function formatStorageGb(gb: number): string {
-  if (gb > 0 && gb < 0.01) {
+  if (!Number.isFinite(gb) || gb <= 0) {
+    return '0 MB';
+  }
+  if (gb < 0.01) {
     return `${(gb * 1024).toFixed(1)} MB`;
   }
-  if (gb >= 0.01 && gb < 0.1) {
+  if (gb < 0.1) {
     return `${Math.round(gb * 1024)} MB`;
   }
   return `${gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)} GB`;
@@ -394,6 +568,7 @@ async function computeDriveFileBreakdown(
   mediaGb: number;
   otherGb: number;
   otherItems: NamedStorageItem[];
+  recentActivity: AccountActivityEntry[];
 } | null> {
   try {
     let sheetsBytes = 0;
@@ -402,6 +577,7 @@ async function computeDriveFileBreakdown(
     let mediaBytes = 0;
     let otherTotalBytes = 0;
     const otherBuckets = new Map<string, {bytes: number; count: number}>();
+    const recentDriveCandidates: Array<{id: string; name: string; mime: string; modifiedTime: string; ms: number}> = [];
     const addBucket = (label: string, bytes: number) => {
       if (!Number.isFinite(bytes) || bytes <= 0) return;
       const cur = otherBuckets.get(label) || {bytes: 0, count: 0};
@@ -417,7 +593,7 @@ async function computeDriveFileBreakdown(
       listUrl.searchParams.set('q', 'trashed = false');
       listUrl.searchParams.set(
         'fields',
-        'nextPageToken,files(name,mimeType,quotaBytesUsed,size)',
+        'nextPageToken,files(id,name,mimeType,quotaBytesUsed,size,modifiedTime)',
       );
       listUrl.searchParams.set('pageSize', '1000');
       if (pageToken) {
@@ -432,10 +608,33 @@ async function computeDriveFileBreakdown(
       if (!res.ok) break;
       const payload = (await res.json()) as {
         nextPageToken?: string;
-        files?: Array<{name?: string; mimeType?: string; quotaBytesUsed?: string; size?: string}>;
+        files?: Array<{
+          id?: string;
+          name?: string;
+          mimeType?: string;
+          quotaBytesUsed?: string;
+          size?: string;
+          modifiedTime?: string;
+        }>;
       };
       const files = Array.isArray(payload.files) ? payload.files : [];
       for (const f of files) {
+        const modIso = typeof f.modifiedTime === 'string' ? f.modifiedTime : '';
+        const modMs = modIso ? Date.parse(modIso) : 0;
+        const rawMime = String(f.mimeType || '').toLowerCase();
+        if (
+          f.name &&
+          modMs > 0 &&
+          rawMime !== 'application/vnd.google-apps.folder'
+        ) {
+          recentDriveCandidates.push({
+            id: String(f.id || f.name),
+            name: String(f.name).trim(),
+            mime: rawMime,
+            modifiedTime: modIso,
+            ms: modMs,
+          });
+        }
         const qBytes = Number(f.quotaBytesUsed);
         const sBytes = Number(f.size);
         const b =
@@ -523,6 +722,23 @@ async function computeDriveFileBreakdown(
       .sort((a, b) => b.gb - a.gb)
       .slice(0, 8);
 
+    recentDriveCandidates.sort((a, b) => b.ms - a.ms);
+    const recentActivity: AccountActivityEntry[] = recentDriveCandidates
+      .slice(0, 4)
+      .map((item) => ({
+        id: item.id,
+        source: 'drive',
+        title: item.name,
+        detail: item.mime.includes('spreadsheet')
+          ? 'Google Sheets · Updated'
+          : item.mime === 'application/vnd.google-apps.document'
+            ? 'Google Docs · Updated'
+            : item.mime === 'application/vnd.google-apps.presentation'
+              ? 'Google Slides · Updated'
+              : 'Drive · Edited/Added',
+        timestampIso: item.modifiedTime,
+      }));
+
     return {
       sheetsGb: sheetsBytes / BYTES_PER_GB,
       docsGb: docsBytes / BYTES_PER_GB,
@@ -530,6 +746,7 @@ async function computeDriveFileBreakdown(
       mediaGb: mediaBytes / BYTES_PER_GB,
       otherGb: otherTotalBytes / BYTES_PER_GB,
       otherItems,
+      recentActivity,
     };
   } catch {
     return null;
@@ -601,6 +818,8 @@ export async function fetchDriveQuotaWithAccessToken(
     mediaGb: breakdown ? breakdown.mediaGb : null,
     otherGb: breakdown ? breakdown.otherGb : null,
     otherItems: breakdown ? breakdown.otherItems : [],
+    recentActivity: breakdown ? breakdown.recentActivity : [],
+    recentActivityCheckedIso: breakdown ? new Date().toISOString() : null,
     checkedIso: new Date().toISOString(),
   };
 }
@@ -930,12 +1149,93 @@ export async function fetchQuotaFromLiveFeedUrl(
     mediaGb: parseOptionalNumber(data.mediaGb),
     otherGb: parseOptionalNumber(data.otherGb),
     otherItems: normalizeOtherItems(data.otherItems),
+    inactivityWarnings: Array.isArray(data.inactivityWarnings) ? data.inactivityWarnings : undefined,
+    inactivityMailCheckedIso:
+      typeof data.inactivityMailCheckedIso === 'string' ? data.inactivityMailCheckedIso : null,
+    recentActivity: normalizeRecentActivity(data.recentActivity),
+    recentActivityCheckedIso:
+      typeof data.recentActivityCheckedIso === 'string' ? data.recentActivityCheckedIso : null,
     checkedIso: String(data.checkedIso || new Date().toISOString()),
   };
 }
 
+export function normalizeInactivityWarnings(raw: unknown): InactivationMailWarning[] {
+  if (!Array.isArray(raw)) return [];
+  const out: InactivationMailWarning[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const w = item as Partial<InactivationMailWarning>;
+    const subject = typeof w.subject === 'string' ? w.subject.trim() : '';
+    if (!subject) continue;
+    out.push({
+      id: String(w.id || `${w.dateIso || 'na'}-${subject.slice(0, 24)}`),
+      accountEmail: String(w.accountEmail || '').trim().toLowerCase(),
+      subject,
+      from: String(w.from || '').trim(),
+      dateIso: String(w.dateIso || '').trim(),
+      snippet: String(w.snippet || '').trim(),
+      sourceInbox: String(w.sourceInbox || '').trim().toLowerCase(),
+    });
+  }
+  return out;
+}
+
+export function applyInactivityWarningsToAccounts(
+  accounts: ManagedGoogleAccount[],
+  warnings: InactivationMailWarning[],
+  checkedInboxes: string[],
+  checkedIso: string,
+): ManagedGoogleAccount[] {
+  const checkedSet = new Set(checkedInboxes.map((e) => e.trim().toLowerCase()).filter(Boolean));
+  return accounts.map((acc) => {
+    if (acc.inactivationEmailTracked === false) {
+      return acc;
+    }
+    const email = acc.email.trim().toLowerCase();
+    const matched = warnings.filter((w) => {
+      if (w.accountEmail && w.accountEmail === email) return true;
+      if (!w.accountEmail && w.sourceInbox && w.sourceInbox === email) return true;
+      const haystack = `${w.subject} ${w.snippet}`.toLowerCase();
+      return haystack.includes(email);
+    });
+
+    const latest = [...matched].sort((a, b) =>
+      (b.dateIso || '').localeCompare(a.dateIso || ''),
+    )[0];
+
+    const isCheckedAccount = checkedSet.has(email) || matched.length > 0;
+    if (!isCheckedAccount && !latest) {
+      return acc;
+    }
+
+    if (latest) {
+      const dismissedDate = (acc.inactivationAlertDismissedAt || '').slice(0, 10);
+      const isDismissedSameOrOlder =
+        Boolean(dismissedDate) &&
+        Boolean(latest.dateIso) &&
+        latest.dateIso <= dismissedDate;
+
+      return {
+        ...acc,
+        inactivationAlertDetected: !isDismissedSameOrOlder,
+        inactivationAlertSubject: latest.subject,
+        inactivationAlertDateIso: latest.dateIso,
+        inactivationAlertSnippet: latest.snippet,
+        inactivationAlertCheckedIso: checkedIso,
+      };
+    }
+
+    // Inbox was scanned and returned zero warnings for this account
+    return {
+      ...acc,
+      inactivationAlertDetected: false,
+      inactivationAlertCheckedIso: checkedIso,
+    };
+  });
+}
+
 export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
-  if (false) DriveApp.getRootFolder();
+  if (false) { DriveApp.getRootFolder(); GmailApp.getInboxThreads(0, 1); }
   var token = ScriptApp.getOAuthToken();
   var headers = { Authorization: 'Bearer ' + token };
   var gb = 1024 * 1024 * 1024;
@@ -946,9 +1246,140 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
   ).getContentText());
   var q = about.storageQuota || {};
   var u = about.user || {};
+  var acctEmail = String(u.emailAddress || '').trim().toLowerCase();
   var used = Number(q.usage || 0), limit = Number(q.limit || 15 * gb);
   var drive = Number(q.usageInDrive || 0), trash = Number(q.usageInDriveTrash || 0);
-  var sheets = 0, docs = 0, slides = 0, media = 0, other = 0, buckets = {}, pageToken = '';
+  var photosMail = Math.max(0, used - drive);
+  var gmailBytes = null, inactivityWarnings = [], gmailActivity = [], mailCheckedIso = null;
+  function readLatestMsg_(queryStr, srcType, fallbackTitle, maxRes) {
+    try {
+      var sr = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=' + (maxRes || 1) + '&q=' + encodeURIComponent(queryStr), { headers: headers, muteHttpExceptions: true });
+      if (sr.getResponseCode() < 200 || sr.getResponseCode() >= 300) return [];
+      var sd = JSON.parse(sr.getContentText() || '{}');
+      var list = sd.messages || [];
+      if (!list.length) return [];
+      var reqs = [];
+      for (var x = 0; x < list.length; x++) {
+        reqs.push({ url: 'https://www.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(list[x].id) + '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Date', method: 'get', headers: headers, muteHttpExceptions: true });
+      }
+      var rps = UrlFetchApp.fetchAll(reqs), out = [];
+      for (var y = 0; y < rps.length; y++) {
+        if (rps[y].getResponseCode() < 200 || rps[y].getResponseCode() >= 300) continue;
+        var md = JSON.parse(rps[y].getContentText() || '{}');
+        var hs = (md.payload && md.payload.headers) || [];
+        var sb = '', fr = '', to = '';
+        for (var k = 0; k < hs.length; k++) {
+          var nm = String(hs[k].name || '').toLowerCase();
+          if (nm === 'subject') sb = String(hs[k].value || '');
+          else if (nm === 'from') fr = String(hs[k].value || '');
+          else if (nm === 'to') to = String(hs[k].value || '');
+        }
+        var tsIso = '';
+        try { if (md.internalDate) tsIso = new Date(Number(md.internalDate)).toISOString(); } catch (e0) {}
+        if (!tsIso) continue;
+        var det = srcType === 'gmail_sent' ? ('Sent' + (to ? ' to ' + to.replace(/<[^>]+>/g, '').trim().slice(0, 28) : '')) : srcType === 'security_mail' ? 'Google Security Email' : ('Inbox' + (fr ? ' · ' + fr.replace(/<[^>]+>/g, '').trim().slice(0, 28) : ''));
+        out.push({ id: String(md.id || ''), source: srcType, title: sb || fallbackTitle, detail: det, timestampIso: tsIso });
+      }
+      return out;
+    } catch (eRead) { return []; }
+  }
+  try {
+    var pRes = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/profile', { headers: headers, muteHttpExceptions: true });
+    if (pRes.getResponseCode() >= 200 && pRes.getResponseCode() < 300) {
+      mailCheckedIso = new Date().toISOString();
+      var prof = JSON.parse(pRes.getContentText() || '{}');
+      var mTotal = Number(prof.messagesTotal || 0), hId = String(prof.historyId || '');
+      var sc = CacheService.getScriptCache();
+      var cRaw = sc.get('gmail_exact_v1');
+      var cObj = cRaw ? JSON.parse(cRaw) : null;
+      if (mTotal === 0) gmailBytes = 0;
+      else if (cObj && cObj.h === hId && cObj.t === mTotal && typeof cObj.b === 'number') gmailBytes = cObj.b;
+      else if (mTotal <= 2000) {
+        var ids = [], pt = '', okAll = true;
+        for (var gp = 0; gp < 5; gp++) {
+          var lRes = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/messages?includeSpamTrash=true&maxResults=500' + (pt ? '&pageToken=' + encodeURIComponent(pt) : ''), { headers: headers, muteHttpExceptions: true });
+          if (lRes.getResponseCode() < 200 || lRes.getResponseCode() >= 300) { okAll = false; break; }
+          var lData = JSON.parse(lRes.getContentText() || '{}');
+          var ms = lData.messages || [];
+          for (var gi = 0; gi < ms.length; gi++) if (ms[gi] && ms[gi].id) ids.push(ms[gi].id);
+          pt = lData.nextPageToken || '';
+          if (!pt) break;
+        }
+        if (okAll && !pt) {
+          var sum = 0, failed = false;
+          for (var st = 0; st < ids.length; st += 100) {
+            var sl = ids.slice(st, st + 100), reqs = [];
+            for (var sj = 0; sj < sl.length; sj++) {
+              reqs.push({ url: 'https://www.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(sl[sj]) + '?format=minimal&fields=sizeEstimate', method: 'get', headers: headers, muteHttpExceptions: true });
+            }
+            var rps = UrlFetchApp.fetchAll(reqs);
+            for (var rk = 0; rk < rps.length; rk++) {
+              if (rps[rk].getResponseCode() < 200 || rps[rk].getResponseCode() >= 300) { failed = true; break; }
+              var mj = JSON.parse(rps[rk].getContentText() || '{}');
+              sum += Number(mj.sizeEstimate || 0);
+            }
+            if (failed) break;
+          }
+          if (!failed) {
+            gmailBytes = sum;
+            sc.put('gmail_exact_v1', JSON.stringify({ h: hId, t: mTotal, b: sum }), 21600);
+          }
+        }
+      }
+      var iRaw = sc.get('inact_mail_v1');
+      var iObj = iRaw ? JSON.parse(iRaw) : null;
+      if (iObj && iObj.h === hId && iObj.t === mTotal && Array.isArray(iObj.w)) {
+        inactivityWarnings = iObj.w;
+      } else {
+        var qStr = '(from:accounts.google.com OR "Inactive Google Account" OR "account will be deleted") ("inactive" OR "inactivity" OR "deleted")';
+        var sRes = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=8&q=' + encodeURIComponent(qStr), { headers: headers, muteHttpExceptions: true });
+        if (sRes.getResponseCode() >= 200 && sRes.getResponseCode() < 300) {
+          var sData = JSON.parse(sRes.getContentText() || '{}');
+          var sList = sData.messages || [];
+          if (sList.length > 0) {
+            var mReqs = [];
+            for (var mi = 0; mi < sList.length; mi++) {
+              mReqs.push({ url: 'https://www.googleapis.com/gmail/v1/users/me/messages/' + encodeURIComponent(sList[mi].id) + '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date', method: 'get', headers: headers, muteHttpExceptions: true });
+            }
+            var mRps = UrlFetchApp.fetchAll(mReqs);
+            for (var mk = 0; mk < mRps.length; mk++) {
+              if (mRps[mk].getResponseCode() >= 200 && mRps[mk].getResponseCode() < 300) {
+                var md = JSON.parse(mRps[mk].getContentText() || '{}');
+                var hdrs = (md.payload && md.payload.headers) || [];
+                var subj = '', frm = '', dtStr = '';
+                for (var hi = 0; hi < hdrs.length; hi++) {
+                  var hn = String(hdrs[hi].name || '').toLowerCase();
+                  if (hn === 'subject') subj = String(hdrs[hi].value || '');
+                  else if (hn === 'from') frm = String(hdrs[hi].value || '');
+                  else if (hn === 'date') dtStr = String(hdrs[hi].value || '');
+                }
+                var snip = String(md.snippet || '');
+                var emlMatch = (subj + ' ' + snip).match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);
+                var mentioned = emlMatch ? emlMatch[0].toLowerCase() : acctEmail;
+                var dIso = '';
+                try { if (md.internalDate) dIso = new Date(Number(md.internalDate)).toISOString().slice(0, 10); } catch (e3) {}
+                if (!dIso && dtStr) try { dIso = new Date(dtStr).toISOString().slice(0, 10); } catch (e4) {}
+                inactivityWarnings.push({ id: String(md.id || ''), accountEmail: mentioned, subject: subj, from: frm, dateIso: dIso, snippet: snip, sourceInbox: acctEmail });
+              }
+            }
+          }
+          sc.put('inact_mail_v1', JSON.stringify({ h: hId, t: mTotal, w: inactivityWarnings }), 21600);
+        }
+      }
+      var gaRaw = sc.get('recent_act_v1');
+      var gaObj = gaRaw ? JSON.parse(gaRaw) : null;
+      if (gaObj && gaObj.h === hId && gaObj.t === mTotal && Array.isArray(gaObj.a)) {
+        gmailActivity = gaObj.a;
+      } else {
+        gmailActivity = gmailActivity
+          .concat(readLatestMsg_('in:sent', 'gmail_sent', 'Sent email', 1))
+          .concat(readLatestMsg_('in:inbox', 'gmail_received', 'Received email', 1))
+          .concat(readLatestMsg_('from:no-reply@accounts.google.com ("security alert" OR "new sign-in" OR "signed in")', 'security_mail', 'Google security alert', 2));
+        sc.put('recent_act_v1', JSON.stringify({ h: hId, t: mTotal, a: gmailActivity }), 21600);
+      }
+    }
+  } catch (e) {}
+  var sheets = 0, docs = 0, slides = 0, media = 0, other = 0, buckets = {}, pageToken = '', driveCands = [];
   function addB(n, bytes) {
     if (!bytes || bytes <= 0) return;
     if (!buckets[n]) buckets[n] = { bytes: 0, count: 0 };
@@ -956,12 +1387,16 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
   }
   for (var p = 0; p < 5; p++) {
     var url = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent('trashed = false') +
-      '&fields=' + encodeURIComponent('nextPageToken,files(name,mimeType,quotaBytesUsed,size)') +
+      '&fields=' + encodeURIComponent('nextPageToken,files(id,name,mimeType,quotaBytesUsed,size,modifiedTime)') +
       '&pageSize=1000' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
     var res = JSON.parse(UrlFetchApp.fetch(url, { headers: headers }).getContentText());
     var files = res.files || [];
     for (var i = 0; i < files.length; i++) {
       var f = files[i], b = Number(f.quotaBytesUsed || f.size || 0), m = String(f.mimeType || '').toLowerCase(), fn = String(f.name || ''), ln = fn.toLowerCase();
+      if (fn && f.modifiedTime && m !== 'application/vnd.google-apps.folder') {
+        var modMs = Date.parse(f.modifiedTime);
+        if (isFinite(modMs)) driveCands.push({ id: String(f.id || fn), title: fn, m: m, ts: String(f.modifiedTime), ms: modMs });
+      }
       if (b <= 0) continue;
       if (m.indexOf('spreadsheet') !== -1 || m.indexOf('excel') !== -1 || m === 'text/csv') sheets += b;
       else if (m === 'application/vnd.google-apps.document' || m.indexOf('wordprocessingml') !== -1 || m === 'application/msword') docs += b;
@@ -984,22 +1419,41 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
   var otherItems = Object.keys(buckets).map(function (k) {
     return { name: k, gb: buckets[k].bytes / gb, count: buckets[k].count };
   }).sort(function (a, b) { return b.gb - a.gb; }).slice(0, 8);
+  driveCands.sort(function (a, b) { return b.ms - a.ms; });
+  var recentActivity = driveCands.slice(0, 4).map(function (d) {
+    return {
+      id: d.id,
+      source: 'drive',
+      title: d.title,
+      detail: d.m.indexOf('spreadsheet') !== -1 ? 'Google Sheets · Updated' : d.m === 'application/vnd.google-apps.document' ? 'Google Docs · Updated' : 'Drive · Edited/Added',
+      timestampIso: d.ts
+    };
+  }).concat(gmailActivity);
+  recentActivity.sort(function (a, b) { return (Date.parse(b.timestampIso) || 0) - (Date.parse(a.timestampIso) || 0); });
+  recentActivity = recentActivity.slice(0, 8);
+  var nowIso = new Date().toISOString();
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
-    email: String(u.emailAddress || '').toLowerCase(),
+    email: acctEmail,
     displayName: String(u.displayName || ''),
     photoUrl: String(u.photoLink || ''),
     usedGb: used / gb,
     limitGb: limit > 0 ? limit / gb : 15,
     driveGb: drive / gb,
     trashGb: trash / gb,
-    photosMailGb: Math.max(0, used - drive) / gb,
+    photosMailGb: photosMail / gb,
+    gmailGb: gmailBytes !== null ? gmailBytes / gb : null,
+    photosGb: gmailBytes !== null ? Math.max(0, photosMail - gmailBytes) / gb : null,
     sheetsGb: sheets / gb,
     docsGb: docs / gb,
     slidesGb: slides / gb,
     mediaGb: media / gb,
     otherGb: other / gb,
     otherItems: otherItems,
-    checkedIso: new Date().toISOString()
+    inactivityWarnings: inactivityWarnings,
+    inactivityMailCheckedIso: mailCheckedIso,
+    recentActivity: recentActivity,
+    recentActivityCheckedIso: nowIso,
+    checkedIso: nowIso
   })).setMimeType(ContentService.MimeType.JSON);
 }`;

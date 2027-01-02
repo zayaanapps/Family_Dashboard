@@ -628,8 +628,15 @@ export function MoreView({
       desc:
         missingPermissionsCount > 0
           ? `${missingPermissionsCount} permission${missingPermissionsCount === 1 ? '' : 's'} left — tap to set`
-          : `All ${totalPermissionsCount} permissions allowed`,
-      badge: missingPermissionsCount > 0 ? `${missingPermissionsCount} left` : 'All set',
+          : totalPermissionsCount === 0
+            ? 'Web ready (permissions are APK only)'
+            : `All ${totalPermissionsCount} permissions allowed`,
+      badge:
+        missingPermissionsCount > 0
+          ? `${missingPermissionsCount} left`
+          : totalPermissionsCount === 0
+            ? 'Web ready'
+            : 'All set',
       icon: missingPermissionsCount > 0 ? ShieldAlert : ShieldCheck,
       onClick: () => onOpenModule('permissions'),
       tone: missingPermissionsCount > 0 ? 'danger' : 'ok',

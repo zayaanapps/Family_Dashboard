@@ -1,5 +1,11 @@
 import type {DriveFileItem} from './driveService';
-import type {AllowedUser, FamilyState, ManagedGoogleAccount} from '../types';
+import type {
+  AccountActivityEntry,
+  AllowedUser,
+  FamilyState,
+  InactivationMailWarning,
+  ManagedGoogleAccount,
+} from '../types';
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 
 export const MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -228,6 +234,10 @@ export interface OwnerLiveDriveQuota {
   mediaGb: number;
   otherGb: number;
   otherItems?: Array<{name: string; gb: number; count?: number}>;
+  inactivityWarnings?: InactivationMailWarning[];
+  inactivityMailCheckedIso?: string | null;
+  recentActivity?: AccountActivityEntry[];
+  recentActivityCheckedIso?: string | null;
   checkedAt: string;
   checkedIso: string;
 }
@@ -248,6 +258,31 @@ export async function fetchOwnerLiveDriveQuota(
     throw new SheetSyncError('Owner live quota payload was empty.');
   }
   return data.quota;
+}
+
+export async function fetchOwnerInactivityMailAlerts(
+  ownerEmail: string,
+): Promise<{
+  warnings: InactivationMailWarning[];
+  checkedIso: string | null;
+  mailAuthorized: boolean;
+}> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    warnings?: InactivationMailWarning[];
+    checkedIso?: string | null;
+    mailAuthorized?: boolean;
+  }>({
+    action: 'inactivity_mail_alerts',
+    email: ownerEmail,
+  });
+  return {
+    warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    checkedIso: data.checkedIso || null,
+    mailAuthorized: data.mailAuthorized !== false,
+  };
 }
 
 export interface RemoteUserWorkspacePayload {

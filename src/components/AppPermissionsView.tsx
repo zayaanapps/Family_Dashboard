@@ -102,10 +102,14 @@ export function AppPermissionsView({permissions}: AppPermissionsViewProps) {
             </span>
             <div className="min-w-0">
               <p className="text-xs font-bold leading-tight">
-                All {totalCount} permissions allowed
+                {totalCount === 0
+                  ? 'No browser permissions needed'
+                  : `All ${totalCount} permissions allowed`}
               </p>
               <p className="truncate text-[10.5px] leading-tight text-[#276d42]">
-                Alarms, alerts, photo sync &amp; updates ready
+                {totalCount === 0
+                  ? 'Web ready — notifications apply inside the Android APK'
+                  : 'Alarms, alerts, photo sync & updates ready'}
               </p>
             </div>
           </div>
