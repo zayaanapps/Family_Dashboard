@@ -112,6 +112,7 @@ export interface AppUpdateState {
   checkForUpdate: (options?: {manual?: boolean}) => Promise<void>;
   startSelfInstall: () => Promise<void>;
   enableNotifications: () => Promise<void>;
+  refreshNotificationStatus: () => Promise<void>;
   openNotificationSettings: () => Promise<void>;
   openPrompt: () => void;
   dismissPrompt: () => void;
@@ -175,7 +176,6 @@ export function useAppUpdate(): AppUpdateState {
   const [showPrompt, setShowPrompt] = useState(false);
 
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
-  const [permissionCheckedOnce, setPermissionCheckedOnce] = useState(false);
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
@@ -536,7 +536,6 @@ export function useAppUpdate(): AppUpdateState {
         const res = await updater.requestNotificationPermission();
         const enabled = Boolean(res?.enabled);
         setNotificationsEnabled(enabled);
-        setPermissionCheckedOnce(true);
         if (!enabled && res?.permissionGranted === false && typeof updater.openNotificationSettings === 'function') {
           await updater.openNotificationSettings();
         } else if (!enabled && res?.channelEnabled === false && typeof updater.openNotificationSettings === 'function') {
@@ -610,33 +609,6 @@ export function useAppUpdate(): AppUpdateState {
     };
   }, [isApk, checkForUpdate, refreshNotificationStatus]);
 
-  // Ask once after initial launch only if we have not requested before and notifications are off.
-  useEffect(() => {
-    if (!isApk || !hasNotificationSupport || permissionCheckedOnce || notificationsEnabled) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setPermissionCheckedOnce(true);
-      try {
-        const key = 'family_apk_notif_prompted_v1';
-        if (window.localStorage.getItem(key)) return;
-        window.localStorage.setItem(key, '1');
-      } catch {
-        return;
-      }
-      const updater = getNativeAppUpdater();
-      if (updater && typeof updater.requestNotificationPermission === 'function') {
-        void updater
-          .requestNotificationPermission()
-          .then((res) => {
-            setNotificationsEnabled(Boolean(res?.enabled));
-          })
-          .catch(() => {});
-      }
-    }, 2400);
-    return () => window.clearTimeout(timer);
-  }, [isApk, hasNotificationSupport, permissionCheckedOnce, notificationsEnabled]);
-
   const openPrompt = useCallback(() => {
     if (release) {
       setInstallError(null);
@@ -679,6 +651,7 @@ export function useAppUpdate(): AppUpdateState {
     checkForUpdate,
     startSelfInstall,
     enableNotifications,
+    refreshNotificationStatus,
     openNotificationSettings,
     openPrompt,
     dismissPrompt,

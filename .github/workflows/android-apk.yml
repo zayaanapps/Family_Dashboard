@@ -168,6 +168,9 @@ jobs:
             if (!m.includes("WAKE_LOCK")) {
               perms.push("    <uses-permission android:name=\"android.permission.WAKE_LOCK\" />");
             }
+            if (!m.includes("VIBRATE")) {
+              perms.push("    <uses-permission android:name=\"android.permission.VIBRATE\" />");
+            }
             if (!m.includes("FOREGROUND_SERVICE\"")) {
               perms.push("    <uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />");
             }

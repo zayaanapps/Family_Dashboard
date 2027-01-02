@@ -27,6 +27,7 @@ import {OfflineIndicator} from './components/OfflineIndicator';
 import {ProfileDetailsForm} from './components/ProfileDetailsForm';
 import {CalendarView, FamilyView, MoreView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
+import {StartupPermissionsSheet} from './components/StartupPermissionsSheet';
 import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGallery';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
@@ -1140,6 +1141,13 @@ export default function App() {
           </div>
         </div>
       </BottomSheet>
+
+      {/* Always check & request necessary permissions (alarms, notifications, battery) at app startup */}
+      <StartupPermissionsSheet
+        onPermissionsGranted={() => {
+          void appUpdate.refreshNotificationStatus();
+        }}
+      />
 
       {/* Self-update prompt shown only inside Android APK */}
       {isApk && <AppUpdatePrompt update={appUpdate} />}
