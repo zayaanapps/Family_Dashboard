@@ -170,6 +170,7 @@ export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): Ma
       typeof item.storageCheckedAt === 'string' && item.storageCheckedAt ? item.storageCheckedAt : null,
     storageCheckedIso:
       typeof item.storageCheckedIso === 'string' && item.storageCheckedIso ? item.storageCheckedIso : null,
+    liveFeedUrl: typeof item.liveFeedUrl === 'string' ? item.liveFeedUrl.trim() : '',
     notes: typeof item.notes === 'string' ? item.notes : '',
     updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
   };
@@ -256,6 +257,7 @@ export function mergeManagedAccounts(
       storageOtherGb: winner.storageOtherGb ?? loser.storageOtherGb ?? null,
       storageCheckedAt: winner.storageCheckedAt || loser.storageCheckedAt,
       storageCheckedIso: winner.storageCheckedIso || loser.storageCheckedIso || null,
+      liveFeedUrl: winner.liveFeedUrl || loser.liveFeedUrl || '',
     });
   }
   return Array.from(byEmail.values());
@@ -729,3 +731,106 @@ export async function loginAndCheckGoogleAccount(
   }
   return fetchDriveStorageQuotaViaPopup(loginHint);
 }
+
+export function isValidLiveFeedUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'script.google.com' &&
+      parsed.pathname.includes('/macros/')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchQuotaFromLiveFeedUrl(
+  feedUrl: string,
+): Promise<DriveAccountLoginResult> {
+  if (!isValidLiveFeedUrl(feedUrl)) {
+    throw new Error('Live Feed URL must start with https://script.google.com/macros/');
+  }
+  const url = new URL(feedUrl.trim());
+  url.searchParams.set('t', String(Date.now()));
+  const res = await fetch(url.toString(), {method: 'GET', cache: 'no-store'});
+  if (!res.ok) {
+    throw new Error(`Live feed failed (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as Partial<DriveAccountLoginResult> & {
+    ok?: boolean;
+    error?: string;
+  };
+  if (!data?.ok || !data.email) {
+    throw new Error(data?.error || 'Live feed returned invalid quota JSON.');
+  }
+  const usedGb = Number(data.usedGb ?? 0);
+  const limitGb = Number(data.limitGb ?? 15);
+  return {
+    email: String(data.email).trim().toLowerCase(),
+    displayName: String(data.displayName || '').trim(),
+    photoUrl: String(data.photoUrl || '').trim(),
+    usedGb: Number.isFinite(usedGb) && usedGb >= 0 ? usedGb : 0,
+    limitGb: Number.isFinite(limitGb) && limitGb > 0 ? limitGb : 15,
+    driveGb: parseOptionalNumber(data.driveGb),
+    trashGb: parseOptionalNumber(data.trashGb),
+    photosMailGb: parseOptionalNumber(data.photosMailGb),
+    sheetsGb: parseOptionalNumber(data.sheetsGb),
+    docsGb: parseOptionalNumber(data.docsGb),
+    mediaGb: parseOptionalNumber(data.mediaGb),
+    otherGb: parseOptionalNumber(data.otherGb),
+    checkedIso: String(data.checkedIso || new Date().toISOString()),
+  };
+}
+
+export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
+  if (false) DriveApp.getRootFolder();
+  var token = ScriptApp.getOAuthToken();
+  var headers = { Authorization: 'Bearer ' + token };
+  var gb = 1024 * 1024 * 1024;
+  var about = JSON.parse(UrlFetchApp.fetch(
+    'https://www.googleapis.com/drive/v3/about?fields=' +
+    encodeURIComponent('storageQuota,user(emailAddress,displayName,photoLink)'),
+    { headers: headers }
+  ).getContentText());
+  var q = about.storageQuota || {};
+  var u = about.user || {};
+  var used = Number(q.usage || 0), limit = Number(q.limit || 15 * gb);
+  var drive = Number(q.usageInDrive || 0), trash = Number(q.usageInDriveTrash || 0);
+  var sheets = 0, docs = 0, media = 0, other = 0, pageToken = '';
+  for (var p = 0; p < 3; p++) {
+    var url = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent('trashed = false') +
+      '&fields=' + encodeURIComponent('nextPageToken,files(mimeType,quotaBytesUsed,size)') +
+      '&pageSize=1000' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+    var res = JSON.parse(UrlFetchApp.fetch(url, { headers: headers }).getContentText());
+    var files = res.files || [];
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i], b = Number(f.quotaBytesUsed || f.size || 0), m = String(f.mimeType || '').toLowerCase();
+      if (b <= 0) continue;
+      if (m.indexOf('spreadsheet') !== -1 || m.indexOf('excel') !== -1) sheets += b;
+      else if (m.indexOf('document') !== -1 || m.indexOf('presentation') !== -1 || m.indexOf('form') !== -1) docs += b;
+      else if (m.indexOf('image/') === 0 || m.indexOf('video/') === 0) media += b;
+      else other += b;
+    }
+    pageToken = res.nextPageToken || '';
+    if (!pageToken) break;
+  }
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    email: String(u.emailAddress || '').toLowerCase(),
+    displayName: String(u.displayName || ''),
+    photoUrl: String(u.photoLink || ''),
+    usedGb: used / gb,
+    limitGb: limit > 0 ? limit / gb : 15,
+    driveGb: drive / gb,
+    trashGb: trash / gb,
+    photosMailGb: Math.max(0, used - drive) / gb,
+    sheetsGb: sheets / gb,
+    docsGb: docs / gb,
+    mediaGb: media / gb,
+    otherGb: other / gb,
+    checkedIso: new Date().toISOString()
+  })).setMimeType(ContentService.MimeType.JSON);
+}`;

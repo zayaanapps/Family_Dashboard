@@ -50,6 +50,7 @@ var SHEET_SCHEMAS = {
     'storageOtherGb',
     'storageCheckedAt',
     'storageCheckedIso',
+    'liveFeedUrl',
     'notes',
     'updatedAt',
   ],
@@ -855,6 +856,7 @@ function readGoogleAccountsFromSheet(ss) {
       storageOtherGb: parseOptionalGb(r.storageOtherGb),
       storageCheckedAt: String(r.storageCheckedAt || '') || null,
       storageCheckedIso: String(r.storageCheckedIso || '') || null,
+      liveFeedUrl: String(r.liveFeedUrl || ''),
       notes: String(r.notes || ''),
       updatedAt: String(r.updatedAt || ''),
     };
@@ -1008,6 +1010,7 @@ function handleSaveGoogleAccounts(rawAccounts) {
           storageOtherGb: a.storageOtherGb !== null && typeof a.storageOtherGb === 'number' && isFinite(a.storageOtherGb) ? a.storageOtherGb : '',
           storageCheckedAt: String(a.storageCheckedAt || ''),
           storageCheckedIso: String(a.storageCheckedIso || ''),
+          liveFeedUrl: String(a.liveFeedUrl || ''),
           notes: String(a.notes || ''),
           updatedAt: String(a.updatedAt || nowIso),
         };

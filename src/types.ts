@@ -154,6 +154,7 @@ export interface ManagedGoogleAccount {
   storageOtherGb?: number | null;
   storageCheckedAt: string | null;
   storageCheckedIso?: string | null;
+  liveFeedUrl?: string;
   notes: string;
   updatedAt?: string;
 }

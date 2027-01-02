@@ -18,6 +18,7 @@ import {
   Mail,
   Pencil,
   Plus,
+  Radio,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -26,20 +27,24 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState, type FormEvent} from 'react';
 import {
+  fetchQuotaFromLiveFeedUrl,
   formatFreshnessLabel,
   formatStorageGb,
   getActiveSessionTokenCount,
   getInactivityStatus,
   getTodayIsoDate,
   hasActiveSessionToken,
+  isValidLiveFeedUrl,
   loadAccountsLastSyncedAt,
   loadManagedAccounts,
   loginAndCheckGoogleAccount,
   mergeManagedAccounts,
+  PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET,
   PRESET_ACCOUNT_TAGS,
   refreshAccountViaSessionToken,
   saveAccountsLastSyncedAt,
   saveManagedAccounts,
+  type DriveAccountLoginResult,
   type ManagedGoogleAccount,
 } from '../services/googleAccountManagerService';
 import {
@@ -88,6 +93,8 @@ export function GoogleAccountsView({
   const [lastActiveDraft, setLastActiveDraft] = useState(getTodayIsoDate());
   const [usedGbDraft, setUsedGbDraft] = useState('');
   const [limitGbDraft, setLimitGbDraft] = useState('15');
+  const [liveFeedUrlDraft, setLiveFeedUrlDraft] = useState('');
+  const [copiedScript, setCopiedScript] = useState(false);
   const [notesDraft, setNotesDraft] = useState('');
 
   // Keep relative freshness badges ("Live · Just now", "2m ago") updating cleanly.
@@ -118,6 +125,7 @@ export function GoogleAccountsView({
 
   const persist = useCallback(
     (next: ManagedGoogleAccount[]) => {
+      accountsRef.current = next;
       setAccounts(next);
       saveManagedAccounts(next);
       if (isOwner && userEmail) {
@@ -126,6 +134,32 @@ export function GoogleAccountsView({
     },
     [isOwner, userEmail, pushToOwnerSheet],
   );
+
+  const mergeQuotaIntoAccount = (
+    acc: ManagedGoogleAccount,
+    q: DriveAccountLoginResult,
+  ): ManagedGoogleAccount => {
+    const today = getTodayIsoDate();
+    const nowIso = q.checkedIso || new Date().toISOString();
+    return {
+      ...acc,
+      displayName: q.displayName || acc.displayName || '',
+      photoUrl: q.photoUrl || acc.photoUrl || '',
+      lastActiveDateIso: today,
+      storageUsedGb: q.usedGb,
+      storageLimitGb: q.limitGb,
+      storageDriveGb: q.driveGb,
+      storageTrashGb: q.trashGb,
+      storagePhotosMailGb: q.photosMailGb,
+      storageSheetsGb: q.sheetsGb,
+      storageDocsGb: q.docsGb,
+      storageMediaGb: q.mediaGb,
+      storageOtherGb: q.otherGb,
+      storageCheckedAt: today,
+      storageCheckedIso: nowIso,
+      updatedAt: nowIso,
+    };
+  };
 
   const applyOwnerQuotaToList = (
     current: ManagedGoogleAccount[],
@@ -192,6 +226,7 @@ export function GoogleAccountsView({
         let working = loadManagedAccounts();
         let remoteCount = 0;
 
+        let ownerQuotaUpdated = false;
         if (isOwner && userEmail) {
           if (options?.pullSheetFirst) {
             const remote = await fetchOwnerGoogleAccounts(userEmail);
@@ -203,6 +238,7 @@ export function GoogleAccountsView({
           try {
             const ownerQuota = await fetchOwnerLiveDriveQuota(userEmail);
             working = applyOwnerQuotaToList(working, ownerQuota);
+            ownerQuotaUpdated = true;
           } catch (quotaErr) {
             // Non-fatal if older Apps Script deployment hasn't been updated yet
             if (options?.pullSheetFirst) {
@@ -215,49 +251,51 @@ export function GoogleAccountsView({
           }
         }
 
-        // Also silently refresh any accounts whose short-lived OAuth token is active in RAM
+        // Refresh accounts configured with a 24/7 Live Feed URL OR active in-memory RAM token
         const refreshedPairs = await Promise.all(
           working.map(async (acc) => {
+            if (acc.email === OWNER_EMAIL && ownerQuotaUpdated) {
+              return null;
+            }
+            if (isValidLiveFeedUrl(acc.liveFeedUrl || '')) {
+              try {
+                const res = await fetchQuotaFromLiveFeedUrl(acc.liveFeedUrl!);
+                if (res.email && res.email !== acc.email) {
+                  return null;
+                }
+                return {email: acc.email, res};
+              } catch {
+                // Fall back to RAM token if live feed temporarily failed
+              }
+            }
             if (!hasActiveSessionToken(acc.email)) return null;
             const res = await refreshAccountViaSessionToken(acc.email);
             return res ? {email: acc.email, res} : null;
           }),
         );
 
-        const nowIso = new Date().toISOString();
-        const today = getTodayIsoDate();
+        let liveRefreshedCount = 0;
         for (const item of refreshedPairs) {
           if (!item) continue;
-          const q = item.res;
+          liveRefreshedCount += 1;
           working = working.map((a) =>
-            a.email === item.email
-              ? {
-                  ...a,
-                  displayName: q.displayName || a.displayName || '',
-                  photoUrl: q.photoUrl || a.photoUrl || '',
-                  lastActiveDateIso: today,
-                  storageUsedGb: q.usedGb,
-                  storageLimitGb: q.limitGb,
-                  storageDriveGb: q.driveGb,
-                  storageTrashGb: q.trashGb,
-                  storagePhotosMailGb: q.photosMailGb,
-                  storageSheetsGb: q.sheetsGb,
-                  storageDocsGb: q.docsGb,
-                  storageMediaGb: q.mediaGb,
-                  storageOtherGb: q.otherGb,
-                  storageCheckedAt: today,
-                  storageCheckedIso: q.checkedIso,
-                  updatedAt: nowIso,
-                }
-              : a,
+            a.email === item.email ? mergeQuotaIntoAccount(a, item.res) : a,
           );
         }
 
+        accountsRef.current = working;
         setAccounts(working);
         saveManagedAccounts(working);
         setNowMs(Date.now());
 
-        if (isOwner && userEmail && (working.length > remoteCount || refreshedPairs.some(Boolean) || options?.pullSheetFirst)) {
+        if (
+          isOwner &&
+          userEmail &&
+          (working.length > remoteCount ||
+            ownerQuotaUpdated ||
+            liveRefreshedCount > 0 ||
+            options?.pullSheetFirst)
+        ) {
           const saved = await saveOwnerGoogleAccounts(userEmail, working);
           saveAccountsLastSyncedAt(saved.savedAt);
           setLastSyncedAt(saved.savedAt);
@@ -273,28 +311,39 @@ export function GoogleAccountsView({
     [isOwner, userEmail],
   );
 
-  // Pull & refresh on mount for owner
+  const hasLiveFeedAccounts = useMemo(
+    () => accounts.some((a) => isValidLiveFeedUrl(a.liveFeedUrl || '')),
+    [accounts],
+  );
+
+  // Pull & refresh on mount for owner or whenever any 24/7 live feed URLs are configured
   useEffect(() => {
-    if (!isOwner || !userEmail) {
-      hasPulledOwnerSheetRef.current = false;
+    if (isOwner && userEmail) {
+      if (hasPulledOwnerSheetRef.current) return;
+      hasPulledOwnerSheetRef.current = true;
+      void refreshLiveStorageAll({pullSheetFirst: true});
       return;
     }
-    if (hasPulledOwnerSheetRef.current) return;
-    hasPulledOwnerSheetRef.current = true;
-    void refreshLiveStorageAll({pullSheetFirst: true});
-  }, [isOwner, userEmail, refreshLiveStorageAll]);
+    hasPulledOwnerSheetRef.current = false;
+    if (hasLiveFeedAccounts) {
+      void refreshLiveStorageAll({pullSheetFirst: false});
+    }
+  }, [isOwner, userEmail, hasLiveFeedAccounts, refreshLiveStorageAll]);
 
-  // Real-time background poll every 60s while Google Manager sheet is open
+  // Real-time background poll every 30s while Google Manager sheet is visible
   useEffect(() => {
-    const hasAutoSources = (isOwner && Boolean(userEmail)) || getActiveSessionTokenCount() > 0;
+    const hasAutoSources =
+      (isOwner && Boolean(userEmail)) ||
+      getActiveSessionTokenCount() > 0 ||
+      hasLiveFeedAccounts;
     if (!hasAutoSources) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshLiveStorageAll({pullSheetFirst: false});
       }
-    }, 60_000);
+    }, 30_000);
     return () => window.clearInterval(id);
-  }, [isOwner, userEmail, refreshLiveStorageAll]);
+  }, [isOwner, userEmail, hasLiveFeedAccounts, refreshLiveStorageAll]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -381,6 +430,8 @@ export function GoogleAccountsView({
     setLastActiveDraft(getTodayIsoDate());
     setUsedGbDraft('');
     setLimitGbDraft('15');
+    setLiveFeedUrlDraft('');
+    setCopiedScript(false);
     setNotesDraft('');
     setEditorOpen(true);
   };
@@ -395,6 +446,8 @@ export function GoogleAccountsView({
     setLastActiveDraft(acc.lastActiveDateIso);
     setUsedGbDraft(acc.storageUsedGb !== null ? String(Number(acc.storageUsedGb.toFixed(2))) : '');
     setLimitGbDraft(String(acc.storageLimitGb));
+    setLiveFeedUrlDraft(acc.liveFeedUrl || '');
+    setCopiedScript(false);
     setNotesDraft(acc.notes);
     setEditorOpen(true);
   };
@@ -421,6 +474,15 @@ export function GoogleAccountsView({
       setNotice({type: 'error', text: 'Enter a valid Google email address.'});
       return;
     }
+    const trimmedFeedUrl = liveFeedUrlDraft.trim();
+    if (trimmedFeedUrl && !isValidLiveFeedUrl(trimmedFeedUrl)) {
+      setNotice({
+        type: 'error',
+        text: 'Live Feed URL must start with https://script.google.com/macros/',
+      });
+      return;
+    }
+
     const parsedUsed = usedGbDraft.trim() === '' ? null : Number(usedGbDraft);
     const parsedLimit = Number(limitGbDraft);
     const safeUsed =
@@ -449,6 +511,7 @@ export function GoogleAccountsView({
       storageOtherGb: existing?.storageOtherGb ?? null,
       storageCheckedAt: safeUsed !== null ? existing?.storageCheckedAt || getTodayIsoDate() : null,
       storageCheckedIso: existing?.storageCheckedIso ?? null,
+      liveFeedUrl: trimmedFeedUrl,
       notes: notesDraft.trim(),
       updatedAt: new Date().toISOString(),
     };
@@ -462,6 +525,9 @@ export function GoogleAccountsView({
       type: 'ok',
       text: existing ? `Updated ${email}.` : `Added ${email}.`,
     });
+    if (trimmedFeedUrl) {
+      void handleRefreshAccountOrLogin(email);
+    }
   };
 
   const handleMarkActiveToday = (id: string) => {
@@ -509,34 +575,37 @@ export function GoogleAccountsView({
         }
       }
 
-      // 2. Instant real-time refresh if account has an active short-lived RAM token (~50 min)
+      // 2. Instant 24/7 real-time refresh via per-account Apps Script Live Feed URL (APK + Web)
+      const targetAccount = normalizedHint
+        ? accountsRef.current.find((a) => a.email === normalizedHint)
+        : undefined;
+      if (targetAccount && isValidLiveFeedUrl(targetAccount.liveFeedUrl || '')) {
+        const liveQuota = await fetchQuotaFromLiveFeedUrl(targetAccount.liveFeedUrl!);
+        if (liveQuota.email && liveQuota.email !== targetAccount.email) {
+          throw new Error(
+            `That Live Feed URL belongs to ${liveQuota.email}, not ${targetAccount.email}.`,
+          );
+        }
+        const freeGb = Math.max(0, liveQuota.limitGb - liveQuota.usedGb);
+        const next = accountsRef.current.map((a) =>
+          a.id === targetAccount.id ? mergeQuotaIntoAccount(a, liveQuota) : a,
+        );
+        persist(next);
+        setNowMs(Date.now());
+        setNotice({
+          type: 'ok',
+          text: `Live quota refreshed for ${targetAccount.email}: ${formatStorageGb(freeGb)} free.`,
+        });
+        return;
+      }
+
+      // 3. Instant real-time refresh if account has an active short-lived RAM token (~50 min)
       if (normalizedHint && hasActiveSessionToken(normalizedHint)) {
         const silentQuota = await refreshAccountViaSessionToken(normalizedHint);
         if (silentQuota) {
-          const today = getTodayIsoDate();
-          const nowIso = silentQuota.checkedIso || new Date().toISOString();
           const freeGb = Math.max(0, silentQuota.limitGb - silentQuota.usedGb);
           const next = accountsRef.current.map((a) =>
-            a.email === silentQuota.email
-              ? {
-                  ...a,
-                  displayName: silentQuota.displayName || a.displayName || '',
-                  photoUrl: silentQuota.photoUrl || a.photoUrl || '',
-                  lastActiveDateIso: today,
-                  storageUsedGb: silentQuota.usedGb,
-                  storageLimitGb: silentQuota.limitGb,
-                  storageDriveGb: silentQuota.driveGb,
-                  storageTrashGb: silentQuota.trashGb,
-                  storagePhotosMailGb: silentQuota.photosMailGb,
-                  storageSheetsGb: silentQuota.sheetsGb,
-                  storageDocsGb: silentQuota.docsGb,
-                  storageMediaGb: silentQuota.mediaGb,
-                  storageOtherGb: silentQuota.otherGb,
-                  storageCheckedAt: today,
-                  storageCheckedIso: nowIso,
-                  updatedAt: nowIso,
-                }
-              : a,
+            a.email === silentQuota.email ? mergeQuotaIntoAccount(a, silentQuota) : a,
           );
           persist(next);
           setNowMs(Date.now());
@@ -548,7 +617,7 @@ export function GoogleAccountsView({
         }
       }
 
-      // 3. Full in-app browser login (Web popup / APK Chrome Custom Tab)
+      // 4. Full in-app browser login (Web popup / APK Chrome Custom Tab)
       const quota = await loginAndCheckGoogleAccount(loginHint);
       const today = getTodayIsoDate();
       const nowIso = quota.checkedIso || new Date().toISOString();
@@ -558,26 +627,7 @@ export function GoogleAccountsView({
       if (existing) {
         persist(
           accountsRef.current.map((a) =>
-            a.id === existing.id
-              ? {
-                  ...a,
-                  displayName: quota.displayName || a.displayName || '',
-                  photoUrl: quota.photoUrl || a.photoUrl || '',
-                  lastActiveDateIso: today,
-                  storageUsedGb: quota.usedGb,
-                  storageLimitGb: quota.limitGb,
-                  storageDriveGb: quota.driveGb,
-                  storageTrashGb: quota.trashGb,
-                  storagePhotosMailGb: quota.photosMailGb,
-                  storageSheetsGb: quota.sheetsGb,
-                  storageDocsGb: quota.docsGb,
-                  storageMediaGb: quota.mediaGb,
-                  storageOtherGb: quota.otherGb,
-                  storageCheckedAt: today,
-                  storageCheckedIso: nowIso,
-                  updatedAt: nowIso,
-                }
-              : a,
+            a.id === existing.id ? mergeQuotaIntoAccount(a, quota) : a,
           ),
         );
         setNotice({
@@ -604,6 +654,7 @@ export function GoogleAccountsView({
           storageOtherGb: quota.otherGb,
           storageCheckedAt: today,
           storageCheckedIso: nowIso,
+          liveFeedUrl: '',
           notes: '',
           updatedAt: nowIso,
         };
@@ -633,6 +684,16 @@ export function GoogleAccountsView({
       }, 1800);
     } catch {
       setNotice({type: 'error', text: `Copy manually: ${email}`});
+    }
+  };
+
+  const handleCopyQuotaScript = async () => {
+    try {
+      await navigator.clipboard.writeText(PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET);
+      setCopiedScript(true);
+      window.setTimeout(() => setCopiedScript(false), 2000);
+    } catch {
+      setNotice({type: 'error', text: 'Clipboard blocked. Please allow clipboard access.'});
     }
   };
 
@@ -669,7 +730,11 @@ export function GoogleAccountsView({
           </span>
           <div className="min-w-0">
             <p className="truncate text-[11px] font-semibold text-ink">
-              {isOwner ? 'Live Owner Quota & Sheet Sync' : 'Device-Only Mode'}
+              {isOwner
+                ? 'Real-Time Quota & Sheet Sync'
+                : hasLiveFeedAccounts
+                  ? '24/7 Live Feeds Active'
+                  : 'Device-Only Mode'}
             </p>
             <p className="truncate text-[10px] text-ink-muted">
               {sheetSyncError
@@ -678,13 +743,17 @@ export function GoogleAccountsView({
                   ? sheetSyncing
                     ? 'Refreshing live Google storage…'
                     : syncedTimeLabel
-                      ? `Synced ${syncedTimeLabel} · ${OWNER_EMAIL}`
-                      : `Auto-live for ${OWNER_EMAIL}`
-                  : `Sign in as ${OWNER_EMAIL} to sync across devices`}
+                      ? `Auto-live (30s) · Synced ${syncedTimeLabel}`
+                      : `Auto-live (30s) for ${OWNER_EMAIL} + 24/7 feeds`
+                  : hasLiveFeedAccounts
+                    ? sheetSyncing
+                      ? 'Refreshing live feeds…'
+                      : 'Auto-updating every 30s · Sign in as owner for Sheet sync'
+                    : `Sign in as ${OWNER_EMAIL} to sync across devices`}
             </p>
           </div>
         </div>
-        {(isOwner || getActiveSessionTokenCount() > 0) && (
+        {(isOwner || getActiveSessionTokenCount() > 0 || hasLiveFeedAccounts) && (
           <button
             type="button"
             disabled={sheetSyncing}
@@ -846,9 +915,10 @@ export function GoogleAccountsView({
             const isRefreshingThis = activeLoginEmail === acc.email;
             const primaryTitle = acc.label || acc.displayName || acc.email;
             const freshness = formatFreshnessLabel(acc.storageCheckedIso, acc.storageCheckedAt, nowMs);
+            const hasLiveFeed = isValidLiveFeedUrl(acc.liveFeedUrl || '');
+            const isOwnerAutoAccount = acc.email === OWNER_EMAIL && isOwner && Boolean(userEmail);
             const canSilentRefresh =
-              (acc.email === OWNER_EMAIL && isOwner && Boolean(userEmail)) ||
-              hasActiveSessionToken(acc.email);
+              isOwnerAutoAccount || hasLiveFeed || hasActiveSessionToken(acc.email);
 
             // Stacked bar segments (% of storageLimitGb)
             const limitSafe = acc.storageLimitGb > 0 ? acc.storageLimitGb : 15;
@@ -947,12 +1017,22 @@ export function GoogleAccountsView({
                       type="button"
                       disabled={activeLoginEmail !== null}
                       onClick={() => void handleRefreshAccountOrLogin(acc.email)}
-                      title={canSilentRefresh ? 'Live refresh storage' : 'Refresh via Google Login'}
+                      title={
+                        hasLiveFeed || isOwnerAutoAccount
+                          ? '24/7 live storage refresh'
+                          : canSilentRefresh
+                            ? 'Live refresh storage'
+                            : 'Refresh via Google Login'
+                      }
                       className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-accent-soft px-2 text-[10.5px] font-semibold text-accent hover:border-accent/45 disabled:opacity-50 cursor-pointer"
                     >
-                      <RefreshCw
-                        className={`h-3 w-3 ${isRefreshingThis ? 'animate-spin' : ''}`}
-                      />
+                      {isRefreshingThis ? (
+                        <RefreshCw className="h-3 w-3 animate-spin" />
+                      ) : hasLiveFeed || isOwnerAutoAccount ? (
+                        <Radio className="h-3 w-3" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" />
+                      )}
                       <span>{isRefreshingThis ? '…' : canSilentRefresh ? 'Live' : 'Login'}</span>
                     </button>
                     <button
@@ -1176,7 +1256,21 @@ export function GoogleAccountsView({
                 {/* Footer Links */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-subtle pt-1.5 text-[10px] text-ink-soft">
                   <span className="tabular-nums">Active: {acc.lastActiveDateIso}</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {acc.email !== OWNER_EMAIL && (
+                      <button
+                        type="button"
+                        onClick={() => openEdit(acc)}
+                        className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 font-medium cursor-pointer ${
+                          hasLiveFeed
+                            ? 'border-accent/40 bg-accent-soft text-accent'
+                            : 'border-line bg-canvas text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        <Radio className="h-2.5 w-2.5" />
+                        <span>{hasLiveFeed ? '24/7 Live' : 'Setup 24/7'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleCopyEmail(acc.email)}
@@ -1348,6 +1442,72 @@ export function GoogleAccountsView({
               />
             </div>
           </div>
+
+          {/* 24/7 Live Quota Feed (Optional per-account Apps Script URL) */}
+          {emailDraft.trim().toLowerCase() !== OWNER_EMAIL && (
+            <div className="space-y-2 rounded-xl border border-line bg-canvas/70 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
+                    <Radio className="h-3.5 w-3.5" />
+                  </span>
+                  <div>
+                    <div className="text-[11px] font-semibold text-ink">
+                      24/7 Live Quota Feed (Optional)
+                    </div>
+                    <div className="text-[10px] text-ink-muted">
+                      Auto-updates storage on Android &amp; Web without re-login
+                    </div>
+                  </div>
+                </div>
+                {isValidLiveFeedUrl(liveFeedUrlDraft) && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-accent/30 bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                    <Check className="h-2.5 w-2.5" />
+                    <span>Connected</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyQuotaScript()}
+                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-accent hover:bg-accent-soft cursor-pointer"
+                >
+                  {copiedScript ? (
+                    <Check className="h-3 w-3" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                  <span>{copiedScript ? 'Script Copied!' : 'Copy Quota Script'}</span>
+                </button>
+                <a
+                  href="https://script.google.com/home/start"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-[11px] font-medium text-ink-muted hover:text-ink"
+                >
+                  <span>script.google.com</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+
+              <p className="text-[10px] leading-snug text-ink-muted">
+                1. Open <strong className="font-semibold text-ink">script.google.com</strong> signed
+                into this Gmail · 2. Paste script → <strong className="font-semibold text-ink">Deploy → Web app</strong>{' '}
+                (Access: <strong className="font-semibold text-ink">Anyone</strong>) · 3. Paste{' '}
+                <code className="text-ink">/exec</code> URL below:
+              </p>
+
+              <input
+                type="url"
+                value={liveFeedUrlDraft}
+                onChange={(e) => setLiveFeedUrlDraft(e.target.value)}
+                placeholder="https://script.google.com/macros/s/.../exec"
+                className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+              />
+            </div>
+          )}
 
           <div className="space-y-1">
             <label className="text-[11px] font-semibold text-ink-muted">Notes (no passwords)</label>
