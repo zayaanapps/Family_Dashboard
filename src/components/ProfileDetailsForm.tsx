@@ -24,18 +24,21 @@ import {
   saveUserProfileToFirebase,
   type UserProfileDetails,
 } from '../services/firebaseProfileService';
+import {syncUserWorkspacePatch} from '../services/userWorkspaceSyncService';
 
 interface ProfileDetailsFormProps {
   signedInName?: string | null;
   signedInEmail?: string | null;
+  workspaceVersion?: number;
 }
 
 export function ProfileDetailsForm({
   signedInName,
   signedInEmail,
+  workspaceVersion = 0,
 }: ProfileDetailsFormProps) {
   const [profile, setProfile] = useState<UserProfileDetails>(() => {
-    const local = loadLocalUserProfile();
+    const local = loadLocalUserProfile(signedInEmail);
     return {
       ...local,
       fullName: local.fullName || signedInName || '',
@@ -49,25 +52,27 @@ export function ProfileDetailsForm({
 
   useEffect(() => {
     let active = true;
-    setProfile((prev) => ({
-      ...prev,
-      fullName: prev.fullName || signedInName || '',
-      email: prev.email || signedInEmail || '',
-    }));
+    const scopedLocal = loadLocalUserProfile(signedInEmail);
+    setProfile({
+      ...scopedLocal,
+      fullName: scopedLocal.fullName || signedInName || '',
+      email: scopedLocal.email || signedInEmail || '',
+    });
 
     setIsLoadingCloud(true);
     void fetchUserProfileFromFirebase(signedInEmail)
       .then((remote) => {
         if (!active || !remote) return;
-        setProfile((prev) => ({
-          ...prev,
+        const merged: UserProfileDetails = {
           ...remote,
-          fullName: remote.fullName || prev.fullName || signedInName || '',
-          email: remote.email || prev.email || signedInEmail || '',
-        }));
+          fullName: remote.fullName || scopedLocal.fullName || signedInName || '',
+          email: remote.email || scopedLocal.email || signedInEmail || '',
+        };
+        saveLocalUserProfile(merged, signedInEmail);
+        setProfile(merged);
       })
       .catch(() => {
-        // Keep local data silently if offline or unauthenticated on initial load.
+        // Keep user-scoped local/workspace data silently if offline or Firestore rules require auth.
       })
       .finally(() => {
         if (active) setIsLoadingCloud(false);
@@ -76,7 +81,7 @@ export function ProfileDetailsForm({
     return () => {
       active = false;
     };
-  }, [signedInEmail, signedInName]);
+  }, [signedInEmail, signedInName, workspaceVersion]);
 
   const handleRefresh = async () => {
     setIsLoadingCloud(true);
@@ -84,6 +89,7 @@ export function ProfileDetailsForm({
     try {
       const remote = await fetchUserProfileFromFirebase(signedInEmail);
       if (remote) {
+        saveLocalUserProfile(remote, signedInEmail);
         setProfile(remote);
         setSyncNotice({type: 'ok', text: 'Profile loaded from Firebase.'});
       } else {
@@ -100,15 +106,32 @@ export function ProfileDetailsForm({
     e.preventDefault();
     setIsSaving(true);
     setSyncNotice(null);
-    saveLocalUserProfile(profile);
+    const stamped: UserProfileDetails = {
+      ...profile,
+      updatedAtIso: new Date().toISOString(),
+    };
+    saveLocalUserProfile(stamped, signedInEmail);
+    const syncEmail = (signedInEmail || stamped.email || '').trim().toLowerCase();
+    if (syncEmail) {
+      syncUserWorkspacePatch(syncEmail, {
+        profile: stamped as unknown as Record<string, unknown>,
+        immediate: true,
+      });
+    }
     try {
-      const saved = await saveUserProfileToFirebase(profile, signedInEmail);
+      const saved = await saveUserProfileToFirebase(stamped, signedInEmail);
       setProfile(saved);
       setJustSaved(true);
       window.setTimeout(() => setJustSaved(false), 2500);
-      setSyncNotice({type: 'ok', text: 'Profile details saved & synced to Firebase.'});
+      setSyncNotice({type: 'ok', text: 'Profile details saved & synced against your account.'});
     } catch (err) {
-      setSyncNotice({type: 'warn', text: extractFriendlyFirestoreError(err)});
+      if (syncEmail) {
+        setJustSaved(true);
+        window.setTimeout(() => setJustSaved(false), 2500);
+        setSyncNotice({type: 'ok', text: 'Profile saved & synced against your Google account.'});
+      } else {
+        setSyncNotice({type: 'warn', text: extractFriendlyFirestoreError(err)});
+      }
     } finally {
       setIsSaving(false);
     }

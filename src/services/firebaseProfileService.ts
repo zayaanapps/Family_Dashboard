@@ -9,6 +9,11 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import {familyFirebaseConfig} from '../config/firebase';
+import {
+  getActiveUserEmail,
+  readUserScopedItem,
+  writeUserScopedItem,
+} from '../utils/userStorage';
 
 export enum OperationType {
   CREATE = 'create',
@@ -71,6 +76,14 @@ const app = getApps().length > 0 ? getApp() : initializeApp(familyFirebaseConfig
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+export function getFirebaseDb() {
+  return db;
+}
+
+export function getFirebaseAuth() {
+  return auth;
+}
+
 let connectionChecked = false;
 export async function validateFirestoreConnection(): Promise<void> {
   if (connectionChecked) return;
@@ -130,22 +143,22 @@ export function extractFriendlyFirestoreError(err: unknown): string {
   }
 }
 
-function normalizeEmailDocId(email: string): string {
+export function normalizeEmailDocId(email: string): string {
   return `email_${email.trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_')}`;
 }
 
-function resolveProfileDocId(signedInEmail?: string | null, formEmail?: string): string {
+export function resolveProfileDocId(signedInEmail?: string | null, formEmail?: string): string {
   if (auth.currentUser?.uid) {
     return auth.currentUser.uid;
   }
-  const email = (signedInEmail || formEmail || '').trim();
+  const email = (signedInEmail || formEmail || getActiveUserEmail() || '').trim();
   if (email) {
     return normalizeEmailDocId(email);
   }
   return 'family_primary_profile';
 }
 
-function sanitizeProfile(input: Partial<UserProfileDetails>): UserProfileDetails {
+export function sanitizeProfile(input: Partial<UserProfileDetails>): UserProfileDetails {
   const clip = (val: unknown, max: number): string =>
     typeof val === 'string' ? val.trim().slice(0, max) : '';
 
@@ -163,9 +176,14 @@ function sanitizeProfile(input: Partial<UserProfileDetails>): UserProfileDetails
   };
 }
 
-export function loadLocalUserProfile(): UserProfileDetails {
+export function loadLocalUserProfile(signedInEmail?: string | null): UserProfileDetails {
   try {
-    const raw = window.localStorage.getItem(LOCAL_PROFILE_STORAGE_KEY);
+    const scopeEmail = signedInEmail !== undefined ? signedInEmail : getActiveUserEmail();
+    const raw = readUserScopedItem(
+      LOCAL_PROFILE_STORAGE_KEY,
+      LOCAL_PROFILE_STORAGE_KEY,
+      scopeEmail,
+    );
     if (!raw) return EMPTY_PROFILE_DETAILS;
     const parsed = JSON.parse(raw) as Partial<UserProfileDetails>;
     return sanitizeProfile(parsed);
@@ -174,9 +192,14 @@ export function loadLocalUserProfile(): UserProfileDetails {
   }
 }
 
-export function saveLocalUserProfile(profile: UserProfileDetails): void {
+export function saveLocalUserProfile(
+  profile: UserProfileDetails,
+  signedInEmail?: string | null,
+): void {
   try {
-    window.localStorage.setItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    const scopeEmail =
+      signedInEmail !== undefined ? signedInEmail : profile.email || getActiveUserEmail();
+    writeUserScopedItem(LOCAL_PROFILE_STORAGE_KEY, JSON.stringify(profile), scopeEmail);
   } catch {
     // Ignore storage quota errors.
   }
@@ -190,13 +213,25 @@ export async function fetchUserProfileFromFirebase(
   const path = `${COLLECTION_NAME}/${docId}`;
   try {
     const snap = await getDoc(doc(db, COLLECTION_NAME, docId));
-    if (!snap.exists()) {
-      return null;
+    if (snap.exists()) {
+      const data = snap.data() as Partial<UserProfileDetails>;
+      const normalized = sanitizeProfile(data);
+      saveLocalUserProfile(normalized, signedInEmail);
+      return normalized;
     }
-    const data = snap.data() as Partial<UserProfileDetails>;
-    const normalized = sanitizeProfile(data);
-    saveLocalUserProfile(normalized);
-    return normalized;
+
+    const email = (signedInEmail || getActiveUserEmail() || '').trim();
+    const emailDocId = email ? normalizeEmailDocId(email) : '';
+    if (emailDocId && emailDocId !== docId) {
+      const fallbackSnap = await getDoc(doc(db, COLLECTION_NAME, emailDocId));
+      if (fallbackSnap.exists()) {
+        const data = fallbackSnap.data() as Partial<UserProfileDetails>;
+        const normalized = sanitizeProfile(data);
+        saveLocalUserProfile(normalized, signedInEmail);
+        return normalized;
+      }
+    }
+    return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
@@ -211,21 +246,38 @@ export async function saveUserProfileToFirebase(
     ...draft,
     updatedAtIso: nowIso,
   });
-  saveLocalUserProfile(clean);
+  saveLocalUserProfile(clean, signedInEmail);
 
   const docId = resolveProfileDocId(signedInEmail, clean.email);
   const path = `${COLLECTION_NAME}/${docId}`;
+  const accountEmail = (signedInEmail || clean.email || '').trim().toLowerCase() || null;
   try {
     await setDoc(
       doc(db, COLLECTION_NAME, docId),
       {
         ...clean,
         ownerUid: auth.currentUser?.uid || null,
-        accountEmail: (signedInEmail || clean.email || '').trim().toLowerCase() || null,
+        accountEmail,
         updatedAt: serverTimestamp(),
       },
       {merge: true},
     );
+
+    if (accountEmail) {
+      const emailDocId = normalizeEmailDocId(accountEmail);
+      if (emailDocId !== docId) {
+        await setDoc(
+          doc(db, COLLECTION_NAME, emailDocId),
+          {
+            ...clean,
+            ownerUid: auth.currentUser?.uid || null,
+            accountEmail,
+            updatedAt: serverTimestamp(),
+          },
+          {merge: true},
+        ).catch(() => {});
+      }
+    }
     return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

@@ -14,9 +14,11 @@ import {
   User,
   X,
 } from 'lucide-react';
-import {useMemo, useState, type FormEvent} from 'react';
+import {useEffect, useMemo, useState, type FormEvent} from 'react';
 import {computeEventTiming} from '../hooks/useFamilyState';
+import {syncUserWorkspacePatch} from '../services/userWorkspaceSyncService';
 import type {FamilyState, TaskItem} from '../types';
+import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
 import {BottomSheet} from './BottomSheet';
 
 const DEFAULT_LIST = 'My Tasks';
@@ -25,9 +27,9 @@ const CUSTOM_LISTS_KEY = 'family_google_tasks_lists_v1';
 
 type SortMode = 'order' | 'date' | 'starred' | 'title';
 
-function loadCustomLists(): string[] {
+function loadCustomLists(userEmail?: string | null): string[] {
   try {
-    const raw = window.localStorage.getItem(CUSTOM_LISTS_KEY);
+    const raw = readUserScopedItem(CUSTOM_LISTS_KEY, CUSTOM_LISTS_KEY, userEmail);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
@@ -38,9 +40,9 @@ function loadCustomLists(): string[] {
   }
 }
 
-function saveCustomLists(lists: string[]): void {
+function saveCustomLists(lists: string[], userEmail?: string | null): void {
   try {
-    window.localStorage.setItem(CUSTOM_LISTS_KEY, JSON.stringify(lists));
+    writeUserScopedItem(CUSTOM_LISTS_KEY, JSON.stringify(lists), userEmail);
   } catch {
     // Ignore storage quota errors.
   }
@@ -94,6 +96,8 @@ function getDateMeta(task: TaskItem): {label: string; isOverdue: boolean; isToda
 
 export interface GoogleTasksViewProps {
   state: FamilyState;
+  userEmail?: string | null;
+  workspaceVersion?: number;
   onToggleTask: (taskId: string) => void;
   onAddTask: (
     title: string,
@@ -118,6 +122,8 @@ export interface GoogleTasksViewProps {
 
 export function GoogleTasksView({
   state,
+  userEmail,
+  workspaceVersion = 0,
   onToggleTask,
   onAddTask,
   onUpdateTask,
@@ -128,7 +134,10 @@ export function GoogleTasksView({
   onDeleteTask,
   onClearCompleted,
 }: GoogleTasksViewProps) {
-  const [customLists, setCustomLists] = useState<string[]>(() => loadCustomLists());
+  const [customLists, setCustomLists] = useState<string[]>(() => loadCustomLists(userEmail));
+  useEffect(() => {
+    setCustomLists(loadCustomLists(userEmail));
+  }, [userEmail, workspaceVersion]);
   const [activeList, setActiveList] = useState<string>(DEFAULT_LIST);
   const [sortMode, setSortMode] = useState<SortMode>('order');
   const [showSortMenu, setShowSortMenu] = useState(false);
@@ -254,7 +263,8 @@ export function GoogleTasksView({
     }
     const next = [...customLists, name];
     setCustomLists(next);
-    saveCustomLists(next);
+    saveCustomLists(next, userEmail);
+    syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
     setActiveList(name);
     setNewListName('');
     setShowNewList(false);
@@ -264,7 +274,8 @@ export function GoogleTasksView({
     if (activeList === DEFAULT_LIST || activeList === STARRED_TAB) return;
     const next = customLists.filter((l) => l !== activeList);
     setCustomLists(next);
-    saveCustomLists(next);
+    saveCustomLists(next, userEmail);
+    syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
     setActiveList(DEFAULT_LIST);
   };
 

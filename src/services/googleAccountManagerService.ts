@@ -8,10 +8,15 @@ import {
   signOut,
 } from 'firebase/auth';
 import {familyFirebaseConfig} from '../config/firebase';
-import type {ManagedGoogleAccount} from '../types';
+import type {ManagedGoogleAccount, NamedStorageItem} from '../types';
 import {isNativeAndroidApk} from '../utils/platform';
+import {
+  getActiveUserEmail,
+  readUserScopedItem,
+  writeUserScopedItem,
+} from '../utils/userStorage';
 
-export type {ManagedGoogleAccount};
+export type {ManagedGoogleAccount, NamedStorageItem};
 
 export const PRESET_ACCOUNT_TAGS = [
   'Primary',
@@ -43,10 +48,14 @@ export interface DriveAccountLoginResult {
   driveGb: number | null;
   trashGb: number | null;
   photosMailGb: number | null;
+  gmailGb: number | null;
+  photosGb: number | null;
   sheetsGb: number | null;
   docsGb: number | null;
+  slidesGb: number | null;
   mediaGb: number | null;
   otherGb: number | null;
+  otherItems: NamedStorageItem[];
   checkedIso: string;
 }
 
@@ -138,6 +147,24 @@ function parseOptionalNumber(val: unknown): number | null {
   return null;
 }
 
+function normalizeOtherItems(raw: unknown): NamedStorageItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NamedStorageItem[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<NamedStorageItem>;
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const gb = parseOptionalNumber(rec.gb);
+    if (!name || gb === null || gb <= 0) continue;
+    const count =
+      typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count > 0
+        ? Math.trunc(rec.count)
+        : undefined;
+    out.push(count !== undefined ? {name, gb, count} : {name, gb});
+  }
+  return out.slice(0, 8);
+}
+
 export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): ManagedGoogleAccount | null {
   if (!item || typeof item.email !== 'string') return null;
   const email = item.email.trim().toLowerCase();
@@ -162,10 +189,14 @@ export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): Ma
     storageDriveGb: parseOptionalNumber(item.storageDriveGb),
     storageTrashGb: parseOptionalNumber(item.storageTrashGb),
     storagePhotosMailGb: parseOptionalNumber(item.storagePhotosMailGb),
+    storageGmailGb: parseOptionalNumber(item.storageGmailGb),
+    storagePhotosGb: parseOptionalNumber(item.storagePhotosGb),
     storageSheetsGb: parseOptionalNumber(item.storageSheetsGb),
     storageDocsGb: parseOptionalNumber(item.storageDocsGb),
+    storageSlidesGb: parseOptionalNumber(item.storageSlidesGb),
     storageMediaGb: parseOptionalNumber(item.storageMediaGb),
     storageOtherGb: parseOptionalNumber(item.storageOtherGb),
+    storageOtherItems: normalizeOtherItems(item.storageOtherItems),
     storageCheckedAt:
       typeof item.storageCheckedAt === 'string' && item.storageCheckedAt ? item.storageCheckedAt : null,
     storageCheckedIso:
@@ -176,9 +207,10 @@ export function normalizeManagedAccount(item: Partial<ManagedGoogleAccount>): Ma
   };
 }
 
-export function loadManagedAccounts(): ManagedGoogleAccount[] {
+export function loadManagedAccounts(userEmail?: string | null): ManagedGoogleAccount[] {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const scope = userEmail !== undefined ? userEmail : getActiveUserEmail();
+    const raw = readUserScopedItem(STORAGE_KEY, STORAGE_KEY, scope);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -190,25 +222,31 @@ export function loadManagedAccounts(): ManagedGoogleAccount[] {
   }
 }
 
-export function saveManagedAccounts(accounts: ManagedGoogleAccount[]): void {
+export function saveManagedAccounts(
+  accounts: ManagedGoogleAccount[],
+  userEmail?: string | null,
+): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(accounts));
+    const scope = userEmail !== undefined ? userEmail : getActiveUserEmail();
+    writeUserScopedItem(STORAGE_KEY, JSON.stringify(accounts), scope);
   } catch {
     // Ignore storage quota errors.
   }
 }
 
-export function loadAccountsLastSyncedAt(): string | null {
+export function loadAccountsLastSyncedAt(userEmail?: string | null): string | null {
   try {
-    return window.localStorage.getItem(OWNER_SYNC_META_KEY);
+    const scope = userEmail !== undefined ? userEmail : getActiveUserEmail();
+    return readUserScopedItem(OWNER_SYNC_META_KEY, OWNER_SYNC_META_KEY, scope);
   } catch {
     return null;
   }
 }
 
-export function saveAccountsLastSyncedAt(iso: string): void {
+export function saveAccountsLastSyncedAt(iso: string, userEmail?: string | null): void {
   try {
-    window.localStorage.setItem(OWNER_SYNC_META_KEY, iso);
+    const scope = userEmail !== undefined ? userEmail : getActiveUserEmail();
+    writeUserScopedItem(OWNER_SYNC_META_KEY, iso, scope);
   } catch {
     // Ignore storage errors.
   }
@@ -251,10 +289,17 @@ export function mergeManagedAccounts(
       storageDriveGb: winner.storageDriveGb ?? loser.storageDriveGb ?? null,
       storageTrashGb: winner.storageTrashGb ?? loser.storageTrashGb ?? null,
       storagePhotosMailGb: winner.storagePhotosMailGb ?? loser.storagePhotosMailGb ?? null,
+      storageGmailGb: winner.storageGmailGb ?? loser.storageGmailGb ?? null,
+      storagePhotosGb: winner.storagePhotosGb ?? loser.storagePhotosGb ?? null,
       storageSheetsGb: winner.storageSheetsGb ?? loser.storageSheetsGb ?? null,
       storageDocsGb: winner.storageDocsGb ?? loser.storageDocsGb ?? null,
+      storageSlidesGb: winner.storageSlidesGb ?? loser.storageSlidesGb ?? null,
       storageMediaGb: winner.storageMediaGb ?? loser.storageMediaGb ?? null,
       storageOtherGb: winner.storageOtherGb ?? loser.storageOtherGb ?? null,
+      storageOtherItems:
+        winner.storageOtherItems && winner.storageOtherItems.length > 0
+          ? winner.storageOtherItems
+          : loser.storageOtherItems || [],
       storageCheckedAt: winner.storageCheckedAt || loser.storageCheckedAt,
       storageCheckedIso: winner.storageCheckedIso || loser.storageCheckedIso || null,
       liveFeedUrl: winner.liveFeedUrl || loser.liveFeedUrl || '',
@@ -339,23 +384,41 @@ function buildIsolatedQuotaProvider(loginHint?: string) {
   return quotaProvider;
 }
 
-async function computeDriveFileBreakdown(accessToken: string): Promise<{
+async function computeDriveFileBreakdown(
+  accessToken: string,
+  trashBytes = 0,
+): Promise<{
   sheetsGb: number;
   docsGb: number;
+  slidesGb: number;
   mediaGb: number;
   otherGb: number;
+  otherItems: NamedStorageItem[];
 } | null> {
   try {
     let sheetsBytes = 0;
     let docsBytes = 0;
+    let slidesBytes = 0;
     let mediaBytes = 0;
-    let otherBytes = 0;
+    let otherTotalBytes = 0;
+    const otherBuckets = new Map<string, {bytes: number; count: number}>();
+    const addBucket = (label: string, bytes: number) => {
+      if (!Number.isFinite(bytes) || bytes <= 0) return;
+      const cur = otherBuckets.get(label) || {bytes: 0, count: 0};
+      cur.bytes += bytes;
+      cur.count += 1;
+      otherBuckets.set(label, cur);
+    };
+
     let pageToken = '';
 
-    for (let page = 0; page < 3; page += 1) {
+    for (let page = 0; page < 5; page += 1) {
       const listUrl = new URL('https://www.googleapis.com/drive/v3/files');
       listUrl.searchParams.set('q', 'trashed = false');
-      listUrl.searchParams.set('fields', 'nextPageToken,files(mimeType,quotaBytesUsed,size)');
+      listUrl.searchParams.set(
+        'fields',
+        'nextPageToken,files(name,mimeType,quotaBytesUsed,size)',
+      );
       listUrl.searchParams.set('pageSize', '1000');
       if (pageToken) {
         listUrl.searchParams.set('pageToken', pageToken);
@@ -369,7 +432,7 @@ async function computeDriveFileBreakdown(accessToken: string): Promise<{
       if (!res.ok) break;
       const payload = (await res.json()) as {
         nextPageToken?: string;
-        files?: Array<{mimeType?: string; quotaBytesUsed?: string; size?: string}>;
+        files?: Array<{name?: string; mimeType?: string; quotaBytesUsed?: string; size?: string}>;
       };
       const files = Array.isArray(payload.files) ? payload.files : [];
       for (const f of files) {
@@ -383,31 +446,90 @@ async function computeDriveFileBreakdown(accessToken: string): Promise<{
               : 0;
         if (b <= 0) continue;
         const mime = String(f.mimeType || '').toLowerCase();
-        if (mime.includes('spreadsheet') || mime === 'application/vnd.ms-excel') {
+        const fileName = String(f.name || '').trim();
+        const lowerName = fileName.toLowerCase();
+
+        if (
+          mime.includes('spreadsheet') ||
+          mime === 'application/vnd.ms-excel' ||
+          mime === 'text/csv' ||
+          /\.(xlsx|xls|csv)$/i.test(lowerName)
+        ) {
           sheetsBytes += b;
         } else if (
           mime === 'application/vnd.google-apps.document' ||
-          mime === 'application/vnd.google-apps.presentation' ||
-          mime === 'application/vnd.google-apps.form' ||
-          mime === 'application/vnd.google-apps.drawing' ||
-          mime.includes('wordprocessingml')
+          mime.includes('wordprocessingml') ||
+          mime === 'application/msword' ||
+          /\.(docx|doc)$/i.test(lowerName)
         ) {
           docsBytes += b;
+        } else if (
+          mime === 'application/vnd.google-apps.presentation' ||
+          mime.includes('presentationml') ||
+          mime === 'application/vnd.ms-powerpoint' ||
+          /\.(pptx|ppt)$/i.test(lowerName)
+        ) {
+          slidesBytes += b;
         } else if (mime.startsWith('image/') || mime.startsWith('video/')) {
           mediaBytes += b;
+          otherTotalBytes += b;
+          addBucket(mime.startsWith('video/') ? 'Drive Videos' : 'Drive Photos', b);
         } else {
-          otherBytes += b;
+          otherTotalBytes += b;
+          if (mime === 'application/pdf' || /\.pdf$/i.test(lowerName)) {
+            addBucket('PDFs', b);
+          } else if (
+            mime === 'application/vnd.google-apps.form' ||
+            mime === 'application/vnd.google-apps.drawing' ||
+            mime === 'application/vnd.google-apps.site' ||
+            mime === 'application/vnd.google-apps.script' ||
+            mime === 'application/vnd.google-apps.jam'
+          ) {
+            addBucket('Forms & Drawings', b);
+          } else if (
+            mime.includes('zip') ||
+            mime.includes('compressed') ||
+            mime.includes('archive') ||
+            mime.includes('tar') ||
+            /\.(zip|rar|7z|tar|gz)$/i.test(lowerName)
+          ) {
+            addBucket('Archives (ZIP)', b);
+          } else if (mime.startsWith('audio/')) {
+            addBucket('Audio', b);
+          } else if (/\.apk$/i.test(lowerName)) {
+            addBucket('Android APKs', b);
+          } else if (b >= 5 * 1024 * 1024 && fileName) {
+            addBucket(fileName.length > 26 ? `${fileName.slice(0, 25)}…` : fileName, b);
+          } else {
+            addBucket('Other Files', b);
+          }
         }
       }
       pageToken = payload.nextPageToken ? String(payload.nextPageToken) : '';
       if (!pageToken) break;
     }
 
+    if (trashBytes > 0) {
+      addBucket('Drive Trash', trashBytes);
+    }
+
+    const otherItems: NamedStorageItem[] = Array.from(otherBuckets.entries())
+      .map(([name, info]) => ({
+        name,
+        gb: info.bytes / BYTES_PER_GB,
+        count: info.count,
+      }))
+      .filter((x) => x.gb > 0)
+      .sort((a, b) => b.gb - a.gb)
+      .slice(0, 8);
+
     return {
       sheetsGb: sheetsBytes / BYTES_PER_GB,
       docsGb: docsBytes / BYTES_PER_GB,
+      slidesGb: slidesBytes / BYTES_PER_GB,
       mediaGb: mediaBytes / BYTES_PER_GB,
-      otherGb: otherBytes / BYTES_PER_GB,
+      otherGb: otherTotalBytes / BYTES_PER_GB,
+      otherItems,
     };
   } catch {
     return null;
@@ -418,19 +540,16 @@ export async function fetchDriveQuotaWithAccessToken(
   accessToken: string,
   fallback?: {email?: string | null; displayName?: string | null; photoUrl?: string | null},
 ): Promise<DriveAccountLoginResult> {
-  const [aboutRes, breakdown] = await Promise.all([
-    fetch(
-      'https://www.googleapis.com/drive/v3/about?fields=storageQuota,user(emailAddress,displayName,photoLink)',
-      {
-        method: 'GET',
-        cache: 'no-store',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
+  const aboutRes = await fetch(
+    'https://www.googleapis.com/drive/v3/about?fields=storageQuota,user(emailAddress,displayName,photoLink)',
+    {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
       },
-    ),
-    computeDriveFileBreakdown(accessToken),
-  ]);
+    },
+  );
 
   if (!aboutRes.ok) {
     throw new Error(`Google Drive quota check failed (HTTP ${aboutRes.status}).`);
@@ -458,6 +577,9 @@ export async function fetchDriveQuotaWithAccessToken(
   const limitBytes = Number(data.storageQuota?.limit || 15 * BYTES_PER_GB);
   const driveBytes = Number(data.storageQuota?.usageInDrive);
   const trashBytes = Number(data.storageQuota?.usageInDriveTrash);
+  const safeTrashBytes = Number.isFinite(trashBytes) && trashBytes >= 0 ? trashBytes : 0;
+  const breakdown = await computeDriveFileBreakdown(accessToken, safeTrashBytes);
+
   const safeDriveBytes = Number.isFinite(driveBytes) && driveBytes >= 0 ? driveBytes : null;
   const photosMailBytes =
     safeDriveBytes !== null ? Math.max(0, usageBytes - safeDriveBytes) : null;
@@ -471,10 +593,14 @@ export async function fetchDriveQuotaWithAccessToken(
     driveGb: safeDriveBytes !== null ? safeDriveBytes / BYTES_PER_GB : null,
     trashGb: Number.isFinite(trashBytes) && trashBytes >= 0 ? trashBytes / BYTES_PER_GB : null,
     photosMailGb: photosMailBytes !== null ? photosMailBytes / BYTES_PER_GB : null,
+    gmailGb: null,
+    photosGb: null,
     sheetsGb: breakdown ? breakdown.sheetsGb : null,
     docsGb: breakdown ? breakdown.docsGb : null,
+    slidesGb: breakdown ? breakdown.slidesGb : null,
     mediaGb: breakdown ? breakdown.mediaGb : null,
     otherGb: breakdown ? breakdown.otherGb : null,
+    otherItems: breakdown ? breakdown.otherItems : [],
     checkedIso: new Date().toISOString(),
   };
 }
@@ -569,10 +695,16 @@ export function buildInAppAccountCallbackUrl(
     if (payload.driveGb !== null) url.searchParams.set('driveGb', String(payload.driveGb));
     if (payload.trashGb !== null) url.searchParams.set('trashGb', String(payload.trashGb));
     if (payload.photosMailGb !== null) url.searchParams.set('photosMailGb', String(payload.photosMailGb));
+    if (payload.gmailGb !== null) url.searchParams.set('gmailGb', String(payload.gmailGb));
+    if (payload.photosGb !== null) url.searchParams.set('photosGb', String(payload.photosGb));
     if (payload.sheetsGb !== null) url.searchParams.set('sheetsGb', String(payload.sheetsGb));
     if (payload.docsGb !== null) url.searchParams.set('docsGb', String(payload.docsGb));
+    if (payload.slidesGb !== null) url.searchParams.set('slidesGb', String(payload.slidesGb));
     if (payload.mediaGb !== null) url.searchParams.set('mediaGb', String(payload.mediaGb));
     if (payload.otherGb !== null) url.searchParams.set('otherGb', String(payload.otherGb));
+    if (payload.otherItems && payload.otherItems.length > 0) {
+      url.searchParams.set('otherItems', JSON.stringify(payload.otherItems.slice(0, 8)));
+    }
     url.searchParams.set('checkedIso', payload.checkedIso);
   } else if (payload.message) {
     url.searchParams.set('message', payload.message);
@@ -609,6 +741,15 @@ function parseCallbackDeepLink(
   }
   const usedGb = Number(parsed.searchParams.get('usedGb') || 0);
   const limitGb = Number(parsed.searchParams.get('limitGb') || 15);
+  let otherItems: NamedStorageItem[] = [];
+  const rawOtherItems = parsed.searchParams.get('otherItems');
+  if (rawOtherItems) {
+    try {
+      otherItems = normalizeOtherItems(JSON.parse(rawOtherItems));
+    } catch {
+      otherItems = [];
+    }
+  }
 
   return {
     email,
@@ -619,10 +760,14 @@ function parseCallbackDeepLink(
     driveGb: parseOptionalParamNumber(parsed, 'driveGb'),
     trashGb: parseOptionalParamNumber(parsed, 'trashGb'),
     photosMailGb: parseOptionalParamNumber(parsed, 'photosMailGb'),
+    gmailGb: parseOptionalParamNumber(parsed, 'gmailGb'),
+    photosGb: parseOptionalParamNumber(parsed, 'photosGb'),
     sheetsGb: parseOptionalParamNumber(parsed, 'sheetsGb'),
     docsGb: parseOptionalParamNumber(parsed, 'docsGb'),
+    slidesGb: parseOptionalParamNumber(parsed, 'slidesGb'),
     mediaGb: parseOptionalParamNumber(parsed, 'mediaGb'),
     otherGb: parseOptionalParamNumber(parsed, 'otherGb'),
+    otherItems,
     checkedIso: parsed.searchParams.get('checkedIso') || new Date().toISOString(),
   };
 }
@@ -777,10 +922,14 @@ export async function fetchQuotaFromLiveFeedUrl(
     driveGb: parseOptionalNumber(data.driveGb),
     trashGb: parseOptionalNumber(data.trashGb),
     photosMailGb: parseOptionalNumber(data.photosMailGb),
+    gmailGb: parseOptionalNumber(data.gmailGb),
+    photosGb: parseOptionalNumber(data.photosGb),
     sheetsGb: parseOptionalNumber(data.sheetsGb),
     docsGb: parseOptionalNumber(data.docsGb),
+    slidesGb: parseOptionalNumber(data.slidesGb),
     mediaGb: parseOptionalNumber(data.mediaGb),
     otherGb: parseOptionalNumber(data.otherGb),
+    otherItems: normalizeOtherItems(data.otherItems),
     checkedIso: String(data.checkedIso || new Date().toISOString()),
   };
 }
@@ -799,24 +948,42 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
   var u = about.user || {};
   var used = Number(q.usage || 0), limit = Number(q.limit || 15 * gb);
   var drive = Number(q.usageInDrive || 0), trash = Number(q.usageInDriveTrash || 0);
-  var sheets = 0, docs = 0, media = 0, other = 0, pageToken = '';
-  for (var p = 0; p < 3; p++) {
+  var sheets = 0, docs = 0, slides = 0, media = 0, other = 0, buckets = {}, pageToken = '';
+  function addB(n, bytes) {
+    if (!bytes || bytes <= 0) return;
+    if (!buckets[n]) buckets[n] = { bytes: 0, count: 0 };
+    buckets[n].bytes += bytes; buckets[n].count += 1;
+  }
+  for (var p = 0; p < 5; p++) {
     var url = 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent('trashed = false') +
-      '&fields=' + encodeURIComponent('nextPageToken,files(mimeType,quotaBytesUsed,size)') +
+      '&fields=' + encodeURIComponent('nextPageToken,files(name,mimeType,quotaBytesUsed,size)') +
       '&pageSize=1000' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
     var res = JSON.parse(UrlFetchApp.fetch(url, { headers: headers }).getContentText());
     var files = res.files || [];
     for (var i = 0; i < files.length; i++) {
-      var f = files[i], b = Number(f.quotaBytesUsed || f.size || 0), m = String(f.mimeType || '').toLowerCase();
+      var f = files[i], b = Number(f.quotaBytesUsed || f.size || 0), m = String(f.mimeType || '').toLowerCase(), fn = String(f.name || ''), ln = fn.toLowerCase();
       if (b <= 0) continue;
-      if (m.indexOf('spreadsheet') !== -1 || m.indexOf('excel') !== -1) sheets += b;
-      else if (m.indexOf('document') !== -1 || m.indexOf('presentation') !== -1 || m.indexOf('form') !== -1) docs += b;
-      else if (m.indexOf('image/') === 0 || m.indexOf('video/') === 0) media += b;
-      else other += b;
+      if (m.indexOf('spreadsheet') !== -1 || m.indexOf('excel') !== -1 || m === 'text/csv') sheets += b;
+      else if (m === 'application/vnd.google-apps.document' || m.indexOf('wordprocessingml') !== -1 || m === 'application/msword') docs += b;
+      else if (m === 'application/vnd.google-apps.presentation' || m.indexOf('presentationml') !== -1 || m === 'application/vnd.ms-powerpoint') slides += b;
+      else if (m.indexOf('image/') === 0 || m.indexOf('video/') === 0) { media += b; other += b; addB(m.indexOf('video/') === 0 ? 'Drive Videos' : 'Drive Photos', b); }
+      else {
+        other += b;
+        if (m === 'application/pdf') addB('PDFs', b);
+        else if (m.indexOf('form') !== -1 || m.indexOf('drawing') !== -1) addB('Forms & Drawings', b);
+        else if (m.indexOf('zip') !== -1 || m.indexOf('archive') !== -1 || /\\.(zip|rar|7z)$/.test(ln)) addB('Archives (ZIP)', b);
+        else if (m.indexOf('audio/') === 0) addB('Audio', b);
+        else if (b >= 5 * 1024 * 1024 && fn) addB(fn.slice(0, 25), b);
+        else addB('Other Files', b);
+      }
     }
     pageToken = res.nextPageToken || '';
     if (!pageToken) break;
   }
+  if (trash > 0) addB('Drive Trash', trash);
+  var otherItems = Object.keys(buckets).map(function (k) {
+    return { name: k, gb: buckets[k].bytes / gb, count: buckets[k].count };
+  }).sort(function (a, b) { return b.gb - a.gb; }).slice(0, 8);
   return ContentService.createTextOutput(JSON.stringify({
     ok: true,
     email: String(u.emailAddress || '').toLowerCase(),
@@ -829,8 +996,10 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet() {
     photosMailGb: Math.max(0, used - drive) / gb,
     sheetsGb: sheets / gb,
     docsGb: docs / gb,
+    slidesGb: slides / gb,
     mediaGb: media / gb,
     otherGb: other / gb,
+    otherItems: otherItems,
     checkedIso: new Date().toISOString()
   })).setMimeType(ContentService.MimeType.JSON);
 }`;

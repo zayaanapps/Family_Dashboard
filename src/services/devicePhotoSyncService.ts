@@ -13,6 +13,7 @@ import {
 } from './sheetSyncService';
 import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {isNativeAndroidApk} from '../utils/platform';
+import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
 
 export interface DevicePhotoCandidate {
   mediaId: string;
@@ -141,10 +142,10 @@ function normalizeIntervalHours(val: unknown): 2 | 6 | 12 | 24 {
   return val === 2 || val === 6 || val === 12 || val === 24 ? val : 6;
 }
 
-export function loadDevicePhotoSyncSettings(): DevicePhotoSyncSettings {
+export function loadDevicePhotoSyncSettings(userEmail?: string | null): DevicePhotoSyncSettings {
   const defaults = createDefaultDevicePhotoSyncSettings();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY, STORAGE_KEY, userEmail);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<DevicePhotoSyncSettings>;
     return {
@@ -191,14 +192,17 @@ export function loadDevicePhotoSyncSettings(): DevicePhotoSyncSettings {
   }
 }
 
-export function saveDevicePhotoSyncSettings(settings: DevicePhotoSyncSettings): void {
+export function saveDevicePhotoSyncSettings(
+  settings: DevicePhotoSyncSettings,
+  userEmail?: string | null,
+): void {
   try {
     const trimmed: DevicePhotoSyncSettings = {
       ...settings,
       referencePhotoIds: settings.referencePhotoIds.slice(0, 6),
       processedMediaIds: settings.processedMediaIds.slice(-MAX_PROCESSED_IDS),
     };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+    writeUserScopedItem(STORAGE_KEY, JSON.stringify(trimmed), userEmail);
   } catch {
     // Ignore storage quota errors.
   }

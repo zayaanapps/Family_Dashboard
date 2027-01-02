@@ -597,11 +597,11 @@ export function MoreView({
       onClick: () => onOpenModule('shopping'),
     },
     {
-      id: 'accounts',
+      id: 'google',
       label: 'Google',
-      desc: 'In-app login, quota & 2-yr tracker',
+      desc: 'Gmail, Photos, Drive, Docs, Slides & quota',
       icon: HardDrive,
-      onClick: () => onOpenModule('accounts'),
+      onClick: () => onSelectTab('google'),
     },
     {
       id: 'announcements',

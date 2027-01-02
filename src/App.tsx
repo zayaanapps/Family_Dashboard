@@ -3,7 +3,6 @@ import {
   Calendar,
   Check,
   Cloud,
-  HardDrive,
   Images,
   LogOut,
   MapPin,
@@ -59,6 +58,10 @@ import {
   googleSignIn,
   googleSignOut,
 } from './services/googleAuth';
+import {
+  hydrateUserWorkspace,
+  syncUserWorkspacePatch,
+} from './services/userWorkspaceSyncService';
 import type {FamilyMember, NavTab, QuickModule} from './types';
 import {
   dispatchBackNavigation,
@@ -89,6 +92,7 @@ export default function App() {
     },
   });
   const googleAuth = useGoogleAuth();
+  const [userScopeVersion, setUserScopeVersion] = useState(0);
 
   const {
     state,
@@ -125,7 +129,7 @@ export default function App() {
     syncNow,
     addFamilyAccess,
     removeFamilyAccess,
-  } = useFamilyState(googleAuth.user?.email);
+  } = useFamilyState(googleAuth.user?.email, userScopeVersion);
 
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [driveSection, setDriveSection] = useState<'none' | 'drive' | 'gallery'>('none');
@@ -150,7 +154,34 @@ export default function App() {
   const [memberNoteDraft, setMemberNoteDraft] = useState('');
   const [authSessionVersion, setAuthSessionVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
-  const [adhanSettings, setAdhanSettings] = useState<AdhanAlarmSettings>(() => loadAdhanSettings());
+  const [adhanSettings, setAdhanSettings] = useState<AdhanAlarmSettings>(() =>
+    loadAdhanSettings(googleAuth.user?.email),
+  );
+
+  // Hydrate all per-user data (profile, Google vault, settings, session, personal state) on login/switch.
+  useEffect(() => {
+    const email = googleAuth.user?.email;
+    if (!email) {
+      setAdhanSettings(loadAdhanSettings(null));
+      return;
+    }
+    setAdhanSettings(loadAdhanSettings(email));
+    let active = true;
+    void hydrateUserWorkspace({
+      email,
+      displayName: googleAuth.user?.displayName,
+      photoURL: googleAuth.user?.photoURL,
+    }).then(({restoredAnything}) => {
+      if (!active) return;
+      setAdhanSettings(loadAdhanSettings(email));
+      if (restoredAnything) {
+        setUserScopeVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [googleAuth.user?.email, googleAuth.user?.displayName, googleAuth.user?.photoURL]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
@@ -161,7 +192,12 @@ export default function App() {
     const syncIfDue = () => {
       void runAutoUpdateIfDue()
         .then((updated) => {
-          if (updated) setAdhanSettings(updated);
+          if (updated) {
+            setAdhanSettings(updated);
+            if (googleAuth.user?.email) {
+              syncUserWorkspacePatch(googleAuth.user.email, {includeLocalSettings: true});
+            }
+          }
         })
         .catch(() => {});
     };
@@ -173,7 +209,7 @@ export default function App() {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, []);
+  }, [googleAuth.user?.email]);
 
   useEffect(() => {
     if (!isApk || googleAuth.isChecking) return;
@@ -354,8 +390,17 @@ export default function App() {
         }
       }
     }
+    setOpenModule(null);
     setDriveSection('none');
     setActiveTab(tab);
+  };
+
+  const handleOpenModule = (module: QuickModule) => {
+    if (module === 'accounts') {
+      handleSelectTab('google');
+      return;
+    }
+    setOpenModule(module);
   };
 
   const handleToggleTask = (taskId: string) => {
@@ -487,6 +532,8 @@ export default function App() {
               {activeTab === 'tasks' && (
                 <GoogleTasksView
                   state={state}
+                  userEmail={googleAuth.user?.email}
+                  workspaceVersion={userScopeVersion}
                   onToggleTask={handleToggleTask}
                   onAddTask={addTask}
                   onUpdateTask={updateTask}
@@ -514,11 +561,24 @@ export default function App() {
                   onDeleteEvent={deleteEvent}
                 />
               )}
+              {activeTab === 'google' && (
+                <GoogleAccountsView
+                  userEmail={googleAuth.user?.email}
+                  isOwner={isOwner}
+                  workspaceVersion={userScopeVersion}
+                  onBack={() => handleBackStep(false)}
+                  onAccountsChanged={(nextAccounts) =>
+                    syncUserWorkspacePatch(googleAuth.user?.email, {
+                      googleAccounts: nextAccounts,
+                    })
+                  }
+                />
+              )}
               {activeTab === 'more' && (
                 <MoreView
                   state={state}
                   onSelectTab={handleSelectTab}
-                  onOpenModule={setOpenModule}
+                  onOpenModule={handleOpenModule}
                   onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
                   appUpdate={appUpdate}
@@ -573,18 +633,15 @@ export default function App() {
         icon={<MoonStar className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
-        <AdhanAlarmView now={now} onSettingsChange={setAdhanSettings} />
-      </BottomSheet>
-
-      {/* Google Account Manager sheet */}
-      <BottomSheet
-        open={openModule === 'accounts'}
-        title="Google Account Manager"
-        subtitle="In-app login, storage quota & 2-year tracker"
-        icon={<HardDrive className="h-4 w-4" />}
-        onClose={() => setOpenModule(null)}
-      >
-        <GoogleAccountsView userEmail={googleAuth.user?.email} isOwner={isOwner} />
+        <AdhanAlarmView
+          now={now}
+          userEmail={googleAuth.user?.email}
+          workspaceVersion={userScopeVersion}
+          onSettingsChange={(nextSettings) => {
+            setAdhanSettings(nextSettings);
+            syncUserWorkspacePatch(googleAuth.user?.email, {includeLocalSettings: true});
+          }}
+        />
       </BottomSheet>
 
       {/* Cloud & Sync sheet */}
@@ -1092,6 +1149,7 @@ export default function App() {
           <ProfileDetailsForm
             signedInName={googleAuth.user?.displayName}
             signedInEmail={googleAuth.user?.email}
+            workspaceVersion={userScopeVersion}
           />
 
           <div className="border-t border-line-subtle pt-3">

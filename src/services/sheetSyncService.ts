@@ -220,10 +220,14 @@ export interface OwnerLiveDriveQuota {
   driveGb: number;
   trashGb: number;
   photosMailGb: number;
+  gmailGb?: number | null;
+  photosGb?: number | null;
   sheetsGb: number;
   docsGb: number;
+  slidesGb?: number | null;
   mediaGb: number;
   otherGb: number;
+  otherItems?: Array<{name: string; gb: number; count?: number}>;
   checkedAt: string;
   checkedIso: string;
 }
@@ -244,6 +248,54 @@ export async function fetchOwnerLiveDriveQuota(
     throw new SheetSyncError('Owner live quota payload was empty.');
   }
   return data.quota;
+}
+
+export interface RemoteUserWorkspacePayload {
+  email: string;
+  profile?: Record<string, unknown> | null;
+  googleAccounts?: ManagedGoogleAccount[] | null;
+  settings?: Record<string, unknown> | null;
+  session?: Record<string, unknown> | null;
+  state?: Partial<FamilyState> | null;
+  updatedAt?: string;
+}
+
+export async function fetchUserWorkspaceFromSheet(
+  userEmail: string,
+): Promise<RemoteUserWorkspacePayload | null> {
+  const clean = userEmail.trim().toLowerCase();
+  if (!clean) return null;
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    workspace?: RemoteUserWorkspacePayload | null;
+  }>({
+    action: 'user_workspace_get',
+    email: clean,
+  });
+  return data.workspace ?? null;
+}
+
+export async function saveUserWorkspaceToSheet(
+  userEmail: string,
+  payload: Partial<Omit<RemoteUserWorkspacePayload, 'email' | 'updatedAt'>>,
+): Promise<{savedAt: string}> {
+  const clean = userEmail.trim().toLowerCase();
+  if (!clean) {
+    throw new SheetSyncError('Sign in with Google first.');
+  }
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    savedAt?: string;
+  }>({
+    action: 'user_workspace_save',
+    email: clean,
+    ...payload,
+  });
+  return {savedAt: data.savedAt || new Date().toISOString()};
 }
 
 function fileToBase64(file: File): Promise<string> {

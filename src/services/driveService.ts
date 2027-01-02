@@ -6,6 +6,11 @@ import {
   getCachedThumbnailBlob,
   saveCachedThumbnailBlob,
 } from '../utils/imageCache';
+import {
+  readUserScopedItem,
+  removeUserScopedItem,
+  writeUserScopedItem,
+} from '../utils/userStorage';
 
 export const DEFAULT_DRIVE_FOLDER_ID = '1dY90BSO3f6pma6mN6-wQGjymOJieJU0m';
 export const APPS_SCRIPT_TOKEN = '__apps_script__';
@@ -477,9 +482,9 @@ export async function listPrivatePhotos(
   }));
 }
 
-export function loadSavedZayaanFolder(): {id: string; name: string} | null {
+export function loadSavedZayaanFolder(userEmail?: string | null): {id: string; name: string} | null {
   try {
-    const raw = window.localStorage.getItem(ZAYAAN_FOLDER_STORAGE_KEY);
+    const raw = readUserScopedItem(ZAYAAN_FOLDER_STORAGE_KEY, ZAYAAN_FOLDER_STORAGE_KEY, userEmail);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as {id?: unknown; name?: unknown};
     if (typeof parsed.id === 'string' && parsed.id.trim()) {
@@ -494,17 +499,17 @@ export function loadSavedZayaanFolder(): {id: string; name: string} | null {
   }
 }
 
-export function saveZayaanFolder(folder: {id: string; name: string}): void {
+export function saveZayaanFolder(folder: {id: string; name: string}, userEmail?: string | null): void {
   try {
-    window.localStorage.setItem(ZAYAAN_FOLDER_STORAGE_KEY, JSON.stringify(folder));
+    writeUserScopedItem(ZAYAAN_FOLDER_STORAGE_KEY, JSON.stringify(folder), userEmail);
   } catch {
     // Ignore storage quota errors.
   }
 }
 
-export function clearSavedZayaanFolder(): void {
+export function clearSavedZayaanFolder(userEmail?: string | null): void {
   try {
-    window.localStorage.removeItem(ZAYAAN_FOLDER_STORAGE_KEY);
+    removeUserScopedItem(ZAYAAN_FOLDER_STORAGE_KEY, userEmail);
   } catch {
     // Ignore.
   }

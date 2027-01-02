@@ -1,4 +1,4 @@
-export type NavTab = 'home' | 'family' | 'tasks' | 'notes' | 'calendar' | 'more';
+export type NavTab = 'home' | 'family' | 'tasks' | 'notes' | 'calendar' | 'google' | 'more';
 
 export type QuickModule =
   | 'prayer'
@@ -135,6 +135,12 @@ export interface ActivityItem {
   module: QuickModule;
 }
 
+export interface NamedStorageItem {
+  name: string;
+  gb: number;
+  count?: number;
+}
+
 export interface ManagedGoogleAccount {
   id: string;
   email: string;
@@ -148,10 +154,14 @@ export interface ManagedGoogleAccount {
   storageDriveGb?: number | null;
   storageTrashGb?: number | null;
   storagePhotosMailGb?: number | null;
+  storageGmailGb?: number | null;
+  storagePhotosGb?: number | null;
   storageSheetsGb?: number | null;
   storageDocsGb?: number | null;
+  storageSlidesGb?: number | null;
   storageMediaGb?: number | null;
   storageOtherGb?: number | null;
+  storageOtherItems?: NamedStorageItem[];
   storageCheckedAt: string | null;
   storageCheckedIso?: string | null;
   liveFeedUrl?: string;

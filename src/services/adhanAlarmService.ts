@@ -1,3 +1,5 @@
+import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
+
 export interface AdhanTrack {
   id: string;
   label: string;
@@ -109,10 +111,10 @@ export function createDefaultAdhanSettings(): AdhanAlarmSettings {
   };
 }
 
-export function loadAdhanSettings(): AdhanAlarmSettings {
+export function loadAdhanSettings(userEmail?: string | null): AdhanAlarmSettings {
   const defaults = createDefaultAdhanSettings();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY, STORAGE_KEY, userEmail);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<AdhanAlarmSettings>;
     const savedMap = new Map(
@@ -164,9 +166,9 @@ export function loadAdhanSettings(): AdhanAlarmSettings {
   }
 }
 
-export function saveAdhanSettings(settings: AdhanAlarmSettings): void {
+export function saveAdhanSettings(settings: AdhanAlarmSettings, userEmail?: string | null): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    writeUserScopedItem(STORAGE_KEY, JSON.stringify(settings), userEmail);
   } catch {
     // Ignore storage quota errors.
   }

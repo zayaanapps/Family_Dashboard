@@ -44,14 +44,27 @@ var SHEET_SCHEMAS = {
     'storageDriveGb',
     'storageTrashGb',
     'storagePhotosMailGb',
+    'storageGmailGb',
+    'storagePhotosGb',
     'storageSheetsGb',
     'storageDocsGb',
+    'storageSlidesGb',
     'storageMediaGb',
     'storageOtherGb',
+    'storageOtherItemsJson',
     'storageCheckedAt',
     'storageCheckedIso',
     'liveFeedUrl',
     'notes',
+    'updatedAt',
+  ],
+  UserWorkspaces: [
+    'email',
+    'profileJson',
+    'googleAccountsJson',
+    'settingsJson',
+    'sessionJson',
+    'stateJson',
     'updatedAt',
   ],
   Settings: ['key', 'value', 'updatedAt'],
@@ -146,6 +159,14 @@ function doGet(e) {
       return jsonOut(handleGetOwnerLiveQuota());
     }
 
+    if (action === 'user_workspace_get') {
+      var wsEmail = normalizeEmail(params.email);
+      if (!wsEmail || wsEmail.indexOf('@') === -1) {
+        return jsonOut({ok: false, code: 'AUTH_REQUIRED', error: 'Sign in with Google first.'});
+      }
+      return jsonOut(handleGetUserWorkspace(wsEmail));
+    }
+
     if (action === 'meta') {
       var metaId = String(params.folderId || ROOT_FOLDER_ID).trim();
       if (!isFolderInsideRoot(metaId)) {
@@ -191,6 +212,14 @@ function doPost(e) {
 
     if (!email || email.indexOf('@') === -1) {
       return jsonOut({ok: false, code: 'AUTH_REQUIRED', error: 'Sign in with Google first.'});
+    }
+
+    if (action === 'user_workspace_get') {
+      return jsonOut(handleGetUserWorkspace(email));
+    }
+
+    if (action === 'user_workspace_save') {
+      return jsonOut(handleSaveUserWorkspace(email, body));
     }
 
     var isZayaanGalleryUpload =
@@ -833,6 +862,13 @@ function readGoogleAccountsFromSheet(ss) {
         if (Array.isArray(parsedTags)) tags = parsedTags;
       }
     } catch (e) {}
+    var otherItems = [];
+    try {
+      if (r.storageOtherItemsJson) {
+        var parsedItems = JSON.parse(String(r.storageOtherItemsJson));
+        if (Array.isArray(parsedItems)) otherItems = parsedItems;
+      }
+    } catch (e2) {}
     var usedGb = parseOptionalGb(r.storageUsedGb);
     var limitGbRaw = parseOptionalGb(r.storageLimitGb);
     var driveGb = parseOptionalGb(r.storageDriveGb);
@@ -850,10 +886,14 @@ function readGoogleAccountsFromSheet(ss) {
       storageDriveGb: driveGb,
       storageTrashGb: trashGb,
       storagePhotosMailGb: parseOptionalGb(r.storagePhotosMailGb),
+      storageGmailGb: parseOptionalGb(r.storageGmailGb),
+      storagePhotosGb: parseOptionalGb(r.storagePhotosGb),
       storageSheetsGb: parseOptionalGb(r.storageSheetsGb),
       storageDocsGb: parseOptionalGb(r.storageDocsGb),
+      storageSlidesGb: parseOptionalGb(r.storageSlidesGb),
       storageMediaGb: parseOptionalGb(r.storageMediaGb),
       storageOtherGb: parseOptionalGb(r.storageOtherGb),
+      storageOtherItems: otherItems,
       storageCheckedAt: String(r.storageCheckedAt || '') || null,
       storageCheckedIso: String(r.storageCheckedIso || '') || null,
       liveFeedUrl: String(r.liveFeedUrl || ''),
@@ -902,17 +942,28 @@ function handleGetOwnerLiveQuota() {
 
   var sheetsBytes = 0;
   var docsBytes = 0;
+  var slidesBytes = 0;
   var mediaBytes = 0;
-  var otherBytes = 0;
+  var otherTotalBytes = 0;
+  var otherBuckets = {};
+
+  function addBucket_(label, bytes) {
+    if (!bytes || bytes <= 0) return;
+    if (!otherBuckets[label]) {
+      otherBuckets[label] = {bytes: 0, count: 0};
+    }
+    otherBuckets[label].bytes += bytes;
+    otherBuckets[label].count += 1;
+  }
 
   try {
     var pageToken = '';
-    for (var page = 0; page < 3; page++) {
+    for (var page = 0; page < 5; page++) {
       var listUrl =
         'https://www.googleapis.com/drive/v3/files?q=' +
         encodeURIComponent('trashed = false') +
         '&fields=' +
-        encodeURIComponent('nextPageToken,files(mimeType,quotaBytesUsed,size)') +
+        encodeURIComponent('nextPageToken,files(name,mimeType,quotaBytesUsed,size)') +
         '&pageSize=1000' +
         (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
       var filesRes = UrlFetchApp.fetch(listUrl, {
@@ -930,26 +981,84 @@ function handleGetOwnerLiveQuota() {
         var b = isFinite(qBytes) && qBytes > 0 ? qBytes : isFinite(sBytes) && sBytes > 0 ? sBytes : 0;
         if (b <= 0) continue;
         var mime = String(f.mimeType || '').toLowerCase();
-        if (mime.indexOf('spreadsheet') !== -1 || mime === 'application/vnd.ms-excel') {
+        var fName = String(f.name || '').trim();
+        var lowerName = fName.toLowerCase();
+        if (
+          mime.indexOf('spreadsheet') !== -1 ||
+          mime === 'application/vnd.ms-excel' ||
+          mime === 'text/csv' ||
+          /\.(xlsx|xls|csv)$/i.test(lowerName)
+        ) {
           sheetsBytes += b;
         } else if (
           mime === 'application/vnd.google-apps.document' ||
-          mime === 'application/vnd.google-apps.presentation' ||
-          mime === 'application/vnd.google-apps.form' ||
-          mime === 'application/vnd.google-apps.drawing' ||
-          mime.indexOf('wordprocessingml') !== -1
+          mime.indexOf('wordprocessingml') !== -1 ||
+          mime === 'application/msword' ||
+          /\.(docx|doc)$/i.test(lowerName)
         ) {
           docsBytes += b;
+        } else if (
+          mime === 'application/vnd.google-apps.presentation' ||
+          mime.indexOf('presentationml') !== -1 ||
+          mime === 'application/vnd.ms-powerpoint' ||
+          /\.(pptx|ppt)$/i.test(lowerName)
+        ) {
+          slidesBytes += b;
         } else if (mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0) {
           mediaBytes += b;
+          otherTotalBytes += b;
+          addBucket_(mime.indexOf('video/') === 0 ? 'Drive Videos' : 'Drive Photos', b);
         } else {
-          otherBytes += b;
+          otherTotalBytes += b;
+          if (mime === 'application/pdf' || /\.pdf$/i.test(lowerName)) {
+            addBucket_('PDFs', b);
+          } else if (
+            mime === 'application/vnd.google-apps.form' ||
+            mime === 'application/vnd.google-apps.drawing' ||
+            mime === 'application/vnd.google-apps.site' ||
+            mime === 'application/vnd.google-apps.script' ||
+            mime === 'application/vnd.google-apps.jam'
+          ) {
+            addBucket_('Forms & Drawings', b);
+          } else if (
+            mime.indexOf('zip') !== -1 ||
+            mime.indexOf('compressed') !== -1 ||
+            mime.indexOf('archive') !== -1 ||
+            mime.indexOf('tar') !== -1 ||
+            /\.(zip|rar|7z|tar|gz)$/i.test(lowerName)
+          ) {
+            addBucket_('Archives (ZIP)', b);
+          } else if (mime.indexOf('audio/') === 0) {
+            addBucket_('Audio', b);
+          } else if (/\.apk$/i.test(lowerName)) {
+            addBucket_('Android APKs', b);
+          } else if (b >= 5 * 1024 * 1024 && fName) {
+            addBucket_(fName.length > 26 ? fName.slice(0, 25) + '…' : fName, b);
+          } else {
+            addBucket_('Other Files', b);
+          }
         }
       }
       pageToken = filesData.nextPageToken ? String(filesData.nextPageToken) : '';
       if (!pageToken) break;
     }
   } catch (ignoreFilesErr) {}
+
+  if (trashBytes > 0) {
+    addBucket_('Drive Trash', trashBytes);
+  }
+
+  var otherItems = Object.keys(otherBuckets)
+    .map(function (k) {
+      return {
+        name: k,
+        gb: otherBuckets[k].bytes / bytesPerGb,
+        count: otherBuckets[k].count,
+      };
+    })
+    .filter(function (x) { return x.gb > 0; })
+    .sort(function (a, b) { return b.gb - a.gb; })
+    .slice(0, 8);
 
   var now = new Date();
   var nowIso = now.toISOString();
@@ -965,10 +1074,14 @@ function handleGetOwnerLiveQuota() {
     driveGb: Math.max(0, driveBytes / bytesPerGb),
     trashGb: Math.max(0, trashBytes / bytesPerGb),
     photosMailGb: Math.max(0, photosMailBytes / bytesPerGb),
+    gmailGb: null,
+    photosGb: null,
     sheetsGb: Math.max(0, sheetsBytes / bytesPerGb),
     docsGb: Math.max(0, docsBytes / bytesPerGb),
+    slidesGb: Math.max(0, slidesBytes / bytesPerGb),
     mediaGb: Math.max(0, mediaBytes / bytesPerGb),
-    otherGb: Math.max(0, otherBytes / bytesPerGb),
+    otherGb: Math.max(0, otherTotalBytes / bytesPerGb),
+    otherItems: otherItems,
     checkedAt: todayDate,
     checkedIso: nowIso,
   };
@@ -991,6 +1104,7 @@ function handleSaveGoogleAccounts(rawAccounts) {
       .filter(function (a) { return a && normalizeEmail(a.email); })
       .map(function (a) {
         var tags = Array.isArray(a.tags) ? a.tags : [];
+        var otherItems = Array.isArray(a.storageOtherItems) ? a.storageOtherItems : [];
         return {
           id: String(a.id || ''),
           email: normalizeEmail(a.email),
@@ -1004,10 +1118,14 @@ function handleSaveGoogleAccounts(rawAccounts) {
           storageDriveGb: a.storageDriveGb !== null && typeof a.storageDriveGb === 'number' && isFinite(a.storageDriveGb) ? a.storageDriveGb : '',
           storageTrashGb: a.storageTrashGb !== null && typeof a.storageTrashGb === 'number' && isFinite(a.storageTrashGb) ? a.storageTrashGb : '',
           storagePhotosMailGb: a.storagePhotosMailGb !== null && typeof a.storagePhotosMailGb === 'number' && isFinite(a.storagePhotosMailGb) ? a.storagePhotosMailGb : '',
+          storageGmailGb: a.storageGmailGb !== null && typeof a.storageGmailGb === 'number' && isFinite(a.storageGmailGb) ? a.storageGmailGb : '',
+          storagePhotosGb: a.storagePhotosGb !== null && typeof a.storagePhotosGb === 'number' && isFinite(a.storagePhotosGb) ? a.storagePhotosGb : '',
           storageSheetsGb: a.storageSheetsGb !== null && typeof a.storageSheetsGb === 'number' && isFinite(a.storageSheetsGb) ? a.storageSheetsGb : '',
           storageDocsGb: a.storageDocsGb !== null && typeof a.storageDocsGb === 'number' && isFinite(a.storageDocsGb) ? a.storageDocsGb : '',
+          storageSlidesGb: a.storageSlidesGb !== null && typeof a.storageSlidesGb === 'number' && isFinite(a.storageSlidesGb) ? a.storageSlidesGb : '',
           storageMediaGb: a.storageMediaGb !== null && typeof a.storageMediaGb === 'number' && isFinite(a.storageMediaGb) ? a.storageMediaGb : '',
           storageOtherGb: a.storageOtherGb !== null && typeof a.storageOtherGb === 'number' && isFinite(a.storageOtherGb) ? a.storageOtherGb : '',
+          storageOtherItemsJson: otherItems.length > 0 ? JSON.stringify(otherItems) : '',
           storageCheckedAt: String(a.storageCheckedAt || ''),
           storageCheckedIso: String(a.storageCheckedIso || ''),
           liveFeedUrl: String(a.liveFeedUrl || ''),
@@ -1022,6 +1140,106 @@ function handleSaveGoogleAccounts(rawAccounts) {
       sheetId: ss.getId(),
       sheetUrl: ss.getUrl(),
       accounts: readGoogleAccountsFromSheet(ss),
+      savedAt: nowIso,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function parseJsonObjectSafe_(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(String(raw));
+  } catch (e) {
+    return null;
+  }
+}
+
+function handleGetUserWorkspace(email) {
+  var target = normalizeEmail(email);
+  var ss = getOrCreateSyncSpreadsheet();
+  var sheet = ensureSheetTab(ss, 'UserWorkspaces');
+  var rows = readObjects(sheet);
+  for (var i = 0; i < rows.length; i++) {
+    if (normalizeEmail(rows[i].email) === target) {
+      return {
+        ok: true,
+        email: target,
+        sheetUrl: ss.getUrl(),
+        workspace: {
+          email: target,
+          profile: parseJsonObjectSafe_(rows[i].profileJson),
+          googleAccounts: parseJsonObjectSafe_(rows[i].googleAccountsJson),
+          settings: parseJsonObjectSafe_(rows[i].settingsJson),
+          session: parseJsonObjectSafe_(rows[i].sessionJson),
+          state: parseJsonObjectSafe_(rows[i].stateJson),
+          updatedAt: String(rows[i].updatedAt || ''),
+        },
+      };
+    }
+  }
+  return {
+    ok: true,
+    email: target,
+    sheetUrl: ss.getUrl(),
+    workspace: null,
+  };
+}
+
+function handleSaveUserWorkspace(email, body) {
+  var target = normalizeEmail(email);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = getOrCreateSyncSpreadsheet();
+    var sheet = ensureSheetTab(ss, 'UserWorkspaces');
+    var rows = readObjects(sheet);
+    var nowIso = new Date().toISOString();
+
+    var existingRow = null;
+    var nextRows = [];
+    for (var i = 0; i < rows.length; i++) {
+      if (normalizeEmail(rows[i].email) === target) {
+        existingRow = rows[i];
+      } else {
+        nextRows.push(rows[i]);
+      }
+    }
+
+    var mergedRow = {
+      email: target,
+      profileJson:
+        body.profile !== undefined
+          ? JSON.stringify(body.profile)
+          : String((existingRow && existingRow.profileJson) || ''),
+      googleAccountsJson:
+        body.googleAccounts !== undefined
+          ? JSON.stringify(body.googleAccounts)
+          : String((existingRow && existingRow.googleAccountsJson) || ''),
+      settingsJson:
+        body.settings !== undefined
+          ? JSON.stringify(body.settings)
+          : String((existingRow && existingRow.settingsJson) || ''),
+      sessionJson:
+        body.session !== undefined
+          ? JSON.stringify(body.session)
+          : String((existingRow && existingRow.sessionJson) || ''),
+      stateJson:
+        body.state !== undefined
+          ? JSON.stringify(body.state)
+          : String((existingRow && existingRow.stateJson) || ''),
+      updatedAt: nowIso,
+    };
+
+    nextRows.push(mergedRow);
+    writeObjects(sheet, SHEET_SCHEMAS.UserWorkspaces, nextRows);
+
+    return {
+      ok: true,
+      email: target,
+      sheetUrl: ss.getUrl(),
       savedAt: nowIso,
     };
   } finally {

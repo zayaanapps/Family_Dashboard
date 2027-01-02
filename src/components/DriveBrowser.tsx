@@ -76,6 +76,8 @@ import {
 } from '../utils/fileActions';
 import {deleteCachedThumbnail} from '../utils/imageCache';
 import {isNativeAndroidApk} from '../utils/platform';
+import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
+import {syncUserWorkspacePatch} from '../services/userWorkspaceSyncService';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
 
@@ -109,9 +111,9 @@ interface ActionNoticeState {
 
 const VIEW_MODE_KEY = 'family_drive_view_mode';
 
-function loadViewMode(): ViewMode {
+function loadViewMode(userEmail?: string | null): ViewMode {
   try {
-    const raw = window.localStorage.getItem(VIEW_MODE_KEY);
+    const raw = readUserScopedItem(VIEW_MODE_KEY, VIEW_MODE_KEY, userEmail);
     return raw === 'list' ? 'list' : 'grid';
   } catch {
     return 'grid';
@@ -292,7 +294,7 @@ export function DriveBrowser({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
-  const [viewMode, setViewMode] = useState<ViewMode>(loadViewMode);
+  const [viewMode, setViewMode] = useState<ViewMode>(() => loadViewMode(userEmail));
   const [sortMode, setSortMode] = useState<SortMode>('name');
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [printingId, setPrintingId] = useState<string | null>(null);
@@ -329,10 +331,15 @@ export function DriveBrowser({
     return `Moved to Private (${OWNER_EMAIL} only).`;
   };
 
+  useEffect(() => {
+    setViewMode(loadViewMode(userEmail));
+  }, [userEmail]);
+
   const handleChangeView = (mode: ViewMode) => {
     setViewMode(mode);
     try {
-      window.localStorage.setItem(VIEW_MODE_KEY, mode);
+      writeUserScopedItem(VIEW_MODE_KEY, mode, userEmail);
+      syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
     } catch {
       // Ignore.
     }

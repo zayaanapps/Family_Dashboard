@@ -1,12 +1,16 @@
 import {getApp, getApps, initializeApp} from 'firebase/app';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   type User,
 } from 'firebase/auth';
 import {familyFirebaseConfig} from '../config/firebase';
+import {isNativeAndroidApk} from '../utils/platform';
+import {recordUserSessionRecord, setActiveUserEmail} from '../utils/userStorage';
 
 // Standard Google Sign-In (profile & email only — unrestricted for all Google users; Drive loads via Apps Script).
 
@@ -82,7 +86,19 @@ function notifyListeners() {
   }
 }
 
-function setAuthSnapshot(next: GoogleAuthSnapshot) {
+function setAuthSnapshot(next: GoogleAuthSnapshot, isFreshLogin = false) {
+  if (next.user?.email) {
+    setActiveUserEmail(next.user.email);
+    recordUserSessionRecord({
+      email: next.user.email,
+      displayName: next.user.displayName,
+      photoURL: next.user.photoURL,
+      platform: isNativeAndroidApk() ? 'apk' : 'web',
+      isFreshLogin,
+    });
+  } else if (!next.isChecking) {
+    setActiveUserEmail(null);
+  }
   authSnapshot = next;
   notifyListeners();
 }
@@ -128,6 +144,8 @@ function ensureRuntimeInitialized() {
     void restore();
     return;
   }
+
+  void setPersistence(auth, browserLocalPersistence).catch(() => {});
 
   onAuthStateChanged(auth, (user: User | null) => {
     if (user) {
@@ -188,11 +206,14 @@ export async function googleSignIn(): Promise<{
         photoURL: res.photoUrl || null,
       };
       const accessToken = res.accessToken || null;
-      setAuthSnapshot({
-        isChecking: false,
-        user,
-        token: accessToken,
-      });
+      setAuthSnapshot(
+        {
+          isChecking: false,
+          user,
+          token: accessToken,
+        },
+        true,
+      );
       return {
         user,
         accessToken,
@@ -204,15 +225,19 @@ export async function googleSignIn(): Promise<{
 
   try {
     isSigningIn = true;
+    await setPersistence(auth, browserLocalPersistence).catch(() => {});
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     const user = toProfileFromUser(result.user);
     const accessToken = credential?.accessToken || null;
-    setAuthSnapshot({
-      isChecking: false,
-      user,
-      token: accessToken,
-    });
+    setAuthSnapshot(
+      {
+        isChecking: false,
+        user,
+        token: accessToken,
+      },
+      true,
+    );
     return {
       user,
       accessToken,

@@ -35,6 +35,7 @@ import {
   type DevicePhotoCandidate,
   type DevicePhotoSyncSettings,
 } from '../services/devicePhotoSyncService';
+import {syncUserWorkspacePatch} from '../services/userWorkspaceSyncService';
 import {isNativeAndroidApk} from '../utils/platform';
 
 interface DevicePhotoSyncPanelProps {
@@ -120,8 +121,11 @@ export function DevicePhotoSyncPanel({
 }: DevicePhotoSyncPanelProps) {
   const isApk = isNativeAndroidApk();
   const [settings, setSettings] = useState<DevicePhotoSyncSettings>(() =>
-    loadDevicePhotoSyncSettings(),
+    loadDevicePhotoSyncSettings(userEmail),
   );
+  useEffect(() => {
+    setSettings(loadDevicePhotoSyncSettings(userEmail));
+  }, [userEmail]);
   const [photoPermGranted, setPhotoPermGranted] = useState<boolean>(!isApk);
   const [showRefPicker, setShowRefPicker] = useState(false);
   const [isBuildingRefs, setIsBuildingRefs] = useState(false);
@@ -425,7 +429,8 @@ export function DevicePhotoSyncPanel({
   ) => {
     setSettings((prev) => {
       const next = {...prev, [key]: !prev[key]};
-      saveDevicePhotoSyncSettings(next);
+      saveDevicePhotoSyncSettings(next, userEmail);
+      syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
       return next;
     });
     window.setTimeout(() => {
@@ -438,7 +443,8 @@ export function DevicePhotoSyncPanel({
   const handleIntervalChange = (hours: 2 | 6 | 12 | 24) => {
     setSettings((prev) => {
       const next = {...prev, backgroundIntervalHours: hours};
-      saveDevicePhotoSyncSettings(next);
+      saveDevicePhotoSyncSettings(next, userEmail);
+      syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
       return next;
     });
     window.setTimeout(() => {

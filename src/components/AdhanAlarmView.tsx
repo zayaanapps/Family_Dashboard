@@ -48,12 +48,22 @@ import {isNativeAndroidApk} from '../utils/platform';
 
 interface AdhanAlarmViewProps {
   now?: Date;
+  userEmail?: string | null;
+  workspaceVersion?: number;
   onSettingsChange?: (settings: AdhanAlarmSettings) => void;
 }
 
-export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
+export function AdhanAlarmView({
+  now,
+  userEmail,
+  workspaceVersion = 0,
+  onSettingsChange,
+}: AdhanAlarmViewProps) {
   const isApk = isNativeAndroidApk();
-  const [settings, setSettings] = useState<AdhanAlarmSettings>(() => loadAdhanSettings());
+  const [settings, setSettings] = useState<AdhanAlarmSettings>(() => loadAdhanSettings(userEmail));
+  useEffect(() => {
+    setSettings(loadAdhanSettings(userEmail));
+  }, [userEmail, workspaceVersion]);
   const [editingId, setEditingId] = useState<AdhanAlarmItem['id'] | null>(null);
   const [isFetching, setIsFetching] = useState(false);
   const [playingKind, setPlayingKind] = useState<'adhan' | 'namaz' | null>(null);
@@ -192,7 +202,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
     statusMessage?: string,
   ) => {
     setSettings(next);
-    saveAdhanSettings(next);
+    saveAdhanSettings(next, userEmail);
     onSettingsChange?.(next);
     try {
       const result = await syncNativeAdhanAlarms(next);
@@ -436,7 +446,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
               onChange={(e) => {
                 const next = {...settings, city: e.target.value};
                 setSettings(next);
-                saveAdhanSettings(next);
+                saveAdhanSettings(next, userEmail);
                 onSettingsChange?.(next);
               }}
               className="h-9 w-full rounded-xl border border-line bg-surface pl-8 pr-6 text-xs font-semibold text-ink focus:border-accent focus:outline-none cursor-pointer"
@@ -901,7 +911,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
           setIsSaving(true);
           setEditingId(null);
           setNotice(null);
-          saveAdhanSettings(settings);
+          saveAdhanSettings(settings, userEmail);
           onSettingsChange?.(settings);
           void syncNativeAdhanAlarms(settings)
             .then((result) => {

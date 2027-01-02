@@ -7,6 +7,7 @@ import {
   saveSyncedSheetData,
   SheetSyncError,
 } from '../services/sheetSyncService';
+import {syncUserWorkspacePatch} from '../services/userWorkspaceSyncService';
 import type {
   AllowedUser,
   Announcement,
@@ -21,6 +22,7 @@ import type {
 } from '../types';
 import {checkAndSendFamilyReminders} from '../utils/apkReminders';
 import {setActiveAppsScriptEmail} from '../utils/appsScriptConfig';
+import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
 
 const STORAGE_KEY = 'family_life_dashboard_v3';
 
@@ -33,12 +35,12 @@ export type CloudSyncStatus =
   | 'needs_auth'
   | 'error';
 
-function loadInitialState(): FamilyState {
+function loadInitialState(userEmail?: string | null): FamilyState {
   if (typeof window === 'undefined') {
     return createEmptyFamilyState();
   }
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = readUserScopedItem(STORAGE_KEY, STORAGE_KEY, userEmail);
     if (!raw) return createEmptyFamilyState();
     const parsed = JSON.parse(raw) as Partial<FamilyState>;
     if (
@@ -125,9 +127,9 @@ function hasAnyUserData(s: FamilyState): boolean {
   );
 }
 
-export function useFamilyState(userEmail?: string | null) {
+export function useFamilyState(userEmail?: string | null, workspaceVersion = 0) {
   const normalizedEmail = (userEmail || '').trim().toLowerCase();
-  const [state, setState] = useState<FamilyState>(loadInitialState);
+  const [state, setState] = useState<FamilyState>(() => loadInitialState(normalizedEmail));
 
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>(
     normalizedEmail ? 'idle' : 'signed_out',
@@ -139,15 +141,35 @@ export function useFamilyState(userEmail?: string | null) {
   const [allowedUsers, setAllowedUsers] = useState<AllowedUser[]>([]);
 
   const stateRef = useRef(state);
+  const activeScopeRef = useRef<string>(normalizedEmail);
   const hydratedEmailRef = useRef<string | null>(null);
   const dirtyVersionRef = useRef(0);
   const syncedVersionRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
 
+  // When the signed-in user changes (or workspace finishes hydrating), reload that user's scoped state cleanly.
+  useEffect(() => {
+    if (activeScopeRef.current !== normalizedEmail || workspaceVersion > 0) {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (activeScopeRef.current !== normalizedEmail) {
+        dirtyVersionRef.current = 0;
+        syncedVersionRef.current = 0;
+        hydratedEmailRef.current = null;
+      }
+      activeScopeRef.current = normalizedEmail;
+      const scoped = loadInitialState(normalizedEmail);
+      stateRef.current = scoped;
+      setState(scoped);
+    }
+  }, [normalizedEmail, workspaceVersion]);
+
   useEffect(() => {
     stateRef.current = state;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      writeUserScopedItem(STORAGE_KEY, JSON.stringify(state), activeScopeRef.current);
     } catch {
       // Ignore storage quota errors in restricted browsing contexts.
     }
@@ -195,7 +217,9 @@ export function useFamilyState(userEmail?: string | null) {
   );
 
   const scheduleCloudSave = useCallback(() => {
-    if (!normalizedEmail || hydratedEmailRef.current !== normalizedEmail) return;
+    if (!normalizedEmail) return;
+    syncUserWorkspacePatch(normalizedEmail, {state: stateRef.current});
+    if (hydratedEmailRef.current !== normalizedEmail) return;
     dirtyVersionRef.current += 1;
     const version = dirtyVersionRef.current;
     if (saveTimerRef.current !== null) {
