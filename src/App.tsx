@@ -7,12 +7,12 @@ import {
   Images,
   LogOut,
   MapPin,
-  Megaphone,
   MoonStar,
   Plus,
   ShieldAlert,
   ShieldCheck,
   ShoppingBasket,
+  StickyNote,
   Trash2,
   User,
 } from 'lucide-react';
@@ -29,6 +29,7 @@ import {ApprovalsCard, CloudSyncCard} from './components/CloudSyncCard';
 import {DriveBrowser} from './components/DriveBrowser';
 import {ExitConfirmSheet} from './components/ExitConfirmSheet';
 import {GoogleAccountsView} from './components/GoogleAccountsView';
+import {GoogleKeepNotesView} from './components/GoogleKeepNotesView';
 import {GoogleSignInButton} from './components/GoogleSignInButton';
 import {GoogleTasksView} from './components/GoogleTasksView';
 import {HomeDashboard} from './components/HomeDashboard';
@@ -107,6 +108,7 @@ export default function App() {
     addEvent,
     deleteEvent,
     addAnnouncement,
+    updateAnnouncement,
     deleteAnnouncement,
     addMilestone,
     toggleMilestone,
@@ -145,8 +147,6 @@ export default function App() {
   const [eventDate, setEventDate] = useState(() => todayIso(new Date()));
   const [eventTime, setEventTime] = useState('18:00');
   const [eventLocation, setEventLocation] = useState('');
-  const [noteTitle, setNoteTitle] = useState('');
-  const [noteBody, setNoteBody] = useState('');
   const [memberNoteDraft, setMemberNoteDraft] = useState('');
   const [authSessionVersion, setAuthSessionVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
@@ -313,7 +313,6 @@ export default function App() {
   const activeMember =
     state.members.find((m) => m.id === state.activeMemberId) ?? state.members[0];
   const pendingCount = state.tasks.filter((t) => !t.completed).length;
-  const memberMap = new Map(state.members.map((m) => [m.id, m]));
   const nextPrayer = getNextPrayerFromAlarms(adhanSettings.alarms, now);
 
   const handleShoppingSubmit = (e: FormEvent) => {
@@ -336,14 +335,6 @@ export default function App() {
     });
     setEventTitle('');
     setEventLocation('');
-  };
-
-  const handleNoteSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!noteTitle.trim() && !noteBody.trim()) return;
-    addAnnouncement(noteTitle, noteBody);
-    setNoteTitle('');
-    setNoteBody('');
   };
 
   const handleMemberNoteSubmit = (e: FormEvent) => {
@@ -505,6 +496,14 @@ export default function App() {
                   onDeleteSubtask={deleteTaskSubtask}
                   onDeleteTask={deleteTask}
                   onClearCompleted={clearCompletedTasks}
+                />
+              )}
+              {activeTab === 'notes' && (
+                <GoogleKeepNotesView
+                  state={state}
+                  onAddNote={addAnnouncement}
+                  onUpdateNote={updateAnnouncement}
+                  onDeleteNote={deleteAnnouncement}
                 />
               )}
               {activeTab === 'calendar' && (
@@ -849,77 +848,21 @@ export default function App() {
         )}
       </BottomSheet>
 
-      {/* Family Notes / Announcements sheet with create & delete */}
+      {/* Notes sheet fallback (Google Keep view) */}
       <BottomSheet
         open={openModule === 'announcements'}
-        title="Family Notes"
-        subtitle={`${state.announcements.length} saved notes`}
-        icon={<Megaphone className="h-4 w-4" />}
+        title="Notes"
+        subtitle="Keep-style notes & checklists"
+        icon={<StickyNote className="h-4 w-4" />}
+        iconTone="warm"
         onClose={() => setOpenModule(null)}
       >
-        <form onSubmit={handleNoteSubmit} className="mb-2.5 space-y-1.5">
-          <input
-            type="text"
-            value={noteTitle}
-            onChange={(e) => setNoteTitle(e.target.value)}
-            placeholder="Note title…"
-            aria-label="Note title"
-            className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-          />
-          <div className="flex items-end gap-1.5">
-            <textarea
-              rows={2}
-              value={noteBody}
-              onChange={(e) => setNoteBody(e.target.value)}
-              placeholder="Write a family reminder or note…"
-              aria-label="Note details"
-              className="flex-1 resize-none rounded-xl border border-line bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-accent px-3 text-xs font-medium text-white hover:bg-accent-hover cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Save
-            </button>
-          </div>
-        </form>
-
-        {state.announcements.length === 0 ? (
-          <p className="rounded-xl border border-line bg-canvas/55 py-4 text-center text-xs text-ink-muted">
-            No family notes saved yet. Add one above.
-          </p>
-        ) : (
-          <ul className="space-y-1.5">
-            {state.announcements.map((note) => (
-              <li
-                key={note.id}
-                className="flex items-start justify-between gap-2 rounded-xl border border-line bg-canvas/65 px-2.5 py-2"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-2">
-                  <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-accent-soft text-accent">
-                    <Megaphone className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-xs font-semibold leading-tight text-ink">{note.title}</h3>
-                    <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">{note.body}</p>
-                    <p className="mt-1 text-[10px] text-ink-soft tabular-nums">
-                      {memberMap.get(note.authorId)?.name ?? 'Family'} · {note.timeLabel}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => deleteAnnouncement(note.id)}
-                  aria-label={`Delete note ${note.title}`}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-soft hover:bg-surface-muted hover:text-[#9b3d2b] cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <GoogleKeepNotesView
+          state={state}
+          onAddNote={addAnnouncement}
+          onUpdateNote={updateAnnouncement}
+          onDeleteNote={deleteAnnouncement}
+        />
       </BottomSheet>
 
       {/* Member quick sheet with editable status note */}

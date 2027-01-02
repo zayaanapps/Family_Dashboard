@@ -26,7 +26,7 @@ var SHEET_SCHEMAS = {
   Tasks: ['id', 'title', 'assigneeId', 'dueLabel', 'completed', 'updatedAt', 'updatedBy'],
   Events: ['id', 'title', 'dateIso', 'dayLabel', 'timeLabel', 'location', 'category', 'dayOffset', 'updatedAt', 'updatedBy'],
   Shopping: ['id', 'label', 'qty', 'checked', 'addedById', 'updatedAt', 'updatedBy'],
-  Announcements: ['id', 'title', 'body', 'authorId', 'timeLabel', 'updatedAt', 'updatedBy'],
+  Announcements: ['id', 'title', 'body', 'authorId', 'timeLabel', 'pinned', 'archived', 'color', 'labelsJson', 'checklistJson', 'updatedAt', 'updatedBy'],
   Members: ['id', 'name', 'role', 'initials', 'avatarBg', 'avatarText', 'note', 'updatedAt'],
   Activity: ['id', 'memberId', 'action', 'target', 'timeLabel', 'module', 'updatedAt'],
   Milestones: ['id', 'category', 'title', 'dateIso', 'value', 'notes', 'reminderEnabled', 'completed', 'updatedAt', 'updatedBy'],
@@ -471,14 +471,33 @@ function handleSyncGet(email) {
   }).filter(function (x) { return x.id && x.label; });
 
   var announcements = readObjects(ss.getSheetByName('Announcements')).map(function (r) {
+    var labels = [];
+    var checklist = [];
+    try {
+      if (r.labelsJson) {
+        var parsedLabels = JSON.parse(String(r.labelsJson));
+        if (Array.isArray(parsedLabels)) labels = parsedLabels;
+      }
+    } catch (e) {}
+    try {
+      if (r.checklistJson) {
+        var parsedChecklist = JSON.parse(String(r.checklistJson));
+        if (Array.isArray(parsedChecklist)) checklist = parsedChecklist;
+      }
+    } catch (e) {}
     return {
       id: String(r.id || ''),
       title: String(r.title || ''),
       body: String(r.body || ''),
       authorId: String(r.authorId || ''),
       timeLabel: String(r.timeLabel || ''),
+      pinned: toBool(r.pinned),
+      archived: toBool(r.archived),
+      color: String(r.color || 'default'),
+      labels: labels.length > 0 ? labels : undefined,
+      checklist: checklist.length > 0 ? checklist : undefined,
     };
-  }).filter(function (x) { return x.id && (x.title || x.body); });
+  }).filter(function (x) { return x.id && (x.title || x.body || (x.checklist && x.checklist.length > 0)); });
 
   var members = readObjects(ss.getSheetByName('Members')).map(function (r) {
     return {
@@ -625,6 +644,11 @@ function handleSyncSave(email, body) {
             body: String(a.body || ''),
             authorId: String(a.authorId || ''),
             timeLabel: String(a.timeLabel || ''),
+            pinned: Boolean(a.pinned),
+            archived: Boolean(a.archived),
+            color: String(a.color || 'default'),
+            labelsJson: Array.isArray(a.labels) && a.labels.length > 0 ? JSON.stringify(a.labels) : '',
+            checklistJson: Array.isArray(a.checklist) && a.checklist.length > 0 ? JSON.stringify(a.checklist) : '',
             updatedAt: nowIso,
             updatedBy: email,
           };

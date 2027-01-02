@@ -9,8 +9,11 @@ import {
 } from '../services/sheetSyncService';
 import type {
   AllowedUser,
+  Announcement,
   EventItem,
   FamilyState,
+  KeepChecklistItem,
+  KeepNoteColor,
   MilestoneCategory,
   MilestoneItem,
   QuickModule,
@@ -574,26 +577,64 @@ export function useFamilyState(userEmail?: string | null) {
     }));
   };
 
-  const addAnnouncement = (title: string, body: string) => {
+  const addAnnouncement = (
+    title: string,
+    body: string,
+    extra?: {
+      pinned?: boolean;
+      color?: KeepNoteColor;
+      labels?: string[];
+      checklist?: KeepChecklistItem[];
+    },
+  ) => {
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
-    if (!cleanTitle && !cleanBody) return;
+    const cleanChecklist = (extra?.checklist ?? []).filter((item) => item.text.trim().length > 0);
+    if (!cleanTitle && !cleanBody && cleanChecklist.length === 0) return;
+
+    const newNote: Announcement = {
+      id: `an-${Date.now()}`,
+      title: cleanTitle,
+      body: cleanBody,
+      authorId: prevActiveMemberIdFallback(stateRef.current.activeMemberId),
+      timeLabel: new Date().toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'short',
+      }),
+      pinned: Boolean(extra?.pinned),
+      archived: false,
+      color: extra?.color ?? 'default',
+      labels: extra?.labels && extra.labels.length > 0 ? extra.labels : undefined,
+      checklist: cleanChecklist.length > 0 ? cleanChecklist : undefined,
+    };
+
     mutateAndSync((prev) => ({
       ...prev,
       announcements: [
         {
-          id: `an-${Date.now()}`,
-          title: cleanTitle || 'Family Note',
-          body: cleanBody || cleanTitle,
+          ...newNote,
           authorId: prev.activeMemberId,
-          timeLabel: new Date().toLocaleDateString(undefined, {
-            day: 'numeric',
-            month: 'short',
-          }),
         },
         ...prev.announcements,
       ],
-      activity: appendActivity(prev, 'posted note', cleanTitle || cleanBody, 'announcements'),
+      activity: appendActivity(
+        prev,
+        'saved note',
+        cleanTitle || cleanBody || cleanChecklist[0]?.text || 'Note',
+        'announcements',
+      ),
+    }));
+  };
+
+  const updateAnnouncement = (
+    announcementId: string,
+    patch: Partial<Omit<Announcement, 'id'>>,
+  ) => {
+    mutateAndSync((prev) => ({
+      ...prev,
+      announcements: prev.announcements.map((a) =>
+        a.id === announcementId ? {...a, ...patch} : a,
+      ),
     }));
   };
 
@@ -717,6 +758,7 @@ export function useFamilyState(userEmail?: string | null) {
     addEvent,
     deleteEvent,
     addAnnouncement,
+    updateAnnouncement,
     deleteAnnouncement,
     addMilestone,
     toggleMilestone,
@@ -734,4 +776,8 @@ export function useFamilyState(userEmail?: string | null) {
     addFamilyAccess,
     removeFamilyAccess,
   };
+}
+
+function prevActiveMemberIdFallback(activeId: string): string {
+  return activeId || 'abbu';
 }

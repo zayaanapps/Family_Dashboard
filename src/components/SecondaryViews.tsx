@@ -8,13 +8,13 @@ import {
   Images,
   LayoutGrid,
   MapPin,
-  Megaphone,
   MoonStar,
   Plus,
   ShieldAlert,
   ShieldCheck,
   ShoppingBasket,
   Smartphone,
+  StickyNote,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -605,11 +605,15 @@ export function MoreView({
     },
     {
       id: 'announcements',
-      label: 'Family Notes',
-      desc: 'Reminders & shared updates',
-      badge: state.announcements.length > 0 ? state.announcements.length : undefined,
-      icon: Megaphone,
-      onClick: () => onOpenModule('announcements'),
+      label: 'Notes',
+      desc: 'Keep-style notes, lists & pins',
+      badge:
+        state.announcements.filter((n) => !n.archived).length > 0
+          ? state.announcements.filter((n) => !n.archived).length
+          : undefined,
+      icon: StickyNote,
+      tone: 'warm',
+      onClick: () => onSelectTab('notes'),
     },
     {
       id: 'sync',

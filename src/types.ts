@@ -1,4 +1,4 @@
-export type NavTab = 'home' | 'family' | 'tasks' | 'calendar' | 'more';
+export type NavTab = 'home' | 'family' | 'tasks' | 'notes' | 'calendar' | 'more';
 
 export type QuickModule =
   | 'prayer'
@@ -95,12 +95,35 @@ export interface ShoppingItem {
   addedById: string;
 }
 
+export type KeepNoteColor =
+  | 'default'
+  | 'coral'
+  | 'peach'
+  | 'sand'
+  | 'mint'
+  | 'sage'
+  | 'fog'
+  | 'storm'
+  | 'dusk'
+  | 'blossom';
+
+export interface KeepChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
 export interface Announcement {
   id: string;
   title: string;
   body: string;
   authorId: string;
   timeLabel: string;
+  pinned?: boolean;
+  archived?: boolean;
+  color?: KeepNoteColor;
+  labels?: string[];
+  checklist?: KeepChecklistItem[];
 }
 
 export interface ActivityItem {
