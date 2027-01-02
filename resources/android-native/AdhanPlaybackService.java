@@ -21,12 +21,14 @@ import java.io.File;
 import java.io.FileInputStream;
 
 /**
- * Foreground service that keeps a WakeLock held and plays Adhan audio reliably
- * even when the device has been in deep Doze / screen-off for a long time.
+ * Foreground service that keeps a WakeLock held and plays either Adhan audio or
+ * the simple mild Namaz timing chime reliably even after long screen-off / Doze mode.
  */
 public class AdhanPlaybackService extends Service {
   public static final String ACTION_START_ADHAN = "com.zayaanapps.familydashboard.ACTION_START_ADHAN";
+  public static final String ACTION_START_NAMAZ = "com.zayaanapps.familydashboard.ACTION_START_NAMAZ";
   public static final String ACTION_START_PREVIEW = "com.zayaanapps.familydashboard.ACTION_START_PREVIEW";
+  public static final String ACTION_START_NAMAZ_PREVIEW = "com.zayaanapps.familydashboard.ACTION_START_NAMAZ_PREVIEW";
   public static final String ACTION_STOP_ADHAN = "com.zayaanapps.familydashboard.ACTION_STOP_ADHAN";
 
   public static final String CHANNEL_ADHAN = "adhan_alarms";
@@ -40,13 +42,16 @@ public class AdhanPlaybackService extends Service {
       Context context,
       String prayerName,
       String audioUrl,
-      String localPath
+      String localPath,
+      String kind
   ) {
+    boolean isNamaz = AdhanAlarmScheduler.KIND_NAMAZ.equals(kind);
     Intent intent = new Intent(context, AdhanPlaybackService.class);
-    intent.setAction(ACTION_START_ADHAN);
+    intent.setAction(isNamaz ? ACTION_START_NAMAZ : ACTION_START_ADHAN);
     intent.putExtra("prayer_name", prayerName);
     intent.putExtra("audio_url", audioUrl);
     intent.putExtra("local_path", localPath);
+    intent.putExtra("alarm_kind", isNamaz ? AdhanAlarmScheduler.KIND_NAMAZ : AdhanAlarmScheduler.KIND_ADHAN);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       context.startForegroundService(intent);
     } else {
@@ -57,13 +62,16 @@ public class AdhanPlaybackService extends Service {
   public static void startPreviewPlayback(
       Context context,
       String audioUrl,
-      String localPath
+      String localPath,
+      String kind
   ) {
+    boolean isNamaz = AdhanAlarmScheduler.KIND_NAMAZ.equals(kind);
     Intent intent = new Intent(context, AdhanPlaybackService.class);
-    intent.setAction(ACTION_START_PREVIEW);
-    intent.putExtra("prayer_name", "Adhan Preview");
+    intent.setAction(isNamaz ? ACTION_START_NAMAZ_PREVIEW : ACTION_START_PREVIEW);
+    intent.putExtra("prayer_name", isNamaz ? "Namaz Sound Preview" : "Adhan Preview");
     intent.putExtra("audio_url", audioUrl);
     intent.putExtra("local_path", localPath);
+    intent.putExtra("alarm_kind", isNamaz ? AdhanAlarmScheduler.KIND_NAMAZ : AdhanAlarmScheduler.KIND_ADHAN);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       context.startForegroundService(intent);
     } else {
@@ -87,10 +95,10 @@ public class AdhanPlaybackService extends Service {
     if (nm == null) return;
     NotificationChannel ch = new NotificationChannel(
         CHANNEL_ADHAN,
-        "Adhan Prayer Alarms",
+        "Adhan & Namaz Prayer Alarms",
         NotificationManager.IMPORTANCE_HIGH
     );
-    ch.setDescription("Daily prayer time Adhan alerts.");
+    ch.setDescription("Daily prayer Adhan and Namaz timing alerts.");
     ch.setSound(null, null);
     ch.enableVibration(true);
     ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -106,7 +114,13 @@ public class AdhanPlaybackService extends Service {
       return START_NOT_STICKY;
     }
 
-    boolean isPreview = ACTION_START_PREVIEW.equals(intent.getAction());
+    String action = intent.getAction();
+    boolean isPreview = ACTION_START_PREVIEW.equals(action) || ACTION_START_NAMAZ_PREVIEW.equals(action);
+    boolean isNamaz =
+        ACTION_START_NAMAZ.equals(action) ||
+        ACTION_START_NAMAZ_PREVIEW.equals(action) ||
+        AdhanAlarmScheduler.KIND_NAMAZ.equals(intent.getStringExtra("alarm_kind"));
+
     String prayerName = intent.getStringExtra("prayer_name");
     String audioUrl = intent.getStringExtra("audio_url");
     String localPath = intent.getStringExtra("local_path");
@@ -114,18 +128,29 @@ public class AdhanPlaybackService extends Service {
     if (prayerName == null || prayerName.isEmpty()) {
       prayerName = "Prayer";
     }
-    if (audioUrl == null || audioUrl.isEmpty()) {
-      audioUrl = AdhanAlarmScheduler.getAudioUrl(this);
-    }
-    String bundledPath = AdhanAlarmScheduler.ensureBundledAdhanFile(this);
-    if (bundledPath != null && !bundledPath.isEmpty()) {
-      localPath = bundledPath;
-    } else if (localPath == null || localPath.isEmpty()) {
-      localPath = AdhanAlarmScheduler.getLocalAudioPath(this);
+
+    if (isNamaz) {
+      if (audioUrl == null || audioUrl.isEmpty()) {
+        audioUrl = AdhanAlarmScheduler.getNamazAudioUrl(this);
+      }
+      String bundledNamaz = AdhanAlarmScheduler.ensureBundledNamazFile(this);
+      if (bundledNamaz != null && !bundledNamaz.isEmpty()) {
+        localPath = bundledNamaz;
+      }
+    } else {
+      if (audioUrl == null || audioUrl.isEmpty()) {
+        audioUrl = AdhanAlarmScheduler.getAudioUrl(this);
+      }
+      String bundledPath = AdhanAlarmScheduler.ensureBundledAdhanFile(this);
+      if (bundledPath != null && !bundledPath.isEmpty()) {
+        localPath = bundledPath;
+      } else if (localPath == null || localPath.isEmpty()) {
+        localPath = AdhanAlarmScheduler.getLocalAudioPath(this);
+      }
     }
 
     ensureChannel(this);
-    Notification notification = buildNotification(prayerName, isPreview);
+    Notification notification = buildNotification(prayerName, isPreview, isNamaz);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       startForeground(
           NOTIFICATION_ID_ADHAN,
@@ -137,11 +162,11 @@ public class AdhanPlaybackService extends Service {
     }
 
     acquireWakeLock();
-    startMediaPlayback(audioUrl, localPath, !isPreview);
+    startMediaPlayback(audioUrl, localPath, !isPreview, isNamaz);
     return START_NOT_STICKY;
   }
 
-  private Notification buildNotification(String prayerName, boolean isPreview) {
+  private Notification buildNotification(String prayerName, boolean isPreview, boolean isNamaz) {
     Intent stopIntent = new Intent(this, AdhanAlarmReceiver.class);
     stopIntent.setAction(AdhanAlarmReceiver.ACTION_STOP_ADHAN);
     PendingIntent stopPi = PendingIntent.getBroadcast(
@@ -160,10 +185,15 @@ public class AdhanPlaybackService extends Service {
         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
     );
 
-    String title = isPreview ? "Playing Adhan Preview" : (prayerName + " Time — Adhan");
-    String text = isPreview
-        ? "Tap Stop Adhan to end preview."
-        : ("It is time for " + prayerName + " prayer.");
+    String title;
+    String text;
+    if (isNamaz) {
+      title = isPreview ? "Playing Mild Namaz Sound" : (prayerName + " Namaz Time");
+      text = isPreview ? "Tap Dismiss to stop preview." : ("It is time for " + prayerName + " Namaz.");
+    } else {
+      title = isPreview ? "Playing Adhan Preview" : (prayerName + " Time — Adhan");
+      text = isPreview ? "Tap Stop Adhan to end preview." : ("It is time for " + prayerName + " prayer.");
+    }
 
     NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ADHAN)
         .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -175,7 +205,7 @@ public class AdhanPlaybackService extends Service {
         .setOngoing(!isPreview)
         .setAutoCancel(isPreview)
         .setContentIntent(openPi)
-        .addAction(android.R.drawable.ic_media_pause, "Stop Adhan", stopPi)
+        .addAction(android.R.drawable.ic_media_pause, isNamaz ? "Dismiss" : "Stop Adhan", stopPi)
         .setDeleteIntent(stopPi);
 
     if (!isPreview) {
@@ -197,17 +227,23 @@ public class AdhanPlaybackService extends Service {
     }
   }
 
-  private void startMediaPlayback(String audioUrl, String localPath, boolean fallbackToRingtone) {
+  private void startMediaPlayback(
+      String audioUrl,
+      String localPath,
+      boolean fallbackToRingtone,
+      boolean isNamaz
+  ) {
     releasePlayerOnly();
     MediaPlayer mp = new MediaPlayer();
     activePlayer = mp;
     try {
       AudioAttributes attrs = new AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_ALARM)
-          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+          .setContentType(isNamaz ? AudioAttributes.CONTENT_TYPE_SONIFICATION : AudioAttributes.CONTENT_TYPE_MUSIC)
           .build();
       mp.setAudioAttributes(attrs);
       mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
+      mp.setLooping(false);
 
       boolean usedLocalFile = false;
       if (localPath != null && !localPath.isEmpty()) {
@@ -232,10 +268,13 @@ public class AdhanPlaybackService extends Service {
 
       mp.setOnPreparedListener(player -> {
         try {
+          if (isNamaz) {
+            player.setVolume(0.65f, 0.65f);
+          }
           player.start();
         } catch (Exception ignored) {
           if (fallbackToRingtone) {
-            playFallbackRingtone();
+            playFallbackRingtone(isNamaz);
           } else {
             finishService();
           }
@@ -244,7 +283,7 @@ public class AdhanPlaybackService extends Service {
       mp.setOnCompletionListener(player -> finishService());
       mp.setOnErrorListener((player, what, extra) -> {
         if (fallbackToRingtone) {
-          playFallbackRingtone();
+          playFallbackRingtone(isNamaz);
         } else {
           finishService();
         }
@@ -253,17 +292,19 @@ public class AdhanPlaybackService extends Service {
       mp.prepareAsync();
     } catch (Exception ignored) {
       if (fallbackToRingtone) {
-        playFallbackRingtone();
+        playFallbackRingtone(isNamaz);
       } else {
         finishService();
       }
     }
   }
 
-  private void playFallbackRingtone() {
+  private void playFallbackRingtone(boolean isNamaz) {
     releasePlayerOnly();
     try {
-      Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+      Uri uri = RingtoneManager.getDefaultUri(
+          isNamaz ? RingtoneManager.TYPE_NOTIFICATION : RingtoneManager.TYPE_ALARM
+      );
       if (uri == null) {
         uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
       }
@@ -281,6 +322,9 @@ public class AdhanPlaybackService extends Service {
       mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
       mp.setDataSource(this, uri);
       mp.setLooping(false);
+      if (isNamaz) {
+        mp.setVolume(0.65f, 0.65f);
+      }
       mp.setOnCompletionListener(player -> finishService());
       mp.setOnErrorListener((player, what, extra) -> {
         finishService();

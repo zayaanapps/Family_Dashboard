@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {
+  addMinutesToTime,
+  applyAdhanTimingsPreservingNamazOffset,
   AUTO_UPDATE_INTERVALS,
   BANGLADESH_CITIES,
   BUNDLED_ADHAN_TRACK_ID,
@@ -26,12 +28,14 @@ import {
   formatTime12h,
   formatTime24h,
   getCachedLocalAudioPaths,
+  getNamazOffsetMinutes,
   getNativeAdhanAlarmPlugin,
   getNextPrayerFromAlarms,
   loadAdhanSettings,
   parseTime24h,
   refreshDownloadedAdhanAudio,
   resolveAdhanAudioUrl,
+  resolveNamazAudioUrl,
   runAutoUpdateIfDue,
   saveAdhanSettings,
   syncNativeAdhanAlarms,
@@ -52,7 +56,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
   const [settings, setSettings] = useState<AdhanAlarmSettings>(() => loadAdhanSettings());
   const [editingId, setEditingId] = useState<AdhanAlarmItem['id'] | null>(null);
   const [isFetching, setIsFetching] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [playingKind, setPlayingKind] = useState<'adhan' | 'namaz' | null>(null);
   const [exactAlarmAllowed, setExactAlarmAllowed] = useState<boolean>(true);
   const [exactAlarmJustGranted, setExactAlarmJustGranted] = useState<boolean>(false);
   const [batteryUnrestricted, setBatteryUnrestricted] = useState<boolean>(true);
@@ -87,7 +91,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
       audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
-    setIsPlaying(false);
+    setPlayingKind(null);
   };
 
   useEffect(() => {
@@ -197,7 +201,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
       } else if (result.nativeSynced) {
         setNotice({
           type: 'ok',
-          text: `${result.scheduledCount} daily alarm${result.scheduledCount === 1 ? '' : 's'} synced on device.`,
+          text: `${result.adhanScheduledCount} Adhan & ${result.namazScheduledCount} Namaz alarm${result.namazScheduledCount === 1 ? '' : 's'} synced on device.`,
         });
       }
     } catch (err) {
@@ -218,18 +222,68 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
     void persistAndSync(next);
   };
 
+  const handleToggleNamazAlarm = (id: AdhanAlarmItem['id']) => {
+    const next: AdhanAlarmSettings = {
+      ...settings,
+      alarms: settings.alarms.map((a) =>
+        a.id === id ? {...a, namazEnabled: !a.namazEnabled} : a,
+      ),
+    };
+    void persistAndSync(next);
+  };
+
   const handleEditTime = (id: AdhanAlarmItem['id'], value: string) => {
     const parsed = parseTime24h(value);
     if (!parsed) return;
     const next: AdhanAlarmSettings = {
       ...settings,
+      alarms: settings.alarms.map((a) => {
+        if (a.id !== id) return a;
+        const offset = getNamazOffsetMinutes(a);
+        const shifted = addMinutesToTime(parsed.hour, parsed.minute, offset);
+        return {
+          ...a,
+          hour: parsed.hour,
+          minute: parsed.minute,
+          namazHour: shifted.hour,
+          namazMinute: shifted.minute,
+        };
+      }),
+    };
+    void persistAndSync(
+      next,
+      `Updated ${settings.alarms.find((a) => a.id === id)?.name} Adhan to ${formatTime12h(parsed.hour, parsed.minute)}.`,
+    );
+  };
+
+  const handleEditNamazTime = (id: AdhanAlarmItem['id'], value: string) => {
+    const parsed = parseTime24h(value);
+    if (!parsed) return;
+    const next: AdhanAlarmSettings = {
+      ...settings,
       alarms: settings.alarms.map((a) =>
-        a.id === id ? {...a, hour: parsed.hour, minute: parsed.minute} : a,
+        a.id === id ? {...a, namazHour: parsed.hour, namazMinute: parsed.minute} : a,
       ),
     };
     void persistAndSync(
       next,
-      `Updated ${settings.alarms.find((a) => a.id === id)?.name} to ${formatTime12h(parsed.hour, parsed.minute)}.`,
+      `Updated ${settings.alarms.find((a) => a.id === id)?.name} Namaz time to ${formatTime12h(parsed.hour, parsed.minute)}.`,
+    );
+  };
+
+  const handleSetNamazOffset = (id: AdhanAlarmItem['id'], offsetMinutes: number) => {
+    const target = settings.alarms.find((a) => a.id === id);
+    if (!target) return;
+    const shifted = addMinutesToTime(target.hour, target.minute, offsetMinutes);
+    const next: AdhanAlarmSettings = {
+      ...settings,
+      alarms: settings.alarms.map((a) =>
+        a.id === id ? {...a, namazHour: shifted.hour, namazMinute: shifted.minute} : a,
+      ),
+    };
+    void persistAndSync(
+      next,
+      `Set ${target.name} Namaz to ${formatTime12h(shifted.hour, shifted.minute)} (+${offsetMinutes}m).`,
     );
   };
 
@@ -242,11 +296,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
         ...settings,
         lastFetchedDate: readableDate,
         lastAutoSyncAt: Date.now(),
-        alarms: settings.alarms.map((a) => ({
-          ...a,
-          hour: timings[a.id].hour,
-          minute: timings[a.id].minute,
-        })),
+        alarms: applyAdhanTimingsPreservingNamazOffset(settings.alarms, timings),
       };
       await persistAndSync(next, `Synced ${settings.city} times (${readableDate}).`);
     } catch (err) {
@@ -269,48 +319,63 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
       autoUpdateIntervalHours: settings.autoUpdateIntervalHours,
       alarms: defaults.alarms.map((def) => {
         const current = settings.alarms.find((a) => a.id === def.id);
-        return {...def, enabled: current ? current.enabled : def.enabled};
+        return {
+          ...def,
+          enabled: current ? current.enabled : def.enabled,
+          namazEnabled: current ? current.namazEnabled : def.namazEnabled,
+        };
       }),
     };
     setEditingId(null);
     void persistAndSync(next, 'Reset to usual Dhaka, Bangladesh times.');
   };
 
-  const handleTogglePreview = async () => {
-    if (isPlaying) {
+  const handleTogglePreview = async (kind: 'adhan' | 'namaz') => {
+    if (playingKind === kind) {
       stopPreviewAudio();
       return;
     }
-    const url = resolveAdhanAudioUrl(settings);
+    stopPreviewAudio();
+    const url = kind === 'namaz' ? resolveNamazAudioUrl() : resolveAdhanAudioUrl(settings);
     setNotice(null);
     const plugin = getNativeAdhanAlarmPlugin();
     if (plugin) {
       try {
-        setIsPlaying(true);
-        const localAudioPath = downloadedFiles[settings.selectedTrackId]?.localPath || '';
-        await plugin.playPreview({url, localAudioPath});
+        setPlayingKind(kind);
+        const localAudioPath =
+          kind === 'adhan' ? downloadedFiles[settings.selectedTrackId]?.localPath || '' : '';
+        await plugin.playPreview({url, localAudioPath, kind});
         return;
       } catch {
-        setIsPlaying(false);
+        setPlayingKind(null);
       }
     }
     try {
       const audio = new Audio(url);
+      if (kind === 'namaz') {
+        audio.volume = 0.7;
+      }
       audioRef.current = audio;
       audio.onended = () => {
-        setIsPlaying(false);
+        setPlayingKind(null);
         audioRef.current = null;
       };
       audio.onerror = () => {
-        setIsPlaying(false);
+        setPlayingKind(null);
         audioRef.current = null;
-        setNotice({type: 'error', text: 'Could not play this Adhan audio link. Check internet or try another track.'});
+        setNotice({
+          type: 'error',
+          text: kind === 'namaz' ? 'Could not play mild Namaz sound.' : 'Could not play Makkah Adhan audio.',
+        });
       };
-      setIsPlaying(true);
+      setPlayingKind(kind);
       await audio.play();
     } catch {
-      setIsPlaying(false);
-      setNotice({type: 'error', text: 'Could not start Adhan preview.'});
+      setPlayingKind(null);
+      setNotice({
+        type: 'error',
+        text: kind === 'namaz' ? 'Could not start mild Namaz sound.' : 'Could not start Adhan preview.',
+      });
     }
   };
 
@@ -331,6 +396,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
   };
 
   const activeCount = settings.alarms.filter((a) => a.enabled).length;
+  const activeNamazCount = settings.alarms.filter((a) => a.namazEnabled).length;
   const nextPrayer = getNextPrayerFromAlarms(settings.alarms, now);
 
   return (
@@ -459,11 +525,12 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
         </div>
       )}
 
-      {/* Daily prayer rows with next indicator, inline edit & APK-only alarm toggle */}
+      {/* Daily prayer rows with Adhan + Namaz timing, inline edit & APK-only alarm toggles */}
       <div className="divide-y divide-line-subtle overflow-hidden rounded-2xl border border-line bg-surface">
         {settings.alarms.map((alarm) => {
           const isEditing = editingId === alarm.id;
           const isNext = alarm.id === nextPrayer.prayer.id;
+          const namazOffset = getNamazOffsetMinutes(alarm);
           return (
             <div
               key={alarm.id}
@@ -505,8 +572,14 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[11.5px] font-medium text-accent tabular-nums">
-                      {formatTime12h(alarm.hour, alarm.minute)}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+                      <span className="font-semibold text-accent">
+                        Adhan {formatTime12h(alarm.hour, alarm.minute)}
+                      </span>
+                      <span className="text-ink-soft">·</span>
+                      <span className="font-medium text-[#8a5724]">
+                        Namaz {formatTime12h(alarm.namazHour, alarm.namazMinute)}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -515,7 +588,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
                   <button
                     type="button"
                     onClick={() => setEditingId(isEditing ? null : alarm.id)}
-                    aria-label={isEditing ? `Done editing ${alarm.name}` : `Edit ${alarm.name} time`}
+                    aria-label={isEditing ? `Done editing ${alarm.name}` : `Edit ${alarm.name} times`}
                     className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
                       isEditing
                         ? 'border-accent bg-accent-soft text-accent'
@@ -529,7 +602,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
                       type="button"
                       role="switch"
                       aria-checked={alarm.enabled}
-                      aria-label={`Toggle ${alarm.name} alarm`}
+                      aria-label={`Toggle ${alarm.name} Adhan alarm`}
                       onClick={() => handleToggleAlarm(alarm.id)}
                       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                         alarm.enabled
@@ -547,18 +620,80 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
                 </div>
               </div>
 
-              {isEditing && (
-                <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-surface px-2.5 py-2">
-                  <span className="text-[11px] font-medium text-ink-muted">
-                    Set {alarm.name} {isApk ? 'alarm time' : 'time'}
+              {isApk && (
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-canvas/70 px-2.5 py-1.5">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-ink-muted">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[#8a5724]" />
+                    <span className="truncate">
+                      Namaz alarm ({formatTime12h(alarm.namazHour, alarm.namazMinute)} · mild tone)
+                    </span>
                   </span>
-                  <input
-                    type="time"
-                    value={formatTime24h(alarm.hour, alarm.minute)}
-                    onChange={(e) => handleEditTime(alarm.id, e.target.value)}
-                    aria-label={`${alarm.name} time`}
-                    className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none tabular-nums"
-                  />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={alarm.namazEnabled}
+                    aria-label={`Toggle ${alarm.name} Namaz alarm`}
+                    onClick={() => handleToggleNamazAlarm(alarm.id)}
+                    className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      alarm.namazEnabled
+                        ? 'border-[#b97729] bg-[#b97729]'
+                        : 'border-line bg-surface-muted'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                        alarm.namazEnabled ? 'translate-x-5' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+
+              {isEditing && (
+                <div className="mt-2 space-y-2 rounded-xl border border-line-subtle bg-surface px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      Adhan time
+                    </span>
+                    <input
+                      type="time"
+                      value={formatTime24h(alarm.hour, alarm.minute)}
+                      onChange={(e) => handleEditTime(alarm.id, e.target.value)}
+                      aria-label={`${alarm.name} Adhan time`}
+                      className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none tabular-nums"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-line-subtle pt-2">
+                    <span className="text-[11px] font-medium text-ink-muted">
+                      Namaz time
+                    </span>
+                    <input
+                      type="time"
+                      value={formatTime24h(alarm.namazHour, alarm.namazMinute)}
+                      onChange={(e) => handleEditNamazTime(alarm.id, e.target.value)}
+                      aria-label={`${alarm.name} Namaz time`}
+                      className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none tabular-nums"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[10px] font-medium text-ink-soft mr-0.5">
+                      After Adhan:
+                    </span>
+                    {[5, 10, 15, 20, 30].map((mins) => (
+                      <button
+                        key={mins}
+                        type="button"
+                        onClick={() => handleSetNamazOffset(alarm.id, mins)}
+                        className={`rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                          namazOffset === mins
+                            ? 'border-[#b97729] bg-[#fdf4e6] text-[#8a5724]'
+                            : 'border-line bg-canvas text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        +{mins}m
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -576,14 +711,14 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
             </span>
             <button
               type="button"
-              onClick={() => void handleTogglePreview()}
+              onClick={() => void handleTogglePreview('adhan')}
               className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-                isPlaying
+                playingKind === 'adhan'
                   ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
                   : 'border-line bg-accent-soft text-accent hover:border-accent/45'
               }`}
             >
-              {isPlaying ? (
+              {playingKind === 'adhan' ? (
                 <>
                   <Square className="h-3 w-3 fill-current" />
                   <span>Stop</span>
@@ -608,7 +743,7 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
           </div>
 
           <p className="text-[11px] text-ink-soft">
-            {activeCount} of {settings.alarms.length} daily alarms active. Bundled with the app so it always rings offline with Clock-style wake-up.
+            {activeCount} of {settings.alarms.length} Adhan alarms active. Bundled offline with Clock-style wake-up.
           </p>
         </div>
       ) : (
@@ -619,14 +754,14 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
           </span>
           <button
             type="button"
-            onClick={() => void handleTogglePreview()}
+            onClick={() => void handleTogglePreview('adhan')}
             className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer ${
-              isPlaying
+              playingKind === 'adhan'
                 ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
                 : 'border-line bg-accent-soft text-accent'
             }`}
           >
-            {isPlaying ? (
+            {playingKind === 'adhan' ? (
               <>
                 <Square className="h-2.5 w-2.5 fill-current" />
                 <span>Stop</span>
@@ -640,6 +775,53 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
           </button>
         </div>
       )}
+
+      {/* Built-in simple mild sound for Namaz timing alarm */}
+      <div className="rounded-2xl border border-line bg-surface p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+            <Bell className="h-3.5 w-3.5 text-[#8a5724]" />
+            Namaz Timing Sound
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleTogglePreview('namaz')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+              playingKind === 'namaz'
+                ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+                : 'border-[#e8d7b9] bg-[#fdf4e6] text-[#8a5724] hover:border-[#b97729]/50'
+            }`}
+          >
+            {playingKind === 'namaz' ? (
+              <>
+                <Square className="h-3 w-3 fill-current" />
+                <span>Stop</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-3 w-3 fill-current" />
+                <span>Test Mild Sound</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#eee3cf] bg-[#fdf9f2] px-2.5 py-2">
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold text-[#8a5724]">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">Simple Mild Chime (Built-in Offline)</span>
+          </span>
+          <span className="shrink-0 text-[10.5px] font-medium text-ink-muted tabular-nums">
+            3.2s gentle tone
+          </span>
+        </div>
+
+        <p className="text-[11px] text-ink-soft">
+          {isApk
+            ? `${activeNamazCount} of ${settings.alarms.length} Namaz timing alarms active. Rings gently offline in the Android APK.`
+            : 'Namaz timing alarm rings gently with this built-in mild chime inside the Android APK.'}
+        </p>
+      </div>
 
       {/* Regular auto-update menu */}
       <div className="rounded-2xl border border-line bg-surface p-3 space-y-2.5">
@@ -728,8 +910,8 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
               setNotice({
                 type: 'ok',
                 text: result.nativeSynced
-                  ? `Settings saved & ${result.scheduledCount} daily alarm${result.scheduledCount === 1 ? '' : 's'} synced on device.`
-                  : 'Prayer & Adhan settings saved.',
+                  ? `Saved & synced ${result.adhanScheduledCount} Adhan + ${result.namazScheduledCount} Namaz alarm${result.namazScheduledCount === 1 ? '' : 's'} on device.`
+                  : 'Prayer, Adhan & Namaz settings saved.',
               });
             })
             .catch((err) => {

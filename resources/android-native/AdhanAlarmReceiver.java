@@ -6,8 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Triggers daily Adhan playback through AdhanPlaybackService (foreground service + WakeLock),
- * handles Stop button actions, and reschedules alarms on reboot, clock changes, or exact-alarm grant.
+ * Triggers daily Adhan & Namaz timing playback through AdhanPlaybackService,
+ * handles Stop actions, and reschedules alarms on reboot, clock changes, or exact-alarm grant.
  */
 public class AdhanAlarmReceiver extends BroadcastReceiver {
   public static final String ACTION_TRIGGER_ADHAN = "com.zayaanapps.familydashboard.ACTION_TRIGGER_ADHAN";
@@ -39,27 +39,33 @@ public class AdhanAlarmReceiver extends BroadcastReceiver {
       String name = intent.getStringExtra("prayer_name");
       int hour = intent.getIntExtra("hour", -1);
       int minute = intent.getIntExtra("minute", -1);
+      String kind = intent.getStringExtra("alarm_kind");
+      if (!AdhanAlarmScheduler.KIND_NAMAZ.equals(kind)) {
+        kind = AdhanAlarmScheduler.KIND_ADHAN;
+      }
       String audioUrl = intent.getStringExtra("audio_url");
       String localPath = intent.getStringExtra("local_path");
 
       if (audioUrl == null || audioUrl.isEmpty()) {
-        audioUrl = AdhanAlarmScheduler.getAudioUrl(appCtx);
+        audioUrl = AdhanAlarmScheduler.KIND_NAMAZ.equals(kind)
+            ? AdhanAlarmScheduler.getNamazAudioUrl(appCtx)
+            : AdhanAlarmScheduler.getAudioUrl(appCtx);
       }
       if (localPath == null || localPath.isEmpty()) {
-        localPath = AdhanAlarmScheduler.getLocalAudioPath(appCtx);
+        localPath = AdhanAlarmScheduler.KIND_NAMAZ.equals(kind)
+            ? AdhanAlarmScheduler.ensureBundledNamazFile(appCtx)
+            : AdhanAlarmScheduler.getLocalAudioPath(appCtx);
       }
       if (name == null || name.isEmpty()) {
         name = "Prayer";
       }
 
-      // Immediately schedule tomorrow's alarm so it repeats reliably every day.
       if (id != null && !id.isEmpty() && hour >= 0 && minute >= 0) {
-        AdhanAlarmScheduler.scheduleNextDay(appCtx, id, name, hour, minute, audioUrl, localPath);
+        AdhanAlarmScheduler.scheduleNextDay(appCtx, id, name, hour, minute, audioUrl, localPath, kind);
       }
 
-      // Launch foreground playback service so WakeLock stays held until Adhan finishes.
       try {
-        AdhanPlaybackService.startAlarmPlayback(appCtx, name, audioUrl, localPath);
+        AdhanPlaybackService.startAlarmPlayback(appCtx, name, audioUrl, localPath, kind);
       } catch (Exception ignored) {
         // Guard against unexpected foreground start restriction on rare ROMs.
       }

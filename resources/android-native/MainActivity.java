@@ -49,7 +49,10 @@ public class MainActivity extends BridgeActivity {
     configureSystemBars();
     AppUpdateNotifier.ensureChannels(this);
     AppUpdateNotifier.schedulePeriodicCheck(this);
-    new Thread(() -> AdhanAlarmScheduler.ensureBundledAdhanFile(getApplicationContext())).start();
+    new Thread(() -> {
+      AdhanAlarmScheduler.ensureBundledAdhanFile(getApplicationContext());
+      AdhanAlarmScheduler.ensureBundledNamazFile(getApplicationContext());
+    }).start();
     handleLaunchIntent(getIntent(), false);
 
     if (this.bridge != null && this.bridge.getWebView() != null) {

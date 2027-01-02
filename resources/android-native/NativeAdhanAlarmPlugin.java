@@ -22,9 +22,18 @@ public class NativeAdhanAlarmPlugin extends Plugin {
     String alarmsJson = call.getString("alarmsJson", "[]");
     String audioUrl = call.getString("audioUrl", AdhanAlarmScheduler.DEFAULT_ADHAN_URL);
     String localAudioPath = call.getString("localAudioPath", "");
-    int scheduled = AdhanAlarmScheduler.syncAlarms(getContext(), alarmsJson, audioUrl, localAudioPath);
+    String namazAudioUrl = call.getString("namazAudioUrl", AdhanAlarmScheduler.DEFAULT_NAMAZ_URL);
+    int[] counts = AdhanAlarmScheduler.syncAlarmsWithCounts(
+        getContext(),
+        alarmsJson,
+        audioUrl,
+        localAudioPath,
+        namazAudioUrl
+    );
     JSObject ret = new JSObject();
-    ret.put("scheduled", scheduled);
+    ret.put("scheduled", counts[0] + counts[1]);
+    ret.put("adhanScheduled", counts[0]);
+    ret.put("namazScheduled", counts[1]);
     call.resolve(ret);
   }
 
@@ -36,9 +45,13 @@ public class NativeAdhanAlarmPlugin extends Plugin {
 
   @PluginMethod
   public void playPreview(PluginCall call) {
-    String url = call.getString("url", AdhanAlarmScheduler.DEFAULT_ADHAN_URL);
+    String kind = call.getString("kind", AdhanAlarmScheduler.KIND_ADHAN);
+    String defaultUrl = AdhanAlarmScheduler.KIND_NAMAZ.equals(kind)
+        ? AdhanAlarmScheduler.DEFAULT_NAMAZ_URL
+        : AdhanAlarmScheduler.DEFAULT_ADHAN_URL;
+    String url = call.getString("url", defaultUrl);
     String localPath = call.getString("localAudioPath", "");
-    AdhanPlaybackService.startPreviewPlayback(getContext().getApplicationContext(), url, localPath);
+    AdhanPlaybackService.startPreviewPlayback(getContext().getApplicationContext(), url, localPath, kind);
     call.resolve();
   }
 

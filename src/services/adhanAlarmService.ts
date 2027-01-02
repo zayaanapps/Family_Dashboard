@@ -10,6 +10,9 @@ export interface AdhanAlarmItem {
   hour: number;
   minute: number;
   enabled: boolean;
+  namazHour: number;
+  namazMinute: number;
+  namazEnabled: boolean;
 }
 
 export type AutoUpdateIntervalHours = 12 | 24 | 72 | 168;
@@ -55,6 +58,36 @@ export const ADHAN_TRACKS: AdhanTrack[] = [
   },
 ];
 
+export const NAMAZ_MILD_SOUND_URL = `${import.meta.env.BASE_URL}audio/namaz-mild.wav`;
+
+const DEFAULT_NAMAZ_OFFSETS: Record<AdhanAlarmItem['id'], number> = {
+  fajr: 20,
+  dhuhr: 15,
+  asr: 15,
+  maghrib: 5,
+  isha: 15,
+};
+
+export function addMinutesToTime(
+  hour: number,
+  minute: number,
+  deltaMinutes: number,
+): {hour: number; minute: number} {
+  const total = ((hour * 60 + minute + deltaMinutes) % (24 * 60) + 24 * 60) % (24 * 60);
+  return {
+    hour: Math.floor(total / 60),
+    minute: total % 60,
+  };
+}
+
+export function getNamazOffsetMinutes(alarm: Pick<AdhanAlarmItem, 'hour' | 'minute' | 'namazHour' | 'namazMinute'>): number {
+  const adhanTotal = alarm.hour * 60 + alarm.minute;
+  const namazTotal = alarm.namazHour * 60 + alarm.namazMinute;
+  let diff = namazTotal - adhanTotal;
+  if (diff < 0) diff += 24 * 60;
+  return diff;
+}
+
 const STORAGE_KEY = 'family_adhan_alarms_v1';
 
 export function createDefaultAdhanSettings(): AdhanAlarmSettings {
@@ -67,11 +100,11 @@ export function createDefaultAdhanSettings(): AdhanAlarmSettings {
     autoUpdateIntervalHours: 24,
     lastAutoSyncAt: null,
     alarms: [
-      {id: 'fajr', name: 'Fajr', hour: 5, minute: 20, enabled: true},
-      {id: 'dhuhr', name: 'Dhuhr', hour: 12, minute: 2, enabled: true},
-      {id: 'asr', name: 'Asr', hour: 15, minute: 47, enabled: true},
-      {id: 'maghrib', name: 'Maghrib', hour: 17, minute: 24, enabled: true},
-      {id: 'isha', name: 'Isha', hour: 18, minute: 44, enabled: true},
+      {id: 'fajr', name: 'Fajr', hour: 5, minute: 20, enabled: true, namazHour: 5, namazMinute: 40, namazEnabled: true},
+      {id: 'dhuhr', name: 'Dhuhr', hour: 12, minute: 2, enabled: true, namazHour: 12, namazMinute: 17, namazEnabled: true},
+      {id: 'asr', name: 'Asr', hour: 15, minute: 47, enabled: true, namazHour: 16, namazMinute: 2, namazEnabled: true},
+      {id: 'maghrib', name: 'Maghrib', hour: 17, minute: 24, enabled: true, namazHour: 17, namazMinute: 29, namazEnabled: true},
+      {id: 'isha', name: 'Isha', hour: 18, minute: 44, enabled: true, namazHour: 18, namazMinute: 59, namazEnabled: true},
     ],
   };
 }
@@ -90,11 +123,21 @@ export function loadAdhanSettings(): AdhanAlarmSettings {
       if (!hit) return def;
       const hour = Number.isFinite(hit.hour) ? Math.max(0, Math.min(23, Math.trunc(hit.hour))) : def.hour;
       const minute = Number.isFinite(hit.minute) ? Math.max(0, Math.min(59, Math.trunc(hit.minute))) : def.minute;
+      const fallbackNamaz = addMinutesToTime(hour, minute, DEFAULT_NAMAZ_OFFSETS[def.id]);
+      const namazHour = Number.isFinite(hit.namazHour)
+        ? Math.max(0, Math.min(23, Math.trunc(hit.namazHour as number)))
+        : fallbackNamaz.hour;
+      const namazMinute = Number.isFinite(hit.namazMinute)
+        ? Math.max(0, Math.min(59, Math.trunc(hit.namazMinute as number)))
+        : fallbackNamaz.minute;
       return {
         ...def,
         hour,
         minute,
         enabled: Boolean(hit.enabled),
+        namazHour,
+        namazMinute,
+        namazEnabled: typeof hit.namazEnabled === 'boolean' ? hit.namazEnabled : def.namazEnabled,
       };
     });
     const validInterval = AUTO_UPDATE_INTERVALS.some((opt) => opt.value === parsed.autoUpdateIntervalHours)
@@ -135,6 +178,13 @@ export function resolveAdhanAudioUrl(_settings?: AdhanAlarmSettings): string {
     return new URL(url, window.location.origin).toString();
   }
   return url;
+}
+
+export function resolveNamazAudioUrl(): string {
+  if (NAMAZ_MILD_SOUND_URL.startsWith('/') && typeof window !== 'undefined') {
+    return new URL(NAMAZ_MILD_SOUND_URL, window.location.origin).toString();
+  }
+  return NAMAZ_MILD_SOUND_URL;
 }
 
 export function formatTime12h(hour: number, minute: number): string {
@@ -241,9 +291,10 @@ interface NativeAdhanAlarmPlugin {
     alarmsJson: string;
     audioUrl: string;
     localAudioPath?: string;
-  }): Promise<{scheduled?: number}>;
+    namazAudioUrl?: string;
+  }): Promise<{scheduled?: number; adhanScheduled?: number; namazScheduled?: number}>;
   cancelAllAlarms(): Promise<void>;
-  playPreview(options: {url: string; localAudioPath?: string}): Promise<void>;
+  playPreview(options: {url: string; localAudioPath?: string; kind?: 'adhan' | 'namaz'}): Promise<void>;
   stopPreview(): Promise<void>;
   canScheduleExactAlarms?(): Promise<{allowed?: boolean}>;
   openExactAlarmSettings?(): Promise<void>;
@@ -325,12 +376,25 @@ export async function refreshDownloadedAdhanAudio(): Promise<Record<string, Down
 export async function syncNativeAdhanAlarms(
   settings: AdhanAlarmSettings,
   downloadedOverride?: Record<string, DownloadedAdhanFile>,
-): Promise<{nativeSynced: boolean; scheduledCount: number}> {
+): Promise<{
+  nativeSynced: boolean;
+  scheduledCount: number;
+  adhanScheduledCount: number;
+  namazScheduledCount: number;
+}> {
   const plugin = getNativeAdhanAlarmPlugin();
   const audioUrl = resolveAdhanAudioUrl(settings);
-  const enabledCount = settings.alarms.filter((a) => a.enabled).length;
+  const namazAudioUrl = resolveNamazAudioUrl();
+  const adhanEnabledCount = settings.alarms.filter((a) => a.enabled).length;
+  const namazEnabledCount = settings.alarms.filter((a) => a.namazEnabled).length;
+  const enabledCount = adhanEnabledCount + namazEnabledCount;
   if (!plugin) {
-    return {nativeSynced: false, scheduledCount: enabledCount};
+    return {
+      nativeSynced: false,
+      scheduledCount: enabledCount,
+      adhanScheduledCount: adhanEnabledCount,
+      namazScheduledCount: namazEnabledCount,
+    };
   }
   const files = downloadedOverride ?? getCachedLocalAudioPaths();
   const localAudioPath = files[settings.selectedTrackId]?.localPath || '';
@@ -338,10 +402,15 @@ export async function syncNativeAdhanAlarms(
     alarmsJson: JSON.stringify(settings.alarms),
     audioUrl,
     localAudioPath,
+    namazAudioUrl,
   });
   return {
     nativeSynced: true,
     scheduledCount: typeof res?.scheduled === 'number' ? res.scheduled : enabledCount,
+    adhanScheduledCount:
+      typeof res?.adhanScheduled === 'number' ? res.adhanScheduled : adhanEnabledCount,
+    namazScheduledCount:
+      typeof res?.namazScheduled === 'number' ? res.namazScheduled : namazEnabledCount,
   };
 }
 
@@ -356,6 +425,24 @@ export function shouldAutoUpdatePrayerTimes(
 }
 
 let autoUpdateInFlight: Promise<AdhanAlarmSettings | null> | null = null;
+
+export function applyAdhanTimingsPreservingNamazOffset(
+  alarms: AdhanAlarmItem[],
+  timings: Record<AdhanAlarmItem['id'], {hour: number; minute: number}>,
+): AdhanAlarmItem[] {
+  return alarms.map((a) => {
+    const offset = getNamazOffsetMinutes(a);
+    const nextAdhan = timings[a.id];
+    const nextNamaz = addMinutesToTime(nextAdhan.hour, nextAdhan.minute, offset);
+    return {
+      ...a,
+      hour: nextAdhan.hour,
+      minute: nextAdhan.minute,
+      namazHour: nextNamaz.hour,
+      namazMinute: nextNamaz.minute,
+    };
+  });
+}
 
 export async function runAutoUpdateIfDue(
   force = false,
@@ -373,11 +460,7 @@ export async function runAutoUpdateIfDue(
         ...current,
         lastFetchedDate: readableDate,
         lastAutoSyncAt: Date.now(),
-        alarms: current.alarms.map((a) => ({
-          ...a,
-          hour: timings[a.id].hour,
-          minute: timings[a.id].minute,
-        })),
+        alarms: applyAdhanTimingsPreservingNamazOffset(current.alarms, timings),
       };
       saveAdhanSettings(updated);
       await syncNativeAdhanAlarms(updated);
