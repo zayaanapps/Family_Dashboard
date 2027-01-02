@@ -111,6 +111,7 @@ function hasAccountsQuotaChanged(
       (p.inactivationAlertSubject || '') !== (n.inactivationAlertSubject || '') ||
       (p.inactivationAlertDateIso || '') !== (n.inactivationAlertDateIso || '') ||
       (p.inactivationAlertDismissedAt || '') !== (n.inactivationAlertDismissedAt || '') ||
+      (p.inactivationAlertCheckedIso || '') !== (n.inactivationAlertCheckedIso || '') ||
       p.lastActiveDateIso !== n.lastActiveDateIso ||
       (p.liveFeedUrl || '') !== (n.liveFeedUrl || '') ||
       p.notes !== n.notes ||
@@ -399,6 +400,12 @@ export function GoogleAccountsView({
             if (ownerQuota.inactivityMailCheckedIso) {
               mailCheckedIso = ownerQuota.inactivityMailCheckedIso;
               checkedMailInboxes.push(ownerQuota.email || OWNER_EMAIL);
+            } else if (
+              ownerQuota.inactivityMailAuthorized === false &&
+              ownerQuota.inactivityMailError &&
+              (options?.pullSheetFirst || options?.manual)
+            ) {
+              setSheetSyncError(`Gmail scan error: ${ownerQuota.inactivityMailError}`);
             }
             if (Array.isArray(ownerQuota.inactivityWarnings)) {
               collectedWarnings.push(
@@ -840,7 +847,9 @@ export function GoogleAccountsView({
         const res = await fetchOwnerInactivityMailAlerts(userEmail, {force: true});
         if (!res.mailAuthorized) {
           throw new Error(
-            'Redeploy & authorize updated Apps Script once so Gmail inactivation scan can run.',
+            res.error
+              ? `Gmail scan error: ${res.error}`
+              : 'Redeploy & authorize updated Apps Script once so Gmail inactivation scan can run.',
           );
         }
         if (res.checkedIso) {

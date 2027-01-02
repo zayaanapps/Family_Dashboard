@@ -1206,12 +1206,30 @@ function scanInactivityWarningEmails_(headers, inboxEmail, forceScan) {
         {method: 'get', headers: headers, muteHttpExceptions: true},
       );
       if (profRes.getResponseCode() < 200 || profRes.getResponseCode() >= 300) {
-        return {mailAuthorized: false, warnings: [], checkedIso: null};
+        var profErrMsg = '';
+        try {
+          var profErrJson = JSON.parse(profRes.getContentText() || '{}');
+          profErrMsg = (profErrJson.error && profErrJson.error.message) || '';
+        } catch (ePe) {}
+        return {
+          mailAuthorized: false,
+          warnings: [],
+          checkedIso: null,
+          error:
+            'Gmail profile HTTP ' +
+            profRes.getResponseCode() +
+            (profErrMsg ? ': ' + profErrMsg : ''),
+        };
       }
       var prof = JSON.parse(profRes.getContentText() || '{}');
       resolvedInbox = normalizeEmail(inboxEmail || prof.emailAddress || OWNER_EMAIL);
     } catch (profErr) {
-      return {mailAuthorized: false, warnings: [], checkedIso: null};
+      return {
+        mailAuthorized: false,
+        warnings: [],
+        checkedIso: null,
+        error: String(profErr && profErr.message ? profErr.message : profErr),
+      };
     }
 
     var qStr =
@@ -1222,7 +1240,20 @@ function scanInactivityWarningEmails_(headers, inboxEmail, forceScan) {
       {method: 'get', headers: headers, muteHttpExceptions: true},
     );
     if (searchRes.getResponseCode() < 200 || searchRes.getResponseCode() >= 300) {
-      return {mailAuthorized: false, warnings: [], checkedIso: null};
+      var sErrMsg = '';
+      try {
+        var sErrJson = JSON.parse(searchRes.getContentText() || '{}');
+        sErrMsg = (sErrJson.error && sErrJson.error.message) || '';
+      } catch (eSe) {}
+      return {
+        mailAuthorized: false,
+        warnings: [],
+        checkedIso: null,
+        error:
+          'Gmail search HTTP ' +
+          searchRes.getResponseCode() +
+          (sErrMsg ? ': ' + sErrMsg : ''),
+      };
     }
     var searchData = JSON.parse(searchRes.getContentText() || '{}');
     var msgs = Array.isArray(searchData.messages) ? searchData.messages : [];
@@ -1296,7 +1327,12 @@ function scanInactivityWarningEmails_(headers, inboxEmail, forceScan) {
 
     return {mailAuthorized: true, warnings: warnings, checkedIso: nowIso};
   } catch (err) {
-    return {mailAuthorized: false, warnings: [], checkedIso: null};
+    return {
+      mailAuthorized: false,
+      warnings: [],
+      checkedIso: null,
+      error: String(err && err.message ? err.message : err),
+    };
   }
 }
 
@@ -1309,6 +1345,7 @@ function handleGetInactivityMailAlerts(forceScan) {
     mailAuthorized: res.mailAuthorized,
     warnings: res.warnings,
     checkedIso: res.checkedIso,
+    error: res.error || '',
   };
 }
 
@@ -1653,6 +1690,8 @@ function handleGetOwnerLiveQuota() {
     otherItems: otherItems,
     inactivityWarnings: inactivityMail.warnings,
     inactivityMailCheckedIso: inactivityMail.checkedIso,
+    inactivityMailAuthorized: inactivityMail.mailAuthorized,
+    inactivityMailError: inactivityMail.error || '',
     recentActivity: recentActivity,
     recentActivityCheckedIso: nowIso,
     checkedAt: todayDate,

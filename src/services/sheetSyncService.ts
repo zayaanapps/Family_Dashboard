@@ -236,6 +236,8 @@ export interface OwnerLiveDriveQuota {
   otherItems?: Array<{name: string; gb: number; count?: number}>;
   inactivityWarnings?: InactivationMailWarning[];
   inactivityMailCheckedIso?: string | null;
+  inactivityMailAuthorized?: boolean;
+  inactivityMailError?: string;
   recentActivity?: AccountActivityEntry[];
   recentActivityCheckedIso?: string | null;
   checkedAt: string;
@@ -267,6 +269,7 @@ export async function fetchOwnerInactivityMailAlerts(
   warnings: InactivationMailWarning[];
   checkedIso: string | null;
   mailAuthorized: boolean;
+  error?: string;
 }> {
   const data = await postAppsScript<{
     ok: boolean;
@@ -284,6 +287,7 @@ export async function fetchOwnerInactivityMailAlerts(
     warnings: Array.isArray(data.warnings) ? data.warnings : [],
     checkedIso: data.checkedIso || null,
     mailAuthorized: data.mailAuthorized !== false,
+    error: data.error || undefined,
   };
 }
 
