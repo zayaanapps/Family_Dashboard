@@ -21,6 +21,7 @@ import {AdhanNoticeBar} from './components/AdhanNoticeBar';
 import {AndroidApkBanner} from './components/AndroidApkBanner';
 import {AppPermissionsView} from './components/AppPermissionsView';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
+import {AuthenticatorView} from './components/AuthenticatorView';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
 import {BottomSheet} from './components/BottomSheet';
@@ -683,6 +684,13 @@ export default function App() {
                       immediate: meta?.immediate,
                     });
                   }}
+                />
+              )}
+              {activeTab === 'authenticator' && (
+                <AuthenticatorView
+                  userEmail={googleAuth.user?.email}
+                  workspaceVersion={userScopeVersion}
+                  onBack={() => handleBackStep(false)}
                 />
               )}
               {activeTab === 'more' && (

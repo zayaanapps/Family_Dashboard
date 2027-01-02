@@ -1,4 +1,12 @@
-export type NavTab = 'home' | 'family' | 'tasks' | 'notes' | 'calendar' | 'google' | 'more';
+export type NavTab =
+  | 'home'
+  | 'family'
+  | 'tasks'
+  | 'notes'
+  | 'calendar'
+  | 'google'
+  | 'authenticator'
+  | 'more';
 
 export type QuickModule =
   | 'prayer'

@@ -1,4 +1,4 @@
-import {CheckSquare, HardDrive, Home, Menu, StickyNote, Users} from 'lucide-react';
+import {CheckSquare, HardDrive, Home, KeyRound, Menu, StickyNote, Users} from 'lucide-react';
 import type {NavTab} from '../types';
 
 interface SideNavProps {
@@ -19,6 +19,7 @@ const NAV_ITEMS: Array<{
   {id: 'tasks', label: 'Tasks', icon: CheckSquare},
   {id: 'notes', label: 'Notes', icon: StickyNote},
   {id: 'google', label: 'Google', icon: HardDrive},
+  {id: 'authenticator', label: 'Authenticator', icon: KeyRound},
   {id: 'more', label: 'More', icon: Menu},
 ];
 

@@ -6,6 +6,7 @@ import {
   Files,
   HardDrive,
   Images,
+  KeyRound,
   LayoutGrid,
   MapPin,
   MoonStar,
@@ -602,6 +603,13 @@ export function MoreView({
       desc: 'Gmail, Photos, Drive, Docs, Slides & quota',
       icon: HardDrive,
       onClick: () => onSelectTab('google'),
+    },
+    {
+      id: 'authenticator',
+      label: 'Authenticator',
+      desc: '2FA codes · Local (Firebase sync later)',
+      icon: KeyRound,
+      onClick: () => onSelectTab('authenticator'),
     },
     {
       id: 'announcements',
