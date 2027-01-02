@@ -2,7 +2,10 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
   Bell,
   Bookmark,
   CalendarClock,
@@ -18,7 +21,6 @@ import {
   HardDrive,
   Images,
   Lock,
-  LogIn,
   Mail,
   Pencil,
   Plus,
@@ -45,7 +47,6 @@ import {
   isValidLiveFeedUrl,
   loadAccountsLastSyncedAt,
   loadManagedAccounts,
-  loginAndCheckGoogleAccount,
   mergeManagedAccounts,
   normalizeInactivityWarnings,
   normalizeRecentActivity,
@@ -95,6 +96,9 @@ function hasAccountsQuotaChanged(
   next: ManagedGoogleAccount[],
 ): boolean {
   if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i++) {
+    if (prev[i].email !== next[i].email) return true;
+  }
   const prevMap = new Map(prev.map((a) => [a.email, a]));
   for (const n of next) {
     const p = prevMap.get(n.email);
@@ -152,6 +156,7 @@ export function GoogleAccountsView({
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [expandedActivityIds, setExpandedActivityIds] = useState<Record<string, boolean>>({});
   const [expandedOtherIds, setExpandedOtherIds] = useState<Record<string, boolean>>({});
+  const [reorderMode, setReorderMode] = useState(false);
   const [notice, setNotice] = useState<{type: 'ok' | 'error'; text: string} | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -619,33 +624,34 @@ export function GoogleAccountsView({
   );
 
   const visibleAccounts = useMemo(() => {
-    return [...accounts]
-      .filter((acc) => {
-        if (filterTag === 'all') return true;
-        if (filterTag === 'mail_alert') {
-          return Boolean(acc.inactivationAlertDetected);
-        }
-        if (filterTag === 'needs_check') {
-          return getInactivityStatus(acc.lastActiveDateIso).level !== 'active';
-        }
-        if (filterTag === 'near_full') {
-          return (
-            acc.storageUsedGb !== null &&
-            acc.storageLimitGb > 0 &&
-            (acc.storageUsedGb / acc.storageLimitGb) * 100 >= 80
-          );
-        }
-        return acc.tags.includes(filterTag);
-      })
-      .sort((a, b) => {
-        if (Boolean(a.inactivationAlertDetected) !== Boolean(b.inactivationAlertDetected)) {
-          return a.inactivationAlertDetected ? -1 : 1;
-        }
-        const sa = getInactivityStatus(a.lastActiveDateIso).daysSinceActive;
-        const sb = getInactivityStatus(b.lastActiveDateIso).daysSinceActive;
-        return sb - sa;
-      });
+    return accounts.filter((acc) => {
+      if (filterTag === 'all') return true;
+      if (filterTag === 'mail_alert') {
+        return Boolean(acc.inactivationAlertDetected);
+      }
+      if (filterTag === 'needs_check') {
+        return getInactivityStatus(acc.lastActiveDateIso).level !== 'active';
+      }
+      if (filterTag === 'near_full') {
+        return (
+          acc.storageUsedGb !== null &&
+          acc.storageLimitGb > 0 &&
+          (acc.storageUsedGb / acc.storageLimitGb) * 100 >= 80
+        );
+      }
+      return acc.tags.includes(filterTag);
+    });
   }, [accounts, filterTag]);
+
+  const handleMoveAccount = (id: string, direction: -1 | 1) => {
+    const idx = accountsRef.current.findIndex((a) => a.id === id);
+    const targetIdx = idx + direction;
+    if (idx === -1 || targetIdx < 0 || targetIdx >= accountsRef.current.length) return;
+    const next = [...accountsRef.current];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    persist(next);
+  };
 
   const openAdd = () => {
     setEditingId(null);
@@ -996,64 +1002,21 @@ export function GoogleAccountsView({
         }
       }
 
-      // 4. Full in-app browser login
-      const quota = await loginAndCheckGoogleAccount(loginHint);
-      const today = getTodayIsoDate();
-      const nowIso = quota.checkedIso || new Date().toISOString();
-      const freeGb = Math.max(0, quota.limitGb - quota.usedGb);
-      const existing = accountsRef.current.find((a) => a.email === quota.email);
-
-      if (existing) {
-        persist(
-          accountsRef.current.map((a) =>
-            a.id === existing.id ? mergeQuotaIntoAccount(a, quota) : a,
-          ),
-        );
+      // 4. Apps Script-only flow: prompt user to connect the account's Apps Script URL
+      if (targetAccount) {
+        openEdit(targetAccount);
         setNotice({
           type: 'ok',
-          text: `Live synced ${quota.email}: ${formatStorageGb(freeGb)} free (${formatStorageGb(quota.usedGb)} / ${formatStorageGb(quota.limitGb)}).`,
+          text: `Connect ${targetAccount.email}'s Apps Script URL below to enable live storage & mail sync.`,
         });
       } else {
-        const added: ManagedGoogleAccount = {
-          id: `ga-${Date.now()}`,
-          email: quota.email,
-          displayName: quota.displayName || '',
-          photoUrl: quota.photoUrl || '',
-          label: quota.displayName || '',
-          tags: ['Backup'],
-          lastActiveDateIso: today,
-          recentActivity: quota.recentActivity || [],
-          recentActivityCheckedIso: quota.recentActivityCheckedIso || nowIso,
-          storageUsedGb: quota.usedGb,
-          storageLimitGb: quota.limitGb,
-          storageDriveGb: quota.driveGb,
-          storageTrashGb: quota.trashGb,
-          storagePhotosMailGb: quota.photosMailGb,
-          storageGmailGb: quota.gmailGb ?? null,
-          storagePhotosGb: quota.photosGb ?? null,
-          storageSheetsGb: quota.sheetsGb,
-          storageDocsGb: quota.docsGb,
-          storageSlidesGb: quota.slidesGb,
-          storageMediaGb: quota.mediaGb,
-          storageOtherGb: quota.otherGb,
-          storageOtherItems: quota.otherItems,
-          storageCheckedAt: today,
-          storageCheckedIso: nowIso,
-          liveFeedUrl: '',
-          notes: '',
-          updatedAt: nowIso,
-        };
-        persist([added, ...accountsRef.current]);
-        setNotice({
-          type: 'ok',
-          text: `Added ${quota.email} · ${formatStorageGb(freeGb)} free of ${formatStorageGb(quota.limitGb)}.`,
-        });
+        openAdd();
       }
       setNowMs(Date.now());
     } catch (err) {
       setNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Google login was cancelled or blocked.',
+        text: err instanceof Error ? err.message : 'Unable to refresh account via Apps Script.',
       });
     } finally {
       setActiveLoginEmail(null);
@@ -1116,7 +1079,9 @@ export function GoogleAccountsView({
         ok: true,
         text: hasGmailReady
           ? `Verified ${res.email} · ${formatStorageGb(freeGb)} free · Gmail/Photos split & 7d mail sync ON. Tap Save!`
-          : `Connected ${res.email} (${formatStorageGb(freeGb)} free), but Gmail isn't enabled yet—in Apps Script tap Services (+) → Gmail API → Add, deploy a New version, then tap Test again.`,
+          : res.gmailError
+            ? `Connected ${res.email} (${formatStorageGb(freeGb)} free), but Gmail returned: ${res.gmailError}`
+            : `Connected ${res.email} (${formatStorageGb(freeGb)} free), but Gmail isn't enabled yet—in Apps Script tap Services (+) → Gmail API → Add, deploy a New version, then tap Test again.`,
       });
     } catch (err) {
       setFeedTestResult({
@@ -1305,18 +1270,11 @@ export function GoogleAccountsView({
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          disabled={activeLoginEmail !== null}
-          onClick={() => void handleRefreshAccountOrLogin()}
-          className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-[11.5px] font-semibold text-white hover:bg-accent-hover active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+          onClick={openAdd}
+          className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent px-3 text-[11.5px] font-semibold text-white hover:bg-accent-hover active:scale-[0.99] cursor-pointer"
         >
-          {activeLoginEmail === '__new__' ? (
-            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <LogIn className="h-3.5 w-3.5" />
-          )}
-          <span>
-            {activeLoginEmail === '__new__' ? 'Checking quota…' : 'Add via Google Login'}
-          </span>
+          <Plus className="h-3.5 w-3.5" />
+          <span>Add Account (Apps Script)</span>
         </button>
         {(isOwnerEffective || hasLiveFeedAccounts) && (
           <button
@@ -1334,51 +1292,74 @@ export function GoogleAccountsView({
             <span>Check Mail</span>
           </button>
         )}
-        <button
-          type="button"
-          onClick={openAdd}
-          className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl border border-line bg-surface px-2.5 text-[11.5px] font-semibold text-ink hover:border-accent/45 hover:bg-accent-soft/50 cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5 text-accent" />
-          <span>Manual</span>
-        </button>
       </div>
 
-      {/* Compact Filter Strip */}
+      {/* Compact Filter Strip & Rearrange Toggle */}
       {accounts.length > 0 && (
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {[
-            {id: 'all', label: `All (${accounts.length})`},
-            ...(stats.mailWarningsCount > 0
-              ? [{id: 'mail_alert', label: `Mail Alert (${stats.mailWarningsCount})`}]
-              : []),
-            {
-              id: 'needs_check',
-              label:
-                stats.needsCheckCount > 0
-                  ? `Needs check (${stats.needsCheckCount})`
-                  : 'Needs check',
-            },
-            {
-              id: 'near_full',
-              label:
-                stats.nearFullCount > 0 ? `Near full (${stats.nearFullCount})` : 'Near full',
-            },
-            ...allTags.map((t) => ({id: t, label: t})),
-          ].map((opt) => (
+        <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {[
+              {id: 'all', label: `All (${accounts.length})`},
+              ...(stats.mailWarningsCount > 0
+                ? [{id: 'mail_alert', label: `Mail Alert (${stats.mailWarningsCount})`}]
+                : []),
+              {
+                id: 'needs_check',
+                label:
+                  stats.needsCheckCount > 0
+                    ? `Needs check (${stats.needsCheckCount})`
+                    : 'Needs check',
+              },
+              {
+                id: 'near_full',
+                label:
+                  stats.nearFullCount > 0 ? `Near full (${stats.nearFullCount})` : 'Near full',
+              },
+              ...allTags.map((t) => ({id: t, label: t})),
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setFilterTag(opt.id);
+                  if (opt.id !== 'all') setReorderMode(false);
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
+                  filterTag === opt.id
+                    ? 'border-accent bg-accent-soft text-accent font-semibold'
+                    : 'border-line bg-surface text-ink-muted hover:text-ink'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {accounts.length > 1 && (
             <button
-              key={opt.id}
               type="button"
-              onClick={() => setFilterTag(opt.id)}
-              className={`shrink-0 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer ${
-                filterTag === opt.id
-                  ? 'border-accent bg-accent-soft text-accent font-semibold'
-                  : 'border-line bg-surface text-ink-muted hover:text-ink'
+              onClick={() => {
+                setReorderMode((prev) => {
+                  const next = !prev;
+                  if (next) setFilterTag('all');
+                  return next;
+                });
+              }}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                reorderMode
+                  ? 'border-accent bg-accent text-white'
+                  : 'border-line bg-surface text-ink-muted hover:border-accent/45 hover:text-accent'
               }`}
             >
-              {opt.label}
+              <ArrowUpDown className="h-3 w-3" />
+              <span>{reorderMode ? 'Done' : 'Order'}</span>
             </button>
-          ))}
+          )}
+        </div>
+      )}
+
+      {reorderMode && accounts.length > 1 && (
+        <div className="rounded-lg border border-accent/45 bg-accent-soft px-2.5 py-1 text-center text-[10px] font-medium text-accent">
+          Tap ↑ / ↓ on any account to rearrange — saved automatically.
         </div>
       )}
 
@@ -1393,7 +1374,7 @@ export function GoogleAccountsView({
           </p>
           <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">
             {accounts.length === 0
-              ? 'Tap “Add via Google Login” to view separated Gmail, Photos, Drive, Sheets, Docs, Slides & Other storage.'
+              ? 'Tap “Add Account (Apps Script)” to view separated Gmail, Drive, Photos & Other storage.'
               : 'Try switching to All or a different filter tag.'}
           </p>
         </div>
@@ -1598,38 +1579,79 @@ export function GoogleAccountsView({
                     </div>
                   </div>
 
-                  {/* Compact Action Buttons */}
+                  {/* Compact Action Buttons (or ↑ / ↓ Rearrange Controls) */}
                   <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={activeLoginEmail !== null}
-                      onClick={() => void handleRefreshAccountOrLogin(acc.email)}
-                      title={
-                        hasLiveFeed || isOwnerAutoAccount
-                          ? '24/7 live storage refresh'
-                          : canSilentRefresh
-                            ? 'Live refresh storage'
-                            : 'Refresh via Google Login'
-                      }
-                      className="inline-flex h-5.5 items-center gap-0.5 rounded-md border border-line bg-accent-soft px-1.5 text-[9px] font-semibold text-accent hover:border-accent/45 disabled:opacity-50 cursor-pointer"
-                    >
-                      {isRefreshingThis ? (
-                        <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                      ) : hasLiveFeed || isOwnerAutoAccount ? (
-                        <Radio className="h-2.5 w-2.5" />
-                      ) : (
-                        <RefreshCw className="h-2.5 w-2.5" />
-                      )}
-                      <span>{isRefreshingThis ? '…' : canSilentRefresh ? 'Live' : 'Login'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openEdit(acc)}
-                      aria-label={`Edit ${acc.email}`}
-                      className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md border border-line bg-canvas text-ink-muted hover:text-ink cursor-pointer"
-                    >
-                      <Pencil className="h-2.5 w-2.5" />
-                    </button>
+                    {reorderMode ? (() => {
+                      const posIdx = accounts.findIndex((a) => a.id === acc.id);
+                      const isFirst = posIdx <= 0;
+                      const isLast = posIdx === -1 || posIdx >= accounts.length - 1;
+                      return (
+                        <>
+                          <span className="rounded border border-line bg-canvas px-1 py-0.5 text-[9px] font-bold text-ink-muted tabular-nums">
+                            #{posIdx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isFirst}
+                            onClick={() => handleMoveAccount(acc.id, -1)}
+                            aria-label={`Move ${acc.email} up`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-line bg-accent-soft text-accent hover:border-accent/50 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isLast}
+                            onClick={() => handleMoveAccount(acc.id, 1)}
+                            aria-label={`Move ${acc.email} down`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-line bg-accent-soft text-accent hover:border-accent/50 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                        </>
+                      );
+                    })() : (
+                      <>
+                        {canSilentRefresh ? (
+                          <button
+                            type="button"
+                            disabled={activeLoginEmail !== null}
+                            onClick={() => void handleRefreshAccountOrLogin(acc.email)}
+                            title={
+                              hasLiveFeed || isOwnerAutoAccount
+                                ? '24/7 live storage refresh'
+                                : 'Live refresh storage'
+                            }
+                            className="inline-flex h-5.5 items-center gap-0.5 rounded-md border border-line bg-accent-soft px-1.5 text-[9px] font-semibold text-accent hover:border-accent/45 disabled:opacity-50 cursor-pointer"
+                          >
+                            {isRefreshingThis ? (
+                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                            ) : (
+                              <Radio className="h-2.5 w-2.5" />
+                            )}
+                            <span>{isRefreshingThis ? '…' : 'Live'}</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openEdit(acc)}
+                            title="Connect Apps Script URL"
+                            className="inline-flex h-5.5 items-center gap-0.5 rounded-md border border-line bg-canvas px-1.5 text-[9px] font-semibold text-ink-muted hover:border-accent/45 hover:text-accent cursor-pointer"
+                          >
+                            <Radio className="h-2.5 w-2.5" />
+                            <span>Setup</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEdit(acc)}
+                          aria-label={`Edit ${acc.email}`}
+                          className="inline-flex h-5.5 w-5.5 items-center justify-center rounded-md border border-line bg-canvas text-ink-muted hover:text-ink cursor-pointer"
+                        >
+                          <Pencil className="h-2.5 w-2.5" />
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -2147,11 +2169,15 @@ export function GoogleAccountsView({
                     <span>Storage breakdown not checked yet</span>
                     <button
                       type="button"
-                      disabled={activeLoginEmail !== null}
-                      onClick={() => void handleRefreshAccountOrLogin(acc.email)}
+                      disabled={canSilentRefresh && activeLoginEmail !== null}
+                      onClick={() =>
+                        canSilentRefresh
+                          ? void handleRefreshAccountOrLogin(acc.email)
+                          : openEdit(acc)
+                      }
                       className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50"
                     >
-                      Check live
+                      {canSilentRefresh ? 'Refresh now' : 'Connect Script'}
                     </button>
                   </div>
                 )}
@@ -2503,9 +2529,8 @@ export function GoogleAccountsView({
               <div className="flex items-center gap-2 rounded-xl border border-line-subtle bg-surface px-2.5 py-2 text-[10.5px] text-ink-muted">
                 <Lock className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
                 <span>
-                  Last active, storage, and quota cannot be edited manually — they update automatically after{' '}
-                  <strong className="font-semibold text-ink">Google Login</strong> or{' '}
-                  <strong className="font-semibold text-ink">24/7 Apps Script</strong>.
+                  Last active, storage, and quota cannot be edited manually — they update automatically via{' '}
+                  <strong className="font-semibold text-ink">Apps Script</strong>.
                 </span>
               </div>
             )}
@@ -2519,7 +2544,7 @@ export function GoogleAccountsView({
                     </span>
                     <div>
                       <div className="text-[11px] font-semibold text-ink">
-                        24/7 Live Quota, Activity &amp; Mail Feed (Optional)
+                        24/7 Apps Script Live Feed
                       </div>
                       <div className="text-[10px] text-ink-muted">
                         Auto-updates storage, recent Drive/Gmail activity &amp; inactivation mail on Android &amp; Web

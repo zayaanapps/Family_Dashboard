@@ -90,6 +90,7 @@ export interface DriveAccountLoginResult {
   otherItems: NamedStorageItem[];
   inactivityWarnings?: InactivationMailWarning[];
   inactivityMailCheckedIso?: string | null;
+  gmailError?: string;
   recentActivity?: AccountActivityEntry[];
   recentActivityCheckedIso?: string | null;
   checkedIso: string;
@@ -1156,6 +1157,7 @@ export async function fetchQuotaFromLiveFeedUrl(
     inactivityWarnings: Array.isArray(data.inactivityWarnings) ? data.inactivityWarnings : undefined,
     inactivityMailCheckedIso:
       typeof data.inactivityMailCheckedIso === 'string' ? data.inactivityMailCheckedIso : null,
+    gmailError: typeof data.gmailError === 'string' && data.gmailError ? data.gmailError : undefined,
     recentActivity: normalizeRecentActivity(data.recentActivity),
     recentActivityCheckedIso:
       typeof data.recentActivityCheckedIso === 'string' ? data.recentActivityCheckedIso : null,
@@ -1255,7 +1257,7 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
   var used = Number(q.usage || 0), limit = Number(q.limit || 15 * gb);
   var drive = Number(q.usageInDrive || 0), trash = Number(q.usageInDriveTrash || 0);
   var photosMail = Math.max(0, used - drive);
-  var gmailBytes = null, inactivityWarnings = [], gmailActivity = [], mailCheckedIso = null;
+  var gmailBytes = null, inactivityWarnings = [], gmailActivity = [], mailCheckedIso = null, gmailError = '';
   function readLatestMsg_(queryStr, srcType, fallbackTitle, maxRes) {
     try {
       var sr = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/messages?maxResults=' + (maxRes || 1) + '&q=' + encodeURIComponent(queryStr), { headers: headers, muteHttpExceptions: true });
@@ -1325,7 +1327,11 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
   }
   try {
     var pRes = UrlFetchApp.fetch('https://www.googleapis.com/gmail/v1/users/me/profile', { headers: headers, muteHttpExceptions: true });
-    if (pRes.getResponseCode() >= 200 && pRes.getResponseCode() < 300) {
+    if (pRes.getResponseCode() < 200 || pRes.getResponseCode() >= 300) {
+      var pErr = '';
+      try { var pj = JSON.parse(pRes.getContentText() || '{}'); pErr = (pj.error && pj.error.message) || ''; } catch (ePj) {}
+      gmailError = 'Gmail profile HTTP ' + pRes.getResponseCode() + (pErr ? ': ' + pErr : '');
+    } else {
       var prof = JSON.parse(pRes.getContentText() || '{}');
       var mTotal = Number(prof.messagesTotal || 0), hId = String(prof.historyId || '');
       var sc = CacheService.getScriptCache(), sp = PropertiesService.getScriptProperties(), nowT = Date.now();
@@ -1396,6 +1402,10 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
           mailCheckedIso = new Date(nowT).toISOString();
           var iStr = JSON.stringify({ w: inactivityWarnings, checkedIso: mailCheckedIso, ts: nowT });
           try { sc.put('inact_mail_v2', iStr, 21600); sp.setProperty('INACT_MAIL_V2', iStr); } catch (eInPut) {}
+        } else {
+          var sErr = '';
+          try { var sj = JSON.parse(sRes.getContentText() || '{}'); sErr = (sj.error && sj.error.message) || ''; } catch (eSj) {}
+          gmailError = 'Gmail search HTTP ' + sRes.getResponseCode() + (sErr ? ': ' + sErr : '');
         }
       }
       var gaRaw = sc.get('recent_act_v1');
@@ -1410,7 +1420,7 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
         sc.put('recent_act_v1', JSON.stringify({ h: hId, t: mTotal, a: gmailActivity }), 21600);
       }
     }
-  } catch (e) {}
+  } catch (e) { gmailError = String(e && e.message ? e.message : e); }
   var sheets = 0, docs = 0, slides = 0, media = 0, other = 0, buckets = {}, pageToken = '', driveCands = [];
   function addB(n, bytes) {
     if (!bytes || bytes <= 0) return;
@@ -1484,6 +1494,7 @@ export const PER_ACCOUNT_QUOTA_SCRIPT_SNIPPET = `function doGet(e) {
     otherItems: otherItems,
     inactivityWarnings: inactivityWarnings,
     inactivityMailCheckedIso: mailCheckedIso,
+    gmailError: gmailError,
     recentActivity: recentActivity,
     recentActivityCheckedIso: nowIso,
     checkedIso: nowIso
