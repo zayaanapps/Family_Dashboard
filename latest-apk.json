@@ -1,9 +1,14 @@
 {
-  "tagName": "v1.0.35",
-  "name": "Zayaan v1.0.35",
-  "body": "Installable Android APK built automatically on **2027-01-02 08:40 UTC**.\n\n- Latest change: feat(photos): add native device photo sync and ML Kit face detection\n- Package ID: `com.zayaanapps.familydashboard`\n- Signing: Signed Release (`27:50:9D:2A:EC:F7:19:6A:C2:87:39:12:20:01:39:10:17:10:CE:6D`)\n- Download `Family-Dashboard.apk` below to install or update.\n",
-  "publishedAt": "2027-01-02T08:42:14Z",
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.35",
-  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.35/Family-Dashboard.apk",
-  "apkSizeBytes": 36508105
+  "tagName": "v1.0.36",
+  "version": "1.0.36",
+  "name": "Zayaan v1.0.36",
+  "body": "feat: add in-app Google account authentication and management",
+  "notes": [
+    "feat: add in-app Google account authentication and management",
+    "Package ID: com.zayaanapps.familydashboard"
+  ],
+  "publishedAt": "2027-01-02T09:17:28.298Z",
+  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.36/Family-Dashboard.apk",
+  "apkSizeBytes": 36594141,
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.36"
 }

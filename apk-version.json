@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.35",
-  "version": "1.0.35",
-  "name": "Zayaan v1.0.35",
-  "body": "feat(photos): add native device photo sync and ML Kit face detection",
+  "tagName": "v1.0.36",
+  "version": "1.0.36",
+  "name": "Zayaan v1.0.36",
+  "body": "feat: add in-app Google account authentication and management",
   "notes": [
-    "feat(photos): add native device photo sync and ML Kit face detection",
+    "feat: add in-app Google account authentication and management",
     "Package ID: com.zayaanapps.familydashboard"
   ],
-  "publishedAt": "2027-01-02T08:42:15.075Z",
-  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.35/Family-Dashboard.apk",
-  "apkSizeBytes": 36508105,
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.35"
+  "publishedAt": "2027-01-02T09:17:28.298Z",
+  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.36/Family-Dashboard.apk",
+  "apkSizeBytes": 36594141,
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.36"
 }
