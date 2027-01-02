@@ -1,6 +1,4 @@
 import {
-  Bell,
-  BellOff,
   Check,
   Download,
   ExternalLink,
@@ -125,49 +123,6 @@ export function AppUpdateCard({appUpdate}: AppUpdateCardProps) {
         <p className="text-[11px] text-ink-muted">
           Tap Check to look for a newer Android APK release in-app.
         </p>
-      )}
-
-      {appUpdate.hasNotificationSupport && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-surface px-2.5 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
-                appUpdate.notificationsEnabled
-                  ? 'bg-accent-soft text-accent'
-                  : 'bg-surface-muted text-ink-soft'
-              }`}
-            >
-              {appUpdate.notificationsEnabled ? (
-                <Bell className="h-3.5 w-3.5" />
-              ) : (
-                <BellOff className="h-3.5 w-3.5" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-ink">Update notifications</p>
-              <p className="truncate text-[10.5px] text-ink-soft">
-                {appUpdate.notificationsEnabled
-                  ? 'On · checks in background'
-                  : 'Off · enable to get APK alerts'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              void (appUpdate.notificationsEnabled
-                ? appUpdate.openNotificationSettings()
-                : appUpdate.enableNotifications())
-            }
-            className={`inline-flex min-h-[32px] shrink-0 items-center rounded-lg px-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
-              appUpdate.notificationsEnabled
-                ? 'border border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink'
-                : 'bg-accent text-white hover:bg-accent-hover'
-            }`}
-          >
-            {appUpdate.notificationsEnabled ? 'Settings' : 'Turn on'}
-          </button>
-        </div>
       )}
     </div>
   );
