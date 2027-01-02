@@ -24,6 +24,7 @@ import {GoogleTasksView} from './components/GoogleTasksView';
 import {HomeDashboard} from './components/HomeDashboard';
 import {MilestonesSheetView} from './components/MilestonesSheetView';
 import {OfflineIndicator} from './components/OfflineIndicator';
+import {ProfileDetailsForm} from './components/ProfileDetailsForm';
 import {CalendarView, FamilyView, MoreView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
 import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGallery';
@@ -414,41 +415,11 @@ export default function App() {
                   setGoogleAuthNotice(null);
                   setShowProfileSheet(true);
                 }}
-                aria-label={
-                  googleAuth.isSignedIn
-                    ? `Google profile: ${googleAuth.user?.displayName || googleAuth.user?.email || 'Signed in'}`
-                    : 'Profile & Login with Google'
-                }
-                title={
-                  googleAuth.isSignedIn
-                    ? googleAuth.user?.email || 'Google Account'
-                    : 'Login with Google'
-                }
+                aria-label="Profile & Google Account"
+                title="Profile"
                 className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-accent shadow-[0_1px_4px_-2px_rgba(0,122,85,0.16)] transition-all hover:border-accent/45 hover:bg-accent-soft/70 active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                {googleAuth.isSignedIn ? (
-                  <>
-                    {googleAuth.user?.photoURL && !profilePhotoError ? (
-                      <img
-                        src={googleAuth.user.photoURL}
-                        alt={googleAuth.user.displayName || 'Profile'}
-                        onError={() => setProfilePhotoError(true)}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full rounded-[10px] object-cover"
-                      />
-                    ) : (
-                      <span className="inline-flex h-full w-full items-center justify-center rounded-[10px] bg-accent-soft text-[11px] font-bold text-accent">
-                        {googleInitials}
-                      </span>
-                    )}
-                    <span
-                      className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full bg-[#007a55] ring-2 ring-surface"
-                      aria-hidden="true"
-                    />
-                  </>
-                ) : (
-                  <User className="h-[18px] w-[18px]" strokeWidth={2} />
-                )}
+                <User className="h-[18px] w-[18px]" strokeWidth={2} />
               </button>
             </div>
           </div>
@@ -1086,6 +1057,11 @@ export default function App() {
               </div>
             )}
           </div>
+
+          <ProfileDetailsForm
+            signedInName={googleAuth.user?.displayName}
+            signedInEmail={googleAuth.user?.email}
+          />
 
           <div className="border-t border-line-subtle pt-3">
             <div className="mb-2 flex items-center justify-between">
