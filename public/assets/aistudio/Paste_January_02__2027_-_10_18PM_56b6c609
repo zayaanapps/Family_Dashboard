@@ -1,0 +1,145 @@
+Drive already mounted at /content/drive; to attempt to forcibly remount, call drive.mount("/content/drive", force_remount=True).
+
+1) Tap/open this link and allow access:
+https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=655293042602-m4hiehlocffv6g47l5j8lvuah49hsiqi.apps.googleusercontent.com&redirect_uri=http%3A%2F%2Flocalhost&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube.upload&state=QplU2R4NB5wGDI6SiaqIf2twenDPrn&code_challenge=vm8607M8WbpFgdwPxb_QKuc5qoczG-7cbMp_w2VzuYw&code_challenge_method=S256&prompt=consent&access_type=offline
+
+2) Copy the FULL http://localhost/?code=... URL from your browser address bar
+   (even if it says 'site can't be reached') and paste it below:
+
+Paste URL here: http://localhost/?state=QplU2R4NB5wGDI6SiaqIf2twenDPrn&iss=https://accounts.google.com&code=4/0Abco6Ulutf_75gM9O8D-J8oIwGKh-wqObmf-BdSlz83DKl5xIh2DQ-s5iQgnHTHW0jKJCg&scope=https://www.googleapis.com/auth/youtube.upload
+Saved reusable login token -> /content/drive/MyDrive/Videos_To_YouTube/youtube_token.json
+
+Pending: 63 video(s) | Uploading today: up to 6 (largest first)
+
+[1/6] Uploading (1052.0 MB): 2022-12 - VID_20221216_201221
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (839.6 MB): 2023-03 - VID_20230322_165402
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (560.0 MB): 2024-09 - VID_20240920_080011
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (529.1 MB): 2022-12 - VID_20221216_193557
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (469.4 MB): 2025-05 - VID_20250504_154159
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (455.9 MB): 2023-05 - VID_20230515_190631
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (442.7 MB): 2025-05 - VID_20250504_154852
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (363.6 MB): 2025-05 - VID_20250504_152330
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (282.7 MB): 2025-05 - VID_20250504_153522
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (258.6 MB): 2024-12 - VID_20241202_184101
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (243.1 MB): 2023-05 - VID_20230515_114348
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (219.2 MB): 2024-02 - VID_20240208_115436
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (206.0 MB): 2023-02 - VID_20230208_123002
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (156.6 MB): 2023-08 - VID_20230809_194635
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (155.9 MB): 2023-09 - VID_20230915_012911
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (153.0 MB): 2025-02 - VID_20250207_223109
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (133.1 MB): 2024-11 - VID_20241127_194031
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (127.7 MB): 2024-02 - VID_20240208_115035
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (116.1 MB): 2023-05 - VID_20230515_182638
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (106.6 MB): 2023-08 - VID_20230809_194318
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (102.3 MB): 2023-02 - VID_20230208_121018
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (94.9 MB): 2025-01 - VID_20250109_132327
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (93.1 MB): 2023-09 - VID_20230914_233938
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (91.8 MB): 2025-05 - VID_20250512_123813
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (85.1 MB): 2023-03 - VID_20230322_164338
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (83.8 MB): 2023-09 - VID_20230915_012706
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (63.9 MB): 2023-05 - VID_20230505_163414
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (60.9 MB): 2023-05 - VID_20230515_190847
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (57.2 MB): 2023-05 - VID_20230505_163055
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (52.8 MB): 2023-08 - VID_20230809_194444
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (52.4 MB): 2025-05 - VID_20250504_192128
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (48.0 MB): 2025-02 - VID_20250207_220814
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (47.0 MB): 2023-05 - VID_20230505_153713
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (43.0 MB): 2025-01 - VID_20250112_195822
+   ERROR: <HttpError 401 when requesting None returned "Unauthorized". Details: "[{'message': 'Unauthorized', 'domain': 'youtube.header', 'reason': 'youtubeSignupRequired', 'location': 'Authorization', 'locationType': 'header'}]">
+[1/6] Uploading (42.1 MB): 2023-05 - VID_20230505_153537
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (38.7 MB): 2023-05 - VID_20230505_164934
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (38.5 MB): 2023-02 - VID_20230208_120730
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (37.5 MB): 2024-09 - VID_20240924_081930
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (33.8 MB): 2023-08 - VID_20230809_194129
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (33.5 MB): 2023-05 - VID_20230505_154806
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (30.5 MB): 2023-09 - VID_20230914_234332
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (30.0 MB): 2023-05 - VID_20230505_153638
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (28.9 MB): 2024-02 - VID_20240208_114902
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (27.6 MB): 2025-02 - VID_20250207_231842
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (18.1 MB): 2023-05 - VID_20230505_153551
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (18.0 MB): 2025-01 - VID_20250101_200248
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (14.4 MB): 2023-09 - VID_20230914_234259
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (12.2 MB): 2025-01 - VID_20250112_195712
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (11.6 MB): 2023-09 - VID_20230914_233622
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (9.8 MB): 2025-01 - VID_20250112_200206
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (8.6 MB): 2025-01 - VID_20250112_195547
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (7.9 MB): 2023-08 - VID_20230809_194058
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (7.3 MB): 2023-09 - VID_20230914_233951
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (6.5 MB): 2025-01 - VID_20250112_195535
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (4.7 MB): 2023-08 - VID_20230809_194404
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (4.5 MB): 2025-02 - VID_20250207_232021
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (4.4 MB): 2024-02 - VID_20240208_121115
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (3.8 MB): 2023-02 - VID_20230224_165222
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (3.6 MB): 2023-05 - VID_20230505_153716
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (2.1 MB): 2023-05 - VID_20230505_153553
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (2.0 MB): 2024-09 - VID_20240924_081934
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (1.5 MB): 2023-09 - VID_20230914_233537
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (0.3 MB): 2027-01 - VIDEO_20191219_145545
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per minute' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+
+=== DONE FOR TODAY ===
+Uploaded today : 0 video(s) (0.00 GB)
+Total uploaded : 0 / 63
+Remaining      : 63 video(s)
+Updated CSV    : /content/drive/MyDrive/Videos_To_YouTube/videos_index.csv

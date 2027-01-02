@@ -1,3 +1,11 @@
+import {getApp, getApps, initializeApp} from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  reauthenticateWithPopup,
+  signInWithPopup,
+} from 'firebase/auth';
+import {familyFirebaseConfig} from '../config/firebase';
 import {
   getActiveAppsScriptEmail,
   getAppsScriptDriveUrl,
@@ -759,3 +767,113 @@ export async function downloadDriveFile(
   const {saveBlobToDevice} = await import('../utils/fileActions');
   return saveBlobToDevice(blob, downloadName, previewMime);
 }
+
+const DRIVE_VAULT_SCOPE = 'https://www.googleapis.com/auth/drive';
+
+export interface DirectDriveSession {
+  accessToken: string;
+  email: string | null;
+  connectedAt: number;
+}
+
+// Strictly in-memory OAuth access token — never persisted to localStorage/sessionStorage.
+let memoryDirectDriveSession: DirectDriveSession | null = null;
+
+export function getMemoryDirectDriveSession(): DirectDriveSession | null {
+  return memoryDirectDriveSession;
+}
+
+export function clearMemoryDirectDriveSession(): void {
+  memoryDirectDriveSession = null;
+}
+
+export async function connectDirectDriveReadOnly(): Promise<DirectDriveSession> {
+  const app = getApps().length > 0 ? getApp() : initializeApp(familyFirebaseConfig);
+  const auth = getAuth(app);
+
+  const provider = new GoogleAuthProvider();
+  provider.addScope(DRIVE_VAULT_SCOPE);
+  provider.setCustomParameters({prompt: 'select_account'});
+
+  const result = auth.currentUser
+    ? await reauthenticateWithPopup(auth.currentUser, provider)
+    : await signInWithPopup(auth, provider);
+
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Could not obtain Google Drive access token. Allow pop-ups and try again.');
+  }
+
+  const session: DirectDriveSession = {
+    accessToken: credential.accessToken,
+    email: result.user.email,
+    connectedAt: Date.now(),
+  };
+  memoryDirectDriveSession = session;
+  return session;
+}
+
+export async function trashDriveFile(token: string, fileId: string): Promise<void> {
+  const res = await fetch(
+    `${DRIVE_API_BASE}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({trashed: true}),
+    },
+  );
+  if (!res.ok) {
+    throw await parseDriveError(res);
+  }
+}
+
+export async function findDriveFolderByName(
+  token: string,
+  folderName: string,
+  signal?: AbortSignal,
+): Promise<{id: string; name: string} | null> {
+  const escaped = folderName.replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `name = '${escaped}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
+    fields: 'files(id,name)',
+    pageSize: '10',
+    corpora: 'allDrives',
+    includeItemsFromAllDrives: 'true',
+    supportsAllDrives: 'true',
+  });
+  const res = await fetch(`${DRIVE_API_BASE}/files?${params}`, {
+    headers: {Authorization: `Bearer ${token}`},
+    signal,
+  });
+  if (!res.ok) {
+    throw await parseDriveError(res);
+  }
+  const data = (await res.json()) as {files?: Array<{id: string; name: string}>};
+  const match = data.files?.[0];
+  return match ? {id: match.id, name: match.name} : null;
+}
+
+export async function listDriveRootFolders(
+  token: string,
+  signal?: AbortSignal,
+): Promise<Array<{id: string; name: string}>> {
+  const params = new URLSearchParams({
+    q: `'root' in parents and mimeType = '${FOLDER_MIME}' and trashed = false`,
+    fields: 'files(id,name)',
+    orderBy: 'name',
+    pageSize: '100',
+  });
+  const res = await fetch(`${DRIVE_API_BASE}/files?${params}`, {
+    headers: {Authorization: `Bearer ${token}`},
+    signal,
+  });
+  if (!res.ok) {
+    throw await parseDriveError(res);
+  }
+  const data = (await res.json()) as {files?: Array<{id: string; name: string}>};
+  return (data.files ?? []).map((f) => ({id: f.id, name: f.name}));
+}
+

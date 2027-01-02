@@ -42,6 +42,15 @@ import {
   saveUserWorkspaceToSheet,
   type RemoteUserWorkspacePayload,
 } from './sheetSyncService';
+import {
+  loadVideoArchive,
+  mergeVideoArchiveItems,
+  normalizeVideoArchiveItem,
+  saveVideoArchive,
+  videoArchiveSignature,
+  type VideoArchiveData,
+  type VideoArchiveItem,
+} from './videoArchiveService';
 
 const WORKSPACE_COLLECTION = 'userWorkspaces';
 const WORKSPACE_SYNCED_AT_KEY = 'zayaan_workspace_synced_at_v1';
@@ -55,6 +64,7 @@ export interface UserWorkspaceSettingsSnapshot {
   zayaanFolder?: {id: string; name: string} | null;
   driveViewMode?: 'grid' | 'list';
   googleTasksCustomLists?: string[];
+  videoArchive?: VideoArchiveData;
   updatedAtIso?: string;
 }
 
@@ -147,6 +157,7 @@ export function collectLocalUserSettings(email: string): UserWorkspaceSettingsSn
     zayaanFolder: loadSavedZayaanFolder(clean),
     driveViewMode: loadDriveViewMode(clean),
     googleTasksCustomLists: loadTasksCustomLists(clean),
+    videoArchive: loadVideoArchive(clean),
     updatedAtIso: new Date().toISOString(),
   };
 }
@@ -296,6 +307,39 @@ function applyRemoteSettings(
     );
     if (combined.length !== localLists.length) {
       writeUserScopedItem(TASKS_CUSTOM_LISTS_KEY, JSON.stringify(combined), email);
+      updated = true;
+    }
+  }
+  if (remoteSettings.videoArchive && typeof remoteSettings.videoArchive === 'object') {
+    const localArchive = loadVideoArchive(email);
+    const remoteItems = Array.isArray(remoteSettings.videoArchive.items)
+      ? remoteSettings.videoArchive.items
+          .map((it) => normalizeVideoArchiveItem(it))
+          .filter((it): it is VideoArchiveItem => it !== null)
+      : [];
+    const mergedItems = mergeVideoArchiveItems(localArchive.items, remoteItems);
+    const remotePlaylist =
+      typeof remoteSettings.videoArchive.playlistUrl === 'string'
+        ? remoteSettings.videoArchive.playlistUrl.trim()
+        : '';
+    const mergedPlaylist = remoteIsNewer
+      ? remotePlaylist || localArchive.playlistUrl
+      : localArchive.playlistUrl || remotePlaylist;
+    const sameDay = remoteSettings.videoArchive.dailyUploadDate === localArchive.dailyUploadDate;
+    const mergedCount = sameDay
+      ? Math.max(localArchive.dailyUploadCount, Number(remoteSettings.videoArchive.dailyUploadCount) || 0)
+      : localArchive.dailyUploadCount;
+
+    const mergedArchive: VideoArchiveData = {
+      items: mergedItems,
+      playlistUrl: mergedPlaylist,
+      dailyUploadDate: localArchive.dailyUploadDate,
+      dailyUploadCount: mergedCount,
+      updatedAtIso:
+        remoteSettings.videoArchive.updatedAtIso || localArchive.updatedAtIso || new Date().toISOString(),
+    };
+    if (videoArchiveSignature(mergedArchive) !== videoArchiveSignature(localArchive)) {
+      saveVideoArchive(mergedArchive, email);
       updated = true;
     }
   }

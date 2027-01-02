@@ -35,10 +35,12 @@ import {GoogleTasksView} from './components/GoogleTasksView';
 import {HomeDashboard} from './components/HomeDashboard';
 import {MilestonesSheetView} from './components/MilestonesSheetView';
 import {OfflineIndicator} from './components/OfflineIndicator';
+import {PhotosVaultView} from './components/PhotosVaultView';
 import {ProfileDetailsForm} from './components/ProfileDetailsForm';
 import {CalendarView, FamilyView, MoreView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
 import {StartupPermissionsSheet} from './components/StartupPermissionsSheet';
+import {VideosView} from './components/VideosView';
 import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGallery';
 import {useAppPermissions} from './hooks/useAppPermissions';
 import {useAppUpdate} from './hooks/useAppUpdate';
@@ -681,6 +683,25 @@ export default function App() {
                     );
                     syncUserWorkspacePatch(googleAuth.user?.email, {
                       googleAccounts: nextAccounts,
+                      immediate: meta?.immediate,
+                    });
+                  }}
+                />
+              )}
+              {activeTab === 'photos_vault' && (
+                <PhotosVaultView
+                  userEmail={googleAuth.user?.email}
+                  onBack={() => handleBackStep(false)}
+                />
+              )}
+              {activeTab === 'videos' && (
+                <VideosView
+                  userEmail={googleAuth.user?.email}
+                  workspaceVersion={userScopeVersion}
+                  onBack={() => handleBackStep(false)}
+                  onArchiveChanged={(_next, meta) => {
+                    syncUserWorkspacePatch(googleAuth.user?.email, {
+                      includeLocalSettings: true,
                       immediate: meta?.immediate,
                     });
                   }}

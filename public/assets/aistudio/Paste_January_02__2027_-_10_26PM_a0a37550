@@ -1,0 +1,724 @@
+
+
+[5]
+4m
+
+# Upgraded Colab Script: Streaming MD5 + Persistent .seen_hashes.txt + Date Restore + Year/Month Sort
+!apt-get -qq install -y libimage-exiftool-perl > /dev/null
+
+import os, re, json, zipfile, shutil, hashlib, subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from google.colab import drive
+
+drive.mount('/content/drive')
+
+ZIP_DIR = Path('/content/drive/MyDrive/Takeout_Zips')
+OUT_DIR = Path('/content/drive/MyDrive/Photos_Vault')
+WORK_DIR = Path('/content/takeout_tmp')
+HASH_FILE = OUT_DIR / '.seen_hashes.txt'
+DELETE_ZIP_AFTER_DONE = True  # Deletes each ZIP after extracting to keep 15 GB Drive safe
+
+MEDIA_EXTS = {'.jpg','.jpeg','.png','.heic','.heif','.webp','.gif','.bmp','.mp4','.mov','.avi','.mkv','.3gp','.m4v'}
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+WORK_DIR.mkdir(parents=True, exist_ok=True)
+
+# Load persistent fingerprints (works across batches AND across Accounts 1, 2, 3!)
+seen_hashes = set()
+if HASH_FILE.exists():
+    for line in HASH_FILE.read_text(encoding='utf-8').splitlines():
+        h = line.strip()
+        if h:
+            seen_hashes.add(h)
+print(f"Loaded {len(seen_hashes)} existing photo/video fingerprints.")
+
+def md5_stream(path: Path) -> str:
+    h = hashlib.md5()
+    with path.open('rb') as fp:
+        for chunk in iter(lambda: fp.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+def find_json_time(media_path: Path):
+    parent = media_path.parent
+    candidates = [
+        parent / f"{media_path.name}.json",
+        parent / f"{media_path.name}.supplemental-metadata.json",
+    ]
+    m = re.match(r'^(.+)(\(\d+\))(\.[^.]+)$', media_path.name)
+    if m:
+        base, num, ext = m.groups()
+        candidates += [
+            parent / f"{base}{ext}{num}.json",
+            parent / f"{base}{ext}.supplemental-metadata{num}.json",
+        ]
+    stem_prefix = media_path.name[:40]
+    if parent.exists():
+        for j in parent.glob('*.json'):
+            if j not in candidates and j.name.startswith(stem_prefix):
+                candidates.append(j)
+    for jp in candidates:
+        if jp.exists():
+            try:
+                data = json.loads(jp.read_text(encoding='utf-8'))
+                ts = data.get('photoTakenTime', {}).get('timestamp') or data.get('creationTime', {}).get('timestamp')
+                if ts:
+                    return int(ts)
+            except Exception:
+                pass
+    return None
+
+def get_exif_time(path: Path):
+    try:
+        out = subprocess.check_output(
+            ['exiftool', '-s3', '-d', '%Y:%m:%d %H:%M:%S', '-DateTimeOriginal', '-CreateDate', '-MediaCreateDate', str(path)],
+            stderr=subprocess.DEVNULL
+        ).decode().strip().splitlines()
+        for line in out:
+            if line and not line.startswith('0000'):
+                return datetime.strptime(line.strip(), '%Y:%m:%d %H:%M:%S').replace(tzinfo=timezone.utc)
+    except Exception:
+        pass
+    return None
+
+def save_hashes():
+    HASH_FILE.write_text('\n'.join(sorted(seen_hashes)) + '\n', encoding='utf-8')
+
+zips = sorted(ZIP_DIR.glob('*.zip'))
+if not zips:
+    print("No .zip files found in MyDrive/Takeout_Zips")
+
+for zp in zips:
+    print(f"\nProcessing: {zp.name}")
+    shutil.rmtree(WORK_DIR, ignore_errors=True)
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zp, 'r') as zf:
+        zf.extractall(WORK_DIR)
+
+    moved, skipped = 0, 0
+    for f in WORK_DIR.rglob('*'):
+        if not f.is_file() or f.suffix.lower() not in MEDIA_EXTS:
+            continue
+
+        # Hash BEFORE exiftool modifies the file so duplicates always match later!
+        raw_hash = md5_stream(f)
+        if raw_hash in seen_hashes:
+            skipped += 1
+            continue
+
+        ts = find_json_time(f)
+        if ts:
+            dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        else:
+            dt = get_exif_time(f) or datetime.fromtimestamp(f.stat().st_mtime, tz=timezone.utc)
+
+        if ts:
+            dstr = dt.strftime('%Y:%m:%d %H:%M:%S')
+            subprocess.run(
+                ['exiftool', '-overwrite_original', '-q',
+                 f'-DateTimeOriginal={dstr}', f'-CreateDate={dstr}', f'-ModifyDate={dstr}',
+                 f'-MediaCreateDate={dstr}', str(f)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+        epoch = dt.timestamp()
+        os.utime(f, (epoch, epoch))
+
+        dest_dir = OUT_DIR / dt.strftime('%Y') / dt.strftime('%Y-%m')
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / f.name
+        counter = 1
+        while dest.exists():
+            dest = dest_dir / f"{f.stem}_{counter}{f.suffix}"
+            counter += 1
+        shutil.move(str(f), str(dest))
+        seen_hashes.add(raw_hash)
+        moved += 1
+
+    save_hashes()
+    shutil.rmtree(WORK_DIR, ignore_errors=True)
+    print(f"Done {zp.name}: saved {moved} unique files, skipped {skipped} duplicates.")
+    if DELETE_ZIP_AFTER_DONE:
+        zp.unlink()
+        print(f"Deleted {zp.name} from Drive (check Drive Trash if space looks full).")
+
+print("\nFinished! Saved total fingerprints:", len(seen_hashes))
+Drive already mounted at /content/drive; to attempt to forcibly remount, call drive.mount("/content/drive", force_remount=True).
+Loaded 1374 existing photo/video fingerprints.
+
+Processing: takeout-20270102T124227Z-1-002.zip
+Done takeout-20270102T124227Z-1-002.zip: saved 451 unique files, skipped 0 duplicates.
+Deleted takeout-20270102T124227Z-1-002.zip from Drive (check Drive Trash if space looks full).
+
+Finished! Saved total fingerprints: 1825
+
+[6]
+2s
+
+import os
+import csv
+import shutil
+from collections import defaultdict
+from datetime import datetime
+from google.colab import drive
+
+# Auto-connect Google Drive
+drive.mount('/content/drive')
+
+ROOT_DRIVE  = '/content/drive/MyDrive'
+DEST_FOLDER = os.path.join(ROOT_DRIVE, 'Videos_To_YouTube')
+CSV_PATH    = os.path.join(DEST_FOLDER, 'videos_index.csv')
+SUMMARY_PATH = os.path.join(DEST_FOLDER, 'videos_summary.txt')
+
+VIDEO_EXTENSIONS = {
+    '.mp4', '.mov', '.mkv', '.avi', '.3gp', '.3g2',
+    '.m4v', '.webm', '.mts', '.m2ts', '.wmv', '.flv',
+    '.mpg', '.mpeg', '.vob', '.ogv', '.divx', '.asf', '.rmvb'
+}
+
+def unique_dest_path(folder, filename):
+    base, ext = os.path.splitext(filename)
+    candidate = os.path.join(folder, filename)
+    counter = 1
+    while os.path.exists(candidate):
+        candidate = os.path.join(folder, f"{base}_{counter}{ext}")
+        counter += 1
+    return candidate
+
+root_abs = os.path.abspath(ROOT_DRIVE)
+dest_abs = os.path.abspath(DEST_FOLDER)
+
+os.makedirs(dest_abs, exist_ok=True)
+
+csv_exists = os.path.exists(CSV_PATH) and os.path.getsize(CSV_PATH) > 0
+csv_fields = [
+    'filename', 'extension', 'original_folder', 'size_mb',
+    'modified_date', 'original_path', 'new_path',
+    'youtube_video_id', 'youtube_url', 'status', 'processed_at'
+]
+
+moved_count = 0
+error_count = 0
+total_bytes = 0
+folder_stats = defaultdict(lambda: {'count': 0, 'bytes': 0})
+biggest_videos = []
+
+print("Scanning entire Google Drive for videos...")
+print(f"Destination folder: {dest_abs}\n")
+
+with open(CSV_PATH, 'a' if csv_exists else 'w', newline='', encoding='utf-8') as csv_file:
+    writer = csv.DictWriter(csv_file, fieldnames=csv_fields)
+    if not csv_exists:
+        writer.writeheader()
+        csv_file.flush()
+
+    for current_root, dirs, files in os.walk(root_abs, topdown=True, followlinks=False):
+        current_abs = os.path.abspath(current_root)
+
+        # Skip Videos_To_YouTube itself and hidden/system folders
+        dirs[:] = [
+            d for d in dirs
+            if not d.startswith('.')
+            and os.path.abspath(os.path.join(current_abs, d)) != dest_abs
+        ]
+        if current_abs == dest_abs or current_abs.startswith(dest_abs + os.sep):
+            continue
+
+        for name in files:
+            if name.startswith('.'):
+                continue
+
+            _, ext = os.path.splitext(name)
+            ext_lower = ext.lower()
+            if ext_lower not in VIDEO_EXTENSIONS:
+                continue
+
+            src_path = os.path.join(current_abs, name)
+            if os.path.islink(src_path):
+                continue
+
+            rel_folder = os.path.relpath(current_abs, root_abs)
+            if rel_folder == '.':
+                rel_folder = '(MyDrive Root)'
+
+            target_dir = dest_abs if rel_folder == '(MyDrive Root)' else os.path.join(dest_abs, rel_folder)
+            now_str = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+            try:
+                stat = os.stat(src_path)
+                size_bytes = stat.st_size
+                mod_date = datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M:%S')
+            except Exception as e:
+                error_count += 1
+                writer.writerow({
+                    'filename': name,
+                    'extension': ext_lower,
+                    'original_folder': rel_folder,
+                    'size_mb': '',
+                    'modified_date': '',
+                    'original_path': src_path,
+                    'new_path': '',
+                    'youtube_video_id': '',
+                    'youtube_url': '',
+                    'status': f'ERROR_READ: {e}',
+                    'processed_at': now_str,
+                })
+                csv_file.flush()
+                continue
+
+            try:
+                os.makedirs(target_dir, exist_ok=True)
+                target_path = unique_dest_path(target_dir, name)
+                shutil.move(src_path, target_path)
+
+                moved_count += 1
+                total_bytes += size_bytes
+                folder_stats[rel_folder]['count'] += 1
+                folder_stats[rel_folder]['bytes'] += size_bytes
+
+                size_mb = round(size_bytes / (1024 * 1024), 2)
+                biggest_videos.append((size_bytes, os.path.basename(target_path), rel_folder))
+
+                writer.writerow({
+                    'filename': os.path.basename(target_path),
+                    'extension': ext_lower,
+                    'original_folder': rel_folder,
+                    'size_mb': size_mb,
+                    'modified_date': mod_date,
+                    'original_path': src_path,
+                    'new_path': target_path,
+                    'youtube_video_id': '',
+                    'youtube_url': '',
+                    'status': 'MOVED',
+                    'processed_at': now_str,
+                })
+
+                if moved_count % 25 == 0:
+                    csv_file.flush()
+                    print(f"Moved {moved_count} videos so far ({total_bytes / (1024**3):.2f} GB)...")
+
+            except Exception as e:
+                error_count += 1
+                print(f"ERROR moving {src_path}: {e}")
+                writer.writerow({
+                    'filename': name,
+                    'extension': ext_lower,
+                    'original_folder': rel_folder,
+                    'size_mb': round(size_bytes / (1024 * 1024), 2),
+                    'modified_date': mod_date,
+                    'original_path': src_path,
+                    'new_path': '',
+                    'youtube_video_id': '',
+                    'youtube_url': '',
+                    'status': f'ERROR_MOVE: {e}',
+                    'processed_at': now_str,
+                })
+                csv_file.flush()
+
+    csv_file.flush()
+
+# Build summary report
+total_gb = total_bytes / (1024 ** 3)
+biggest_videos.sort(reverse=True)
+sorted_folders = sorted(folder_stats.items(), key=lambda x: x[1]['bytes'], reverse=True)
+
+lines = [
+    "=== VIDEO SEPARATION SUMMARY ===",
+    f"Run finished : {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+    f"Videos moved : {moved_count}",
+    f"Total size   : {total_gb:.2f} GB",
+    f"Errors       : {error_count}",
+    f"CSV index    : {CSV_PATH}",
+    "",
+    "--- Folder Breakdown ---",
+]
+for folder, info in sorted_folders:
+    lines.append(f" - {folder}: {info['count']} video(s), {info['bytes'] / (1024**3):.2f} GB")
+
+if biggest_videos:
+    lines.append("")
+    lines.append("--- Top 10 Largest Videos ---")
+    for sz, fname, folder in biggest_videos[:10]:
+        lines.append(f" - [{sz / (1024*1024):.1f} MB] {folder}/{fname}")
+
+summary_text = "\n".join(lines)
+with open(SUMMARY_PATH, 'w', encoding='utf-8') as sf:
+    sf.write(summary_text + "\n")
+
+print("\n" + summary_text)
+print(f"\nSummary saved to: {SUMMARY_PATH}")
+print("DONE! Nothing was deleted — everything is safely inside MyDrive/Videos_To_YouTube.")
+Drive already mounted at /content/drive; to attempt to forcibly remount, call drive.mount("/content/drive", force_remount=True).
+Scanning entire Google Drive for videos...
+Destination folder: /content/drive/MyDrive/Videos_To_YouTube
+
+Moved 25 videos so far (4.63 GB)...
+Moved 50 videos so far (6.60 GB)...
+
+=== VIDEO SEPARATION SUMMARY ===
+Run finished : 2027-01-02 15:47:05
+Videos moved : 63
+Total size   : 8.13 GB
+Errors       : 0
+CSV index    : /content/drive/MyDrive/Videos_To_YouTube/videos_index.csv
+
+--- Folder Breakdown ---
+ - Photos_Vault/2025/2025-05: 6 video(s), 1.66 GB
+ - Photos_Vault/2022/2022-12: 2 video(s), 1.54 GB
+ - Photos_Vault/2023/2023-05: 14 video(s), 1.18 GB
+ - Photos_Vault/2023/2023-03: 2 video(s), 0.90 GB
+ - Photos_Vault/2024/2024-09: 3 video(s), 0.59 GB
+ - Photos_Vault/2023/2023-09: 8 video(s), 0.39 GB
+ - Photos_Vault/2024/2024-02: 4 video(s), 0.37 GB
+ - Photos_Vault/2023/2023-08: 6 video(s), 0.35 GB
+ - Photos_Vault/2023/2023-02: 4 video(s), 0.34 GB
+ - Photos_Vault/2024/2024-12: 1 video(s), 0.25 GB
+ - Photos_Vault/2025/2025-02: 4 video(s), 0.23 GB
+ - Photos_Vault/2025/2025-01: 7 video(s), 0.19 GB
+ - Photos_Vault/2024/2024-11: 1 video(s), 0.13 GB
+ - Photos_Vault/2027/2027-01: 1 video(s), 0.00 GB
+
+--- Top 10 Largest Videos ---
+ - [1052.0 MB] Photos_Vault/2022/2022-12/VID_20221216_201221.mp4
+ - [839.6 MB] Photos_Vault/2023/2023-03/VID_20230322_165402.mp4
+ - [560.0 MB] Photos_Vault/2024/2024-09/VID_20240920_080011.mp4
+ - [529.1 MB] Photos_Vault/2022/2022-12/VID_20221216_193557.mp4
+ - [469.4 MB] Photos_Vault/2025/2025-05/VID_20250504_154159.mp4
+ - [455.9 MB] Photos_Vault/2023/2023-05/VID_20230515_190631.mp4
+ - [442.7 MB] Photos_Vault/2025/2025-05/VID_20250504_154852.mp4
+ - [363.6 MB] Photos_Vault/2025/2025-05/VID_20250504_152330.mp4
+ - [282.7 MB] Photos_Vault/2025/2025-05/VID_20250504_153522.mp4
+ - [258.6 MB] Photos_Vault/2024/2024-12/VID_20241202_184101.mp4
+
+Summary saved to: /content/drive/MyDrive/Videos_To_YouTube/videos_summary.txt
+DONE! Nothing was deleted — everything is safely inside MyDrive/Videos_To_YouTube.
+
+[8]
+49s
+
+!pip install -q google-api-python-client google-auth-httplib2 google-auth-oauthlib
+
+import os
+import csv
+import time
+from datetime import datetime
+from urllib.parse import urlparse, parse_qs
+
+from google.colab import drive
+from google.oauth2.credentials import Credentials
+from google.auth.transport.requests import Request
+from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+from googleapiclient.errors import HttpError
+
+drive.mount('/content/drive')
+
+DEST_FOLDER = '/content/drive/MyDrive/Videos_To_YouTube'
+CSV_PATH    = os.path.join(DEST_FOLDER, 'videos_index.csv')
+TOKEN_PATH  = os.path.join(DEST_FOLDER, 'youtube_token.json')
+
+# Auto-find client_secret.json (or client_secret_*.json)
+CLIENT_SECRET = os.path.join(DEST_FOLDER, 'client_secret.json')
+if not os.path.exists(CLIENT_SECRET) and os.path.isdir(DEST_FOLDER):
+    matches = [
+        os.path.join(DEST_FOLDER, f)
+        for f in os.listdir(DEST_FOLDER)
+        if f.lower().startswith('client_secret') and f.lower().endswith('.json')
+    ]
+    if matches:
+        CLIENT_SECRET = matches[0]
+        print(f"Found OAuth file: {CLIENT_SECRET}")
+
+MAX_UPLOADS_TODAY = 6           # Free YouTube API limit (6 x 1,600 = 9,600 / 10,000)
+PRIVACY_STATUS    = 'unlisted'  # Unlisted embeds cleanly on your website
+SCOPES = ['https://www.googleapis.com/auth/youtube.upload']
+
+if not os.path.exists(CSV_PATH):
+    raise FileNotFoundError(f"Missing {CSV_PATH}")
+if not os.path.exists(CLIENT_SECRET):
+    raise FileNotFoundError(f"Missing client_secret.json inside {DEST_FOLDER}")
+
+def get_youtube_client():
+    creds = None
+    if os.path.exists(TOKEN_PATH):
+        creds = Credentials.from_authorized_user_file(TOKEN_PATH, SCOPES)
+
+    if not creds or not creds.valid:
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+        else:
+            flow = InstalledAppFlow.from_client_secrets_file(
+                CLIENT_SECRET, SCOPES, redirect_uri='http://localhost'
+            )
+            auth_url, _ = flow.authorization_url(prompt='consent', access_type='offline')
+            print("\n1) Tap/open this link and allow access:")
+            print(auth_url)
+            print("\n2) Copy the FULL http://localhost/?code=... URL from your browser address bar")
+            print("   (even if it says 'site can't be reached') and paste it below:")
+            redirected = input("\nPaste URL here: ").strip()
+            code = parse_qs(urlparse(redirected).query).get('code', [''])[0] if redirected.startswith('http') else redirected
+            if not code:
+                raise ValueError("No code found in pasted text.")
+            flow.fetch_token(code=code)
+            creds = flow.credentials
+
+        with open(TOKEN_PATH, 'w', encoding='utf-8') as tf:
+            tf.write(creds.to_json())
+        print(f"Saved reusable login token -> {TOKEN_PATH}\n")
+
+    return build('youtube', 'v3', credentials=creds)
+
+def make_title(row):
+    folder = str(row.get('original_folder', '')).strip()
+    label = folder.split('/')[-1] if folder and folder != '(MyDrive Root)' else ''
+    base = os.path.splitext(str(row.get('filename', 'video')))[0]
+    raw = f"{label} - {base}" if label else base
+    return raw.replace('<', '').replace('>', '').strip()[:100]
+
+def load_csv():
+    with open(CSV_PATH, 'r', newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        fields = list(reader.fieldnames or [])
+        rows = list(reader)
+    for col in ['youtube_video_id', 'youtube_url', 'status', 'uploaded_at']:
+        if col not in fields:
+            fields.append(col)
+    return fields, rows
+
+def save_csv(fields, rows):
+    tmp = CSV_PATH + '.tmp'
+    with open(tmp, 'w', newline='', encoding='utf-8') as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, CSV_PATH)
+
+def upload_video(youtube, path, title, desc):
+    body = {
+        'snippet': {'title': title, 'description': desc, 'categoryId': '22'},
+        'status': {'privacyStatus': PRIVACY_STATUS, 'selfDeclaredMadeForKids': False},
+    }
+    media = MediaFileUpload(path, chunksize=10 * 1024 * 1024, resumable=True)
+    req = youtube.videos().insert(part='snippet,status', body=body, media_body=media)
+    resp = None
+    last_pct = -10
+    while resp is None:
+        st, resp = req.next_chunk()
+        if st:
+            pct = int(st.progress() * 100)
+            if pct >= last_pct + 20:
+                print(f"   Progress: {pct}%")
+                last_pct = pct
+    return resp['id']
+
+youtube = get_youtube_client()
+fields, rows = load_csv()
+
+pending = [
+    (i, r) for i, r in enumerate(rows)
+    if not str(r.get('youtube_video_id', '')).strip()
+    and r.get('status') not in ('UPLOADED', 'SKIPPED_EMPTY')
+]
+pending.sort(key=lambda item: float(item[1].get('size_mb') or 0), reverse=True)
+
+print(f"Pending: {len(pending)} video(s) | Uploading today: up to {MAX_UPLOADS_TODAY} (largest first)\n")
+
+done_today = 0
+mb_today = 0.0
+
+for i, row in pending:
+    if done_today >= MAX_UPLOADS_TODAY:
+        break
+    path = row.get('new_path', '')
+    if not path or not os.path.exists(path):
+        print(f"SKIP (missing): {path}")
+        row['status'] = 'ERROR_MISSING'
+        save_csv(fields, rows)
+        continue
+    size_bytes = os.path.getsize(path)
+    if size_bytes == 0:
+        print(f"SKIP (0-byte): {row.get('filename')}")
+        row['status'] = 'SKIPPED_EMPTY'
+        save_csv(fields, rows)
+        continue
+
+    title = make_title(row)
+    size_mb = size_bytes / (1024 * 1024)
+    desc = f"Folder: {row.get('original_folder', '')}\nOriginal file: {row.get('filename', '')}\nModified: {row.get('modified_date', '')}"
+    print(f"[{done_today + 1}/{MAX_UPLOADS_TODAY}] Uploading ({size_mb:.1f} MB): {title}")
+    try:
+        vid = upload_video(youtube, path, title, desc)
+        url = f"https://www.youtube.com/watch?v={vid}"
+        row['youtube_video_id'] = vid
+        row['youtube_url'] = url
+        row['status'] = 'UPLOADED'
+        row['uploaded_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        save_csv(fields, rows)
+        done_today += 1
+        mb_today += size_mb
+        print(f"   DONE -> {url}\n")
+        time.sleep(2)
+    except HttpError as e:
+        txt = str(e)
+        print(f"   ERROR: {txt}")
+        if 'quotaExceeded' in txt or 'uploadLimitExceeded' in txt:
+            print("\nDaily YouTube limit reached — stopping cleanly. Run again tomorrow!")
+            break
+        row['status'] = f'ERROR_UPLOAD: {e.resp.status}'
+        save_csv(fields, rows)
+
+done_total = sum(1 for r in rows if str(r.get('youtube_video_id', '')).strip())
+left_total = sum(1 for r in rows if not str(r.get('youtube_video_id', '')).strip() and r.get('status') not in ('UPLOADED', 'SKIPPED_EMPTY'))
+print(f"\n=== DONE FOR TODAY ===")
+print(f"Uploaded today : {done_today} video(s) ({mb_today / 1024:.2f} GB)")
+print(f"Total uploaded : {done_total} / {len(rows)}")
+print(f"Remaining      : {left_total} video(s)")
+print(f"Updated CSV    : {CSV_PATH}")
+Drive already mounted at /content/drive; to attempt to forcibly remount, call drive.mount("/content/drive", force_remount=True).
+
+1) Tap/open this link and allow access:
+https://accounts.google.com/o/oauth2/auth?response_type=code&client_id=655293042602-m4hiehlocffv6g47l5j8lvuah49hsiqi.apps.googleusercontent.com&redirect_uri=http%3A%2F%2Flocalhost&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube.upload&state=sTj3Z2lbI49cSgN0oPshenmXflX5bC&code_challenge=ksBtg-lBk4VhU5A1lAKrEohM_9W4tKvhSSDcpUvq8UQ&code_challenge_method=S256&prompt=consent&access_type=offline
+
+2) Copy the FULL http://localhost/?code=... URL from your browser address bar
+   (even if it says 'site can't be reached') and paste it below:
+
+Paste URL here: http://localhost/?state=sTj3Z2lbI49cSgN0oPshenmXflX5bC&iss=https://accounts.google.com&code=4/0Abco6UlWUlz2zLogbyD8KR7X6_KntBkEUBvZsETtE5A93DrkFWbqQp907YNexj_bOwUQYg&scope=https://www.googleapis.com/auth/youtube.upload
+Saved reusable login token -> /content/drive/MyDrive/Videos_To_YouTube/youtube_token.json
+
+Pending: 63 video(s) | Uploading today: up to 6 (largest first)
+
+[1/6] Uploading (1052.0 MB): 2022-12 - VID_20221216_201221
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (839.6 MB): 2023-03 - VID_20230322_165402
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (560.0 MB): 2024-09 - VID_20240920_080011
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (529.1 MB): 2022-12 - VID_20221216_193557
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (469.4 MB): 2025-05 - VID_20250504_154159
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (455.9 MB): 2023-05 - VID_20230515_190631
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (442.7 MB): 2025-05 - VID_20250504_154852
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (363.6 MB): 2025-05 - VID_20250504_152330
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (282.7 MB): 2025-05 - VID_20250504_153522
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (258.6 MB): 2024-12 - VID_20241202_184101
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (243.1 MB): 2023-05 - VID_20230515_114348
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (219.2 MB): 2024-02 - VID_20240208_115436
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (206.0 MB): 2023-02 - VID_20230208_123002
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (156.6 MB): 2023-08 - VID_20230809_194635
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (155.9 MB): 2023-09 - VID_20230915_012911
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (153.0 MB): 2025-02 - VID_20250207_223109
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (133.1 MB): 2024-11 - VID_20241127_194031
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (127.7 MB): 2024-02 - VID_20240208_115035
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (116.1 MB): 2023-05 - VID_20230515_182638
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (106.6 MB): 2023-08 - VID_20230809_194318
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (102.3 MB): 2023-02 - VID_20230208_121018
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (94.9 MB): 2025-01 - VID_20250109_132327
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (93.1 MB): 2023-09 - VID_20230914_233938
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (91.8 MB): 2025-05 - VID_20250512_123813
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (85.1 MB): 2023-03 - VID_20230322_164338
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (83.8 MB): 2023-09 - VID_20230915_012706
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (63.9 MB): 2023-05 - VID_20230505_163414
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (60.9 MB): 2023-05 - VID_20230515_190847
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (57.2 MB): 2023-05 - VID_20230505_163055
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (52.8 MB): 2023-08 - VID_20230809_194444
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (52.4 MB): 2025-05 - VID_20250504_192128
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (48.0 MB): 2025-02 - VID_20250207_220814
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (47.0 MB): 2023-05 - VID_20230505_153713
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (43.0 MB): 2025-01 - VID_20250112_195822
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (42.1 MB): 2023-05 - VID_20230505_153537
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (38.7 MB): 2023-05 - VID_20230505_164934
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (38.5 MB): 2023-02 - VID_20230208_120730
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (37.5 MB): 2024-09 - VID_20240924_081930
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (33.8 MB): 2023-08 - VID_20230809_194129
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (33.5 MB): 2023-05 - VID_20230505_154806
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (30.5 MB): 2023-09 - VID_20230914_234332
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (30.0 MB): 2023-05 - VID_20230505_153638
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (28.9 MB): 2024-02 - VID_20240208_114902
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (27.6 MB): 2025-02 - VID_20250207_231842
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (18.1 MB): 2023-05 - VID_20230505_153551
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (18.0 MB): 2025-01 - VID_20250101_200248
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (14.4 MB): 2023-09 - VID_20230914_234259
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (12.2 MB): 2025-01 - VID_20250112_195712
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (11.6 MB): 2023-09 - VID_20230914_233622
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (9.8 MB): 2025-01 - VID_20250112_200206
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (8.6 MB): 2025-01 - VID_20250112_195547
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (7.9 MB): 2023-08 - VID_20230809_194058
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (7.3 MB): 2023-09 - VID_20230914_233951
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (6.5 MB): 2025-01 - VID_20250112_195535
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (4.7 MB): 2023-08 - VID_20230809_194404
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (4.5 MB): 2025-02 - VID_20250207_232021
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (4.4 MB): 2024-02 - VID_20240208_121115
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (3.8 MB): 2023-02 - VID_20230224_165222
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (3.6 MB): 2023-05 - VID_20230505_153716
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (2.1 MB): 2023-05 - VID_20230505_153553
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (2.0 MB): 2024-09 - VID_20240924_081934
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (1.5 MB): 2023-09 - VID_20230914_233537
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+[1/6] Uploading (0.3 MB): 2027-01 - VIDEO_20191219_145545
+   ERROR: <HttpError 429 when requesting None returned "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.". Details: "[{'message': "Quota exceeded for quota metric 'Video Uploads' and limit 'Video Uploads per day' of service 'youtube.googleapis.com' for consumer 'project_number:655293042602'.", 'domain': 'global', 'reason': 'rateLimitExceeded'}]">
+
+=== DONE FOR TODAY ===
+Uploaded today : 0 video(s) (0.00 GB)
+Total uploaded : 0 / 63
+Remaining      : 63 video(s)
+Updated CSV    : /content/drive/MyDrive/Videos_To_YouTube/videos_index.csv
+Colab paid products
+-
+Cancel contracts here

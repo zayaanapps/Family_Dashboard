@@ -4,6 +4,8 @@ export type NavTab =
   | 'tasks'
   | 'notes'
   | 'calendar'
+  | 'videos'
+  | 'photos_vault'
   | 'google'
   | 'authenticator'
   | 'more';

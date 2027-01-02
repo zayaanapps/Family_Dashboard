@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Cloud,
   Files,
+  Film,
   HardDrive,
   Images,
   KeyRound,
@@ -556,6 +557,20 @@ export function MoreView({
       icon: Images,
       onClick: onOpenZayaanGallery,
       tone: 'warm',
+    },
+    {
+      id: 'photos_vault',
+      label: 'My Photos Vault',
+      desc: 'All photos from this Google Drive',
+      icon: Images,
+      onClick: () => onSelectTab('photos_vault'),
+    },
+    {
+      id: 'videos',
+      label: 'Videos',
+      desc: 'YouTube archive & direct uploader',
+      icon: Film,
+      onClick: () => onSelectTab('videos'),
     },
     {
       id: 'drive',
