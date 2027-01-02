@@ -311,7 +311,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const [progress, setProgress] = useState<CrawlProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [density, setDensity] = useState<GridDensity>('cozy');
+  const [density, setDensity] = useState<GridDensity>('compact');
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
