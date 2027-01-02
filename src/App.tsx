@@ -483,9 +483,6 @@ export default function App() {
               {activeTab === 'home' && (
                 <HomeDashboard
                   state={state}
-                  now={now}
-                  onSelectTab={handleSelectTab}
-                  onOpenDrive={openDrive}
                   onOpenZayaanGallery={openZayaanGallery}
                 />
               )}
