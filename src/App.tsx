@@ -426,11 +426,13 @@ export default function App() {
           </div>
         </header>
 
-        <AdhanNoticeBar
-          alarms={adhanSettings.alarms}
-          now={now}
-          onOpenPrayer={() => setOpenModule('prayer')}
-        />
+        {isHomeView && (
+          <AdhanNoticeBar
+            alarms={adhanSettings.alarms}
+            now={now}
+            onOpenPrayer={() => setOpenModule('prayer')}
+          />
+        )}
 
         <main
           className={
