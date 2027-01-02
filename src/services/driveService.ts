@@ -446,6 +446,37 @@ export async function listFolderContents(
   return allFiles;
 }
 
+export async function listPrivatePhotos(
+  ownerEmail: string,
+  signal?: AbortSignal,
+): Promise<DriveFileItem[]> {
+  const cleanEmail = ownerEmail.trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new DriveApiError('Sign in as the owner to view private photos.', 403);
+  }
+  const data = await callAppsScript<{
+    ok?: boolean;
+    error?: string;
+    items?: Array<{
+      id: string;
+      name: string;
+      mimeType: string;
+      size?: string;
+      createdTime?: string;
+      modifiedTime?: string;
+      webViewLink?: string;
+      thumbnailLink?: string;
+      folderPath?: string;
+      imageMediaMetadata?: DriveImageMetadata;
+    }>;
+  }>({action: 'private_list', email: cleanEmail}, signal);
+
+  return (data.items ?? []).map((item) => ({
+    ...item,
+    category: getFileCategory(item.mimeType),
+  }));
+}
+
 export function loadSavedZayaanFolder(): {id: string; name: string} | null {
   try {
     const raw = window.localStorage.getItem(ZAYAAN_FOLDER_STORAGE_KEY);

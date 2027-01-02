@@ -87,6 +87,18 @@ function doGet(e) {
       return jsonOut(handleListFolder(folderId));
     }
 
+    if (action === 'private_list') {
+      var privEmail = normalizeEmail(params.email);
+      if (!isOwnerEmail(privEmail)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Private photos are only viewable by ' + OWNER_EMAIL + '.',
+        });
+      }
+      return jsonOut(handleListPrivatePhotos());
+    }
+
     if (action === 'meta') {
       var metaId = String(params.folderId || ROOT_FOLDER_ID).trim();
       if (!isFolderInsideRoot(metaId)) {
@@ -102,14 +114,16 @@ function doGet(e) {
 
     if (action === 'thumb') {
       var thumbId = String(params.id || '').trim();
+      var thumbEmail = normalizeEmail(params.email);
       var size = parseInt(String(params.sz || '360'), 10) || 360;
       size = Math.max(120, Math.min(800, size));
-      return jsonOut(handleGetThumb(thumbId, size));
+      return jsonOut(handleGetThumb(thumbId, size, thumbEmail));
     }
 
     if (action === 'file') {
       var fileId = String(params.id || '').trim();
-      return jsonOut(handleGetFile(fileId));
+      var fileEmail = normalizeEmail(params.email);
+      return jsonOut(handleGetFile(fileId, fileEmail));
     }
 
     return jsonOut({ok: false, error: 'Unknown action.'});
@@ -186,6 +200,28 @@ function doPost(e) {
         return jsonOut({ok: false, code: 'FORBIDDEN', error: 'Only the owner can clean empty folders.'});
       }
       return jsonOut(handleCleanEmptyPictureFolders(body));
+    }
+
+    if (action === 'move_to_private') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can move photos to Private.',
+        });
+      }
+      return jsonOut(handleMoveToPrivate(body));
+    }
+
+    if (action === 'move_from_private') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can restore private photos.',
+        });
+      }
+      return jsonOut(handleMoveFromPrivate(body));
     }
 
     return jsonOut({ok: false, error: 'Unknown POST action.'});
@@ -2237,13 +2273,220 @@ function handleListFolder(folderId) {
   };
 }
 
-function handleGetThumb(fileId, size) {
+var PRIVATE_FOLDER_PROP = 'ZAYAAN_PRIVATE_FOLDER_ID';
+var PRIVATE_FOLDER_NAME = 'Zayaan Private';
+
+function getOrCreatePrivateFolderGas(createIfMissing) {
+  var props = PropertiesService.getScriptProperties();
+  var savedId = props.getProperty(PRIVATE_FOLDER_PROP);
+  var folder = null;
+
+  if (savedId) {
+    try {
+      var candidate = DriveApp.getFolderById(savedId);
+      if (candidate && !candidate.isTrashed() && !isFolderInsideRoot(candidate.getId())) {
+        folder = candidate;
+      }
+    } catch (e) {
+      folder = null;
+    }
+  }
+
+  if (!folder) {
+    var rootDrive = DriveApp.getRootFolder();
+    var iter = rootDrive.getFoldersByName(PRIVATE_FOLDER_NAME);
+    while (iter.hasNext()) {
+      var existing = iter.next();
+      if (!existing.isTrashed() && !isFolderInsideRoot(existing.getId())) {
+        folder = existing;
+        break;
+      }
+    }
+    if (!folder && createIfMissing) {
+      folder = rootDrive.createFolder(PRIVATE_FOLDER_NAME);
+    }
+    if (folder) {
+      try {
+        folder.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+      } catch (ignore) {}
+      props.setProperty(PRIVATE_FOLDER_PROP, folder.getId());
+    }
+  }
+
+  return folder;
+}
+
+function isFileInPrivateFolderGas(file) {
+  if (!file) return false;
+  var privFolder = getOrCreatePrivateFolderGas(false);
+  if (!privFolder) return false;
+  var privId = privFolder.getId();
+  var parents = file.getParents();
+  while (parents.hasNext()) {
+    if (parents.next().getId() === privId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function handleListPrivatePhotos() {
+  var privFolder = getOrCreatePrivateFolderGas(false);
+  if (!privFolder) {
+    return {ok: true, folderName: PRIVATE_FOLDER_NAME, items: []};
+  }
+  var privId = privFolder.getId().replace(/'/g, "\\'");
+  var rawFiles = queryDriveFilesV3Gas(
+    "'" + privId + "' in parents and trashed = false",
+    'files(id,name,mimeType,size,createdTime,modifiedTime,webViewLink,imageMediaMetadata(time,width,height))',
+  );
+  var items = [];
+  for (var i = 0; i < rawFiles.length; i++) {
+    var f = rawFiles[i];
+    var mime = String(f.mimeType || 'application/octet-stream');
+    if (mime === 'application/vnd.google-apps.folder') continue;
+    var entry = {
+      id: f.id,
+      name: f.name || 'Photo',
+      mimeType: mime,
+      size: String(f.size || 0),
+      createdTime: f.createdTime || undefined,
+      modifiedTime: f.modifiedTime || undefined,
+      webViewLink: f.webViewLink || undefined,
+      folderPath: 'Private (Owner Only)',
+    };
+    if (f.imageMediaMetadata) {
+      entry.imageMediaMetadata = f.imageMediaMetadata;
+    }
+    if (mime.indexOf('image/') === 0) {
+      entry.thumbnailLink = 'apps-script://thumb/' + f.id;
+    }
+    items.push(entry);
+  }
+  return {
+    ok: true,
+    folderId: privFolder.getId(),
+    folderName: privFolder.getName(),
+    items: items,
+  };
+}
+
+function handleMoveToPrivate(body) {
+  var fileId = String((body && body.fileId) || '').trim();
+  var folderId = String((body && body.folderId) || ROOT_FOLDER_ID).trim();
+  if (!fileId) {
+    return {ok: false, error: 'Missing fileId.'};
+  }
+
+  var file;
+  try {
+    file = DriveApp.getFileById(fileId);
+  } catch (e) {
+    return {ok: false, error: 'Photo file could not be found in Drive.'};
+  }
+
+  if (isFileInPrivateFolderGas(file)) {
+    return {
+      ok: true,
+      fileId: file.getId(),
+      fileName: file.getName(),
+      folderPath: 'Private (Owner Only)',
+    };
+  }
+
+  if (!isFileInsideRoot(file)) {
+    return {ok: false, error: 'File is outside the shared family folder.'};
+  }
+
+  var oldParents = [];
+  var pIter = file.getParents();
+  while (pIter.hasNext()) {
+    oldParents.push(pIter.next());
+  }
+
+  var privFolder = getOrCreatePrivateFolderGas(true);
+  file.moveTo(privFolder);
+  try {
+    file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+  } catch (ignore) {}
+
+  var protectedIds = {};
+  protectedIds[ROOT_FOLDER_ID] = true;
+  if (isFolderInsideRoot(folderId)) {
+    try {
+      var zFolders = resolveZayaanFolders(folderId);
+      protectedIds[zFolders.zayaanFolder.getId()] = true;
+      protectedIds[zFolders.pictureFolder.getId()] = true;
+      protectedIds[zFolders.tempFolder.getId()] = true;
+    } catch (ignore) {}
+  }
+
+  for (var i = 0; i < oldParents.length; i++) {
+    cleanupEmptyAncestorFoldersGas(oldParents[i], protectedIds);
+  }
+
+  return {
+    ok: true,
+    fileId: file.getId(),
+    fileName: file.getName(),
+    folderPath: 'Private (Owner Only)',
+  };
+}
+
+function handleMoveFromPrivate(body) {
+  var fileId = String((body && body.fileId) || '').trim();
+  var folderId = String((body && body.folderId) || ROOT_FOLDER_ID).trim();
+  if (!fileId) {
+    return {ok: false, error: 'Missing fileId.'};
+  }
+  if (!isFolderInsideRoot(folderId)) {
+    folderId = ROOT_FOLDER_ID;
+  }
+
+  var file;
+  try {
+    file = DriveApp.getFileById(fileId);
+  } catch (e) {
+    return {ok: false, error: 'Private photo could not be found.'};
+  }
+  if (!isFileInPrivateFolderGas(file)) {
+    return {ok: false, error: 'Photo is not inside Private folder.'};
+  }
+
+  var zFolders = resolveZayaanFolders(folderId);
+  var bytes = [];
+  try {
+    if (file.getSize() <= MAX_UPLOAD_BYTES) {
+      bytes = file.getBlob().getBytes();
+    }
+  } catch (e) {}
+
+  var resolvedDate = resolvePhotoDateFromTempFile(file, bytes, {
+    capturedTimeIso: toIso(file.getDateCreated()),
+  });
+  var moved = movePhotoFromTempToPicture(file, zFolders.pictureFolder, resolvedDate);
+  var picName = zFolders.pictureFolder.getName() || 'Picture';
+  var exactFolderPath = moved.folderPath.replace(/^Picture\s*›/, picName + ' ›');
+
+  return {
+    ok: true,
+    fileId: file.getId(),
+    fileName: file.getName(),
+    folderId: moved.destFolder.getId(),
+    folderPath: exactFolderPath,
+    capturedTimeIso: resolvedDate.timeIso,
+  };
+}
+
+function handleGetThumb(fileId, size, reqEmail) {
   if (!fileId) {
     return {ok: false, error: 'Missing file ID.'};
   }
   var file = DriveApp.getFileById(fileId);
-  if (!isFileInsideRoot(file)) {
-    return {ok: false, error: 'Access outside the shared folder is blocked.'};
+  var inRoot = isFileInsideRoot(file);
+  var inPrivate = !inRoot && isFileInPrivateFolderGas(file);
+  if (!inRoot && !(inPrivate && isOwnerEmail(reqEmail))) {
+    return {ok: false, code: 'FORBIDDEN', error: 'Access outside the shared folder is blocked.'};
   }
 
   try {
@@ -2283,13 +2526,15 @@ function handleGetThumb(fileId, size) {
   return {ok: false, error: 'Thumbnail unavailable.'};
 }
 
-function handleGetFile(fileId) {
+function handleGetFile(fileId, reqEmail) {
   if (!fileId) {
     return {ok: false, error: 'Missing file ID.'};
   }
   var file = DriveApp.getFileById(fileId);
-  if (!isFileInsideRoot(file)) {
-    return {ok: false, error: 'Access outside the shared folder is blocked.'};
+  var inRoot = isFileInsideRoot(file);
+  var inPrivate = !inRoot && isFileInPrivateFolderGas(file);
+  if (!inRoot && !(inPrivate && isOwnerEmail(reqEmail))) {
+    return {ok: false, code: 'FORBIDDEN', error: 'Access outside the shared folder is blocked.'};
   }
 
   var name = file.getName();

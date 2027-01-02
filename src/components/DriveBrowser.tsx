@@ -61,7 +61,11 @@ import {
   initGoogleAuth,
   type GoogleAccountProfile,
 } from '../services/googleAuth';
-import {uploadFileToDrive} from '../services/sheetSyncService';
+import {
+  movePhotoToPrivate,
+  OWNER_EMAIL,
+  uploadFileToDrive,
+} from '../services/sheetSyncService';
 import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {useBackHandler} from '../utils/backNavigation';
 import {
@@ -70,6 +74,7 @@ import {
   saveBlobToDevice,
   shareFileBlob,
 } from '../utils/fileActions';
+import {deleteCachedThumbnail} from '../utils/imageCache';
 import {isNativeAndroidApk} from '../utils/platform';
 import {GoogleSignInButton} from './GoogleSignInButton';
 import {OriginalImageModal} from './OriginalImageModal';
@@ -300,6 +305,29 @@ export function DriveBrowser({
   const previewUrlRef = useRef<string | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const currentFolder = breadcrumbs[breadcrumbs.length - 1];
+  const effectiveEmail = (userEmail || user?.email || getActiveAppsScriptEmail() || '')
+    .trim()
+    .toLowerCase();
+  const isOwner = effectiveEmail === OWNER_EMAIL.toLowerCase();
+
+  const handleMoveImageToPrivate = async (file: DriveFileItem): Promise<string> => {
+    if (!isOwner) {
+      throw new Error(`Only ${OWNER_EMAIL} can move items to Private.`);
+    }
+    const res = await movePhotoToPrivate({
+      email: effectiveEmail,
+      fileId: file.id,
+      folderId: currentFolder?.id || DEFAULT_DRIVE_FOLDER_ID,
+    });
+    void deleteCachedThumbnail(file.id);
+    setFiles((prev) => prev.filter((item) => item.id !== file.id));
+    setImagePreviewFile(null);
+    setActionNotice({
+      type: 'info',
+      text: `Moved "${res.fileName}" to Private (${OWNER_EMAIL} only).`,
+    });
+    return `Moved to Private (${OWNER_EMAIL} only).`;
+  };
 
   const handleChangeView = (mode: ViewMode) => {
     setViewMode(mode);
@@ -1766,6 +1794,8 @@ export function DriveBrowser({
         <OriginalImageModal
           token={token}
           file={imagePreviewFile}
+          canMoveToPrivate={isOwner && isAppsScriptToken(token)}
+          onMoveToPrivate={handleMoveImageToPrivate}
           index={currentImageIndex >= 0 ? currentImageIndex : undefined}
           total={galleryImages.length > 1 ? galleryImages.length : undefined}
           onPrev={

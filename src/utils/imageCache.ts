@@ -259,6 +259,33 @@ export async function saveCachedThumbnailBlob(
   schedulePrune();
 }
 
+export async function deleteCachedThumbnail(fileId: string): Promise<void> {
+  if (!fileId) return;
+  pinnedPhotoIds.delete(fileId);
+  const db = await openCacheDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(THUMB_STORE, 'readwrite');
+      const store = tx.objectStore(THUMB_STORE);
+      const idx = store.index('byFileId');
+      const req = idx.getAllKeys(fileId);
+      req.onsuccess = () => {
+        const keys = (req.result as IDBValidKey[]) ?? [];
+        for (const key of keys) {
+          store.delete(key);
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function loadCachedGalleryMeta(
   folderId: string,
 ): Promise<CachedGalleryMeta | null> {

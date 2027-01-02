@@ -6,9 +6,11 @@ import {
   ExternalLink,
   Folder,
   Loader2,
+  Lock,
   Printer,
   RotateCcw,
   Share2,
+  Unlock,
   X,
   ZoomIn,
   ZoomOut,
@@ -49,6 +51,10 @@ interface OriginalImageModalProps {
   canEditDate?: boolean;
   currentDateIso?: string;
   onChangePhotoDate?: (file: DriveFileItem, targetDateIso: string) => Promise<string | void>;
+  canMoveToPrivate?: boolean;
+  isPrivateItem?: boolean;
+  onMoveToPrivate?: (file: DriveFileItem) => Promise<string | void>;
+  onRestoreFromPrivate?: (file: DriveFileItem) => Promise<string | void>;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -68,6 +74,10 @@ export function OriginalImageModal({
   canEditDate = false,
   currentDateIso,
   onChangePhotoDate,
+  canMoveToPrivate = false,
+  isPrivateItem = false,
+  onMoveToPrivate,
+  onRestoreFromPrivate,
   onPrev,
   onNext,
   onClose,
@@ -95,6 +105,8 @@ export function OriginalImageModal({
   const [showDateEditor, setShowDateEditor] = useState(false);
   const [dateDraft, setDateDraft] = useState(currentDateIso || '2025-11-13');
   const [isSavingDate, setIsSavingDate] = useState(false);
+  const [showPrivateConfirm, setShowPrivateConfirm] = useState(false);
+  const [isMovingPrivate, setIsMovingPrivate] = useState(false);
   const [actionStatus, setActionStatus] = useState<{
     type: 'info' | 'error';
     text: string;
@@ -206,6 +218,7 @@ export function OriginalImageModal({
     setLoadError(null);
     setActionStatus(null);
     setShowDateEditor(false);
+    setShowPrivateConfirm(false);
     setDateDraft(currentDateIso || '2025-11-13');
     setDecodeFailed(false);
     setZoom(1);
@@ -552,18 +565,59 @@ export function OriginalImageModal({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          {canMoveToPrivate && !isPrivateItem && onMoveToPrivate && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDateEditor(false);
+                setShowPrivateConfirm((prev) => !prev);
+              }}
+              disabled={isMovingPrivate}
+              aria-label="Move photo to Private"
+              title="Move to Private (zayaanapps@gmail.com only)"
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold backdrop-blur-md transition-colors active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 sm:px-3 ${
+                showPrivateConfirm
+                  ? 'border-[#d4a24c] bg-[#d4a24c] text-black'
+                  : 'border-white/20 bg-black/60 text-white hover:bg-black/85'
+              }`}
+            >
+              <Lock className="h-4 w-4" strokeWidth={2.1} />
+              <span className="hidden sm:inline">Private</span>
+            </button>
+          )}
+          {canMoveToPrivate && isPrivateItem && onRestoreFromPrivate && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowDateEditor(false);
+                setShowPrivateConfirm((prev) => !prev);
+              }}
+              disabled={isMovingPrivate}
+              aria-label="Move photo back to Gallery"
+              title="Move back to Zayaan Gallery"
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold backdrop-blur-md transition-colors active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 sm:px-3 ${
+                showPrivateConfirm
+                  ? 'border-[#d4a24c] bg-[#d4a24c] text-black'
+                  : 'border-white/20 bg-black/60 text-white hover:bg-black/85'
+              }`}
+            >
+              <Unlock className="h-4 w-4" strokeWidth={2.1} />
+              <span className="hidden sm:inline">Restore</span>
+            </button>
+          )}
           {canEditDate && onChangePhotoDate && (
             <button
               type="button"
               onClick={() => {
+                setShowPrivateConfirm(false);
                 setDateDraft(currentDateIso || '2025-11-13');
                 setShowDateEditor((prev) => !prev);
               }}
               disabled={isSavingDate}
               aria-label="Fix photo date and folder"
               title="Fix date & folder"
-              className={`inline-flex h-10 items-center justify-center gap-1.5 rounded-full border px-3 text-xs font-semibold backdrop-blur-md transition-colors active:scale-95 cursor-pointer disabled:opacity-60 ${
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold backdrop-blur-md transition-colors active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 sm:px-3 ${
                 showDateEditor
                   ? 'border-[#d4a24c] bg-[#d4a24c] text-black'
                   : 'border-white/20 bg-black/60 text-white hover:bg-black/85'
@@ -579,7 +633,7 @@ export function OriginalImageModal({
             disabled={isPrinting}
             aria-label="Print photo"
             title="Print"
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/85 active:scale-95 cursor-pointer disabled:opacity-60"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-2.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/85 active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 sm:px-3"
           >
             {isPrinting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -594,7 +648,7 @@ export function OriginalImageModal({
             disabled={isSharing}
             aria-label="Share photo"
             title="Share"
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/85 active:scale-95 cursor-pointer disabled:opacity-60"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-white/20 bg-black/60 px-2.5 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/85 active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 sm:px-3"
           >
             {isSharing ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -609,7 +663,7 @@ export function OriginalImageModal({
             disabled={isDownloading}
             aria-label="Download original photo"
             title="Download"
-            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-accent/60 bg-accent px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover active:scale-95 cursor-pointer disabled:opacity-60 sm:px-3.5"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-accent/60 bg-accent px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 sm:px-3.5"
           >
             {isDownloading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -625,13 +679,70 @@ export function OriginalImageModal({
               rel="noopener noreferrer"
               aria-label="Open in Google Drive"
               title="Open in Drive"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 backdrop-blur-md transition-colors hover:bg-black/80"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/90 backdrop-blur-md transition-colors hover:bg-black/80 sm:h-10 sm:w-10"
             >
               <ExternalLink className="h-4 w-4" />
             </a>
           )}
         </div>
       </header>
+
+      {showPrivateConfirm && canMoveToPrivate && (
+        <div className="fixed top-[calc(3.75rem+env(safe-area-inset-top,0px))] left-1/2 z-30 flex w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 flex-col gap-2.5 rounded-2xl border border-white/20 bg-black/90 p-3.5 text-white shadow-xl backdrop-blur-md">
+          <div>
+            <p className="text-xs font-semibold">
+              {isPrivateItem ? 'Move photo back to Zayaan Gallery?' : 'Move photo to Private?'}
+            </p>
+            <p className="mt-0.5 text-[11px] text-white/75">
+              {isPrivateItem
+                ? 'Family members will be able to see this photo in Zayaan Gallery again.'
+                : 'Only zayaanapps@gmail.com will be able to view this photo.'}
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={isMovingPrivate}
+              onClick={() => setShowPrivateConfirm(false)}
+              className="h-8 rounded-xl border border-white/20 bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20 cursor-pointer disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isMovingPrivate}
+              onClick={() => {
+                const action = isPrivateItem ? onRestoreFromPrivate : onMoveToPrivate;
+                if (!action) return;
+                setIsMovingPrivate(true);
+                void action(file)
+                  .then((msg) => {
+                    setShowPrivateConfirm(false);
+                    if (msg) {
+                      setActionStatus({type: 'info', text: msg});
+                    }
+                  })
+                  .catch((err) => {
+                    setActionStatus({
+                      type: 'error',
+                      text:
+                        err instanceof Error
+                          ? err.message
+                          : 'Unable to update photo privacy right now.',
+                    });
+                  })
+                  .finally(() => {
+                    setIsMovingPrivate(false);
+                  });
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-accent px-3 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer disabled:opacity-55"
+            >
+              {isMovingPrivate && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{isPrivateItem ? 'Move to Gallery' : 'Move to Private'}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {showDateEditor && canEditDate && onChangePhotoDate && (
         <div className="fixed top-[calc(3.75rem+env(safe-area-inset-top,0px))] left-1/2 z-30 flex w-[calc(100%-1.5rem)] max-w-sm -translate-x-1/2 flex-col gap-2 rounded-2xl border border-white/20 bg-black/90 p-3 text-white shadow-xl backdrop-blur-md">

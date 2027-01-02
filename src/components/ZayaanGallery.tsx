@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Images,
   Loader2,
+  Lock,
   RefreshCw,
   ScanFace,
   Upload,
@@ -30,6 +31,7 @@ import {
   getSharpThumbnailUrl,
   isAppsScriptThumbLink,
   isAppsScriptToken,
+  listPrivatePhotos,
   loadSavedZayaanFolder,
   saveZayaanFolder,
   type CrawlProgress,
@@ -44,12 +46,15 @@ import {
 import {
   fixPhotoDateAndFolder,
   formatPhotoFolderPreview,
+  movePhotoToPrivate,
   OWNER_EMAIL,
+  restorePhotoFromPrivate,
   uploadFileToDrive,
 } from '../services/sheetSyncService';
 import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {
   clearPersistentGalleryCache,
+  deleteCachedThumbnail,
   loadCachedGalleryMeta,
   MAX_CACHED_GALLERY_PHOTOS,
   saveCachedGalleryMeta,
@@ -323,6 +328,10 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
 
   const [showUploadPanel, setShowUploadPanel] = useState(false);
   const [showDeviceSync, setShowDeviceSync] = useState(false);
+  const [privateMode, setPrivateMode] = useState(false);
+  const [privatePhotos, setPrivatePhotos] = useState<DriveFileItem[]>([]);
+  const [isLoadingPrivate, setIsLoadingPrivate] = useState(false);
+  const [privateError, setPrivateError] = useState<string | null>(null);
   const [queuedPhotos, setQueuedPhotos] = useState<QueuedUploadPhoto[]>([]);
   const [isReadingDates, setIsReadingDates] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -407,6 +416,153 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       throw new Error(
         /unknown post action/i.test(rawMsg)
           ? 'Push updates to GitHub first so Google Apps Script gets the date-fix tool.'
+          : rawMsg,
+      );
+    }
+  };
+
+  useEffect(() => {
+    if (!isOwner) {
+      setPrivateMode(false);
+      setPrivatePhotos([]);
+      setPrivateError(null);
+    }
+  }, [isOwner]);
+
+  const loadPrivateGallery = useCallback(async () => {
+    if (!isOwner || !effectiveEmail) return;
+    setIsLoadingPrivate(true);
+    setPrivateError(null);
+    try {
+      const items = await listPrivatePhotos(effectiveEmail);
+      setPrivatePhotos(items.filter((item) => item.category === 'image'));
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to load private photos.';
+      setPrivateError(
+        /unknown action/i.test(rawMsg)
+          ? 'Push updates to GitHub first so Google Apps Script gets Private folder support.'
+          : rawMsg,
+      );
+    } finally {
+      setIsLoadingPrivate(false);
+    }
+  }, [isOwner, effectiveEmail]);
+
+  const handleTogglePrivateMode = () => {
+    if (!isOwner) return;
+    const next = !privateMode;
+    setPrivateMode(next);
+    setShowDeviceSync(false);
+    setShowUploadPanel(false);
+    setActiveMonthKey(null);
+    setCurrentPage(1);
+    setLightboxIndex(null);
+    if (next) {
+      void loadPrivateGallery();
+    }
+  };
+
+  const handleMoveToPrivate = async (file: DriveFileItem): Promise<string> => {
+    if (!isOwner) {
+      throw new Error(`Only ${OWNER_EMAIL} can move photos to Private.`);
+    }
+    try {
+      const res = await movePhotoToPrivate({
+        email: effectiveEmail,
+        fileId: file.id,
+        folderId: selectedFolder?.id || DEFAULT_DRIVE_FOLDER_ID,
+      });
+
+      void deleteCachedThumbnail(file.id);
+
+      setRawPhotos((prev) => {
+        const updated = prev.filter((item) => item.id !== file.id);
+        if (selectedFolder) {
+          const nowTs = Date.now();
+          sessionGalleryCache = {
+            folderId: selectedFolder.id,
+            folderName: selectedFolder.name,
+            photos: updated,
+            savedAt: nowTs,
+          };
+          void saveCachedGalleryMeta({
+            folderId: selectedFolder.id,
+            folderName: selectedFolder.name,
+            photos: updated,
+            savedAt: nowTs,
+          });
+        }
+        return updated;
+      });
+
+      setPrivatePhotos((prev) => {
+        const withoutDup = prev.filter((item) => item.id !== file.id);
+        return [{...file, folderPath: res.folderPath}, ...withoutDup];
+      });
+
+      setLightboxIndex(null);
+      showTransientRefreshNotice(`Moved "${res.fileName}" to Private (${OWNER_EMAIL} only).`);
+      return `Moved to Private (${OWNER_EMAIL} only).`;
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to move photo to Private.';
+      throw new Error(
+        /unknown post action/i.test(rawMsg)
+          ? 'Push updates to GitHub first so Google Apps Script gets Private folder support.'
+          : rawMsg,
+      );
+    }
+  };
+
+  const handleRestoreFromPrivate = async (file: DriveFileItem): Promise<string> => {
+    if (!isOwner) {
+      throw new Error(`Only ${OWNER_EMAIL} can restore private photos.`);
+    }
+    try {
+      const res = await restorePhotoFromPrivate({
+        email: effectiveEmail,
+        fileId: file.id,
+        folderId: selectedFolder?.id || DEFAULT_DRIVE_FOLDER_ID,
+      });
+
+      setPrivatePhotos((prev) => prev.filter((item) => item.id !== file.id));
+
+      const restoredItem: DriveFileItem = {
+        ...file,
+        folderPath: res.folderPath,
+        imageMediaMetadata: res.capturedTimeIso
+          ? {...file.imageMediaMetadata, time: res.capturedTimeIso}
+          : file.imageMediaMetadata,
+      };
+
+      setRawPhotos((prev) => {
+        const withoutDup = prev.filter((item) => item.id !== file.id);
+        const updated = [restoredItem, ...withoutDup];
+        if (selectedFolder) {
+          const nowTs = Date.now();
+          sessionGalleryCache = {
+            folderId: selectedFolder.id,
+            folderName: selectedFolder.name,
+            photos: updated,
+            savedAt: nowTs,
+          };
+          void saveCachedGalleryMeta({
+            folderId: selectedFolder.id,
+            folderName: selectedFolder.name,
+            photos: updated,
+            savedAt: nowTs,
+          });
+        }
+        return updated;
+      });
+
+      setLightboxIndex(null);
+      showTransientRefreshNotice(`Moved "${res.fileName}" back to Zayaan Gallery.`);
+      return `Moved back to ${res.folderPath}.`;
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to restore private photo.';
+      throw new Error(
+        /unknown post action/i.test(rawMsg)
+          ? 'Push updates to GitHub first so Google Apps Script gets Private folder support.'
           : rawMsg,
       );
     }
@@ -956,7 +1112,11 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   };
 
   // Always newest first automatically.
-  const timelinePhotos = useMemo(() => buildTimelinePhotos(rawPhotos), [rawPhotos]);
+  const activePhotoSource = isOwner && privateMode ? privatePhotos : rawPhotos;
+  const timelinePhotos = useMemo(
+    () => buildTimelinePhotos(activePhotoSource),
+    [activePhotoSource],
+  );
 
   const {months, orderedPhotos: allOrderedPhotos} = useMemo(
     () => groupTimelinePhotos(timelinePhotos, 'newest', now),
@@ -1221,11 +1381,12 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
             </div>
             <div className="min-w-0">
               <h2 className="truncate font-display text-[15px] font-bold tracking-tight text-ink sm:text-base">
-                Habibullah Zayaan
+                {isOwner && privateMode ? 'Private Vault' : 'Habibullah Zayaan'}
               </h2>
               <p className="mt-0.5 truncate text-[11px] font-medium text-ink-muted tabular-nums">
-                {allOrderedPhotos.length} photo{allOrderedPhotos.length === 1 ? '' : 's'}
-                {spanText && ` · ${spanText}`}
+                {isOwner && privateMode
+                  ? `${allOrderedPhotos.length} private photo${allOrderedPhotos.length === 1 ? '' : 's'} · ${OWNER_EMAIL} only`
+                  : `${allOrderedPhotos.length} photo${allOrderedPhotos.length === 1 ? '' : 's'}${spanText ? ` · ${spanText}` : ''}`}
               </p>
             </div>
           </div>
@@ -1239,9 +1400,32 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
               onChange={(e) => void handlePickUploadFiles(e)}
               className="hidden"
             />
+            {isOwner && (
+              <button
+                type="button"
+                onClick={handleTogglePrivateMode}
+                title={
+                  privateMode
+                    ? 'Back to Zayaan Gallery'
+                    : `Private photos (${OWNER_EMAIL} only)`
+                }
+                aria-label={
+                  privateMode ? 'Back to Zayaan Gallery' : 'Open Private photos'
+                }
+                aria-pressed={privateMode}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  privateMode
+                    ? 'border-[#b46a14] bg-[#8a5724] text-white'
+                    : 'border-line bg-surface text-ink-muted hover:bg-surface-muted hover:text-ink'
+                }`}
+              >
+                <Lock className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
+                setPrivateMode(false);
                 setShowDeviceSync((prev) => !prev);
                 setShowUploadPanel(false);
               }}
@@ -1260,6 +1444,7 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
             <button
               type="button"
               onClick={() => {
+                setPrivateMode(false);
                 setUploadNotice(null);
                 setShowDeviceSync(false);
                 setShowUploadPanel((prev) => !prev);
@@ -1293,21 +1478,50 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
             </button>
             <button
               type="button"
-              onClick={() =>
-                token &&
-                selectedFolder &&
-                void runCrawl(token, selectedFolder, true)
+              onClick={() => {
+                if (isOwner && privateMode) {
+                  void loadPrivateGallery();
+                } else if (token && selectedFolder) {
+                  void runCrawl(token, selectedFolder, true);
+                }
+              }}
+              disabled={
+                (isOwner && privateMode ? isLoadingPrivate : isScanning) ||
+                (!privateMode && !selectedFolder)
               }
-              disabled={isScanning || !selectedFolder}
               title="Check for new photos"
               aria-label="Check for new photos"
               className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
             >
-              <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
+              <RefreshCw
+                className={`h-4 w-4 ${
+                  (isOwner && privateMode ? isLoadingPrivate : isScanning)
+                    ? 'animate-spin text-accent'
+                    : ''
+                }`}
+              />
             </button>
           </div>
         </div>
       </section>
+
+      {isOwner && privateMode && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#e3d2b4] bg-[#fdf6e7] px-3 py-2 text-xs text-[#6f4e22]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate font-medium">
+              Private folder · only viewable by {OWNER_EMAIL}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleTogglePrivateMode}
+            className="shrink-0 rounded-lg border border-[#d6be96] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#6f4e22] hover:bg-[#fbf1dc] cursor-pointer"
+          >
+            Back to Gallery
+          </button>
+        </div>
+      )}
 
       {showDeviceSync && selectedFolder && (
         <DevicePhotoSyncPanel
@@ -1587,20 +1801,28 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       )}
 
       {/* Error / Empty / Photo Timeline */}
-      {loadError ? (
+      {(isOwner && privateMode ? privateError : loadError) ? (
         <section className="rounded-2xl border border-line bg-surface px-4 py-7 text-center">
-          <p className="mx-auto max-w-sm text-xs text-[#9b3d2b]">{loadError}</p>
+          <p className="mx-auto max-w-sm text-xs text-[#9b3d2b]">
+            {isOwner && privateMode ? privateError : loadError}
+          </p>
           <button
             type="button"
-            onClick={() =>
-              token && selectedFolder && void runCrawl(token, selectedFolder, true)
-            }
+            onClick={() => {
+              if (isOwner && privateMode) {
+                void loadPrivateGallery();
+              } else if (token && selectedFolder) {
+                void runCrawl(token, selectedFolder, true);
+              }
+            }}
             className="mt-3.5 min-h-[40px] rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
           >
             Retry
           </button>
         </section>
-      ) : isScanning && rawPhotos.length === 0 ? (
+      ) : (isOwner && privateMode
+          ? isLoadingPrivate && privatePhotos.length === 0
+          : isScanning && rawPhotos.length === 0) ? (
         <div className={gridClass}>
           {Array.from({length: 12}, (_, i) => (
             <div
@@ -1614,12 +1836,18 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
       ) : pageGroups.length === 0 ? (
         <section className="rounded-2xl border border-line bg-surface px-4 py-10 text-center">
           <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-canvas text-ink-soft">
-            <Images className="h-6 w-6" strokeWidth={1.7} />
+            {isOwner && privateMode ? (
+              <Lock className="h-6 w-6" strokeWidth={1.7} />
+            ) : (
+              <Images className="h-6 w-6" strokeWidth={1.7} />
+            )}
           </span>
           <p className="mt-3 text-xs text-ink-muted">
-            {allOrderedPhotos.length === 0
-              ? 'No photos found yet.'
-              : 'No photos in this month.'}
+            {isOwner && privateMode
+              ? 'No private photos yet. Open any photo and tap Private to move it here.'
+              : allOrderedPhotos.length === 0
+                ? 'No photos found yet.'
+                : 'No photos in this month.'}
           </p>
           {activeMonthKey && (
             <button
@@ -1733,9 +1961,13 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
           token={token}
           file={activeLightboxPhoto.file}
           hideSourceMeta
-          canEditDate={isOwner}
+          canEditDate={isOwner && !privateMode}
           currentDateIso={toDayKey(activeLightboxPhoto.capturedAt)}
           onChangePhotoDate={handleFixPhotoDate}
+          canMoveToPrivate={isOwner}
+          isPrivateItem={isOwner && privateMode}
+          onMoveToPrivate={handleMoveToPrivate}
+          onRestoreFromPrivate={handleRestoreFromPrivate}
           subtitle={[
             lightboxAge,
             activeLightboxPhoto.datePrecision === 'month'

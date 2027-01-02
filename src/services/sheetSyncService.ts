@@ -276,6 +276,48 @@ export async function fixPhotoDateAndFolder(options: {
   });
 }
 
+export interface MovePrivateResult {
+  ok: true;
+  fileId: string;
+  fileName: string;
+  folderPath: string;
+}
+
+export async function movePhotoToPrivate(options: {
+  email: string;
+  fileId: string;
+  folderId?: string;
+}): Promise<MovePrivateResult> {
+  return postAppsScript<MovePrivateResult>({
+    action: 'move_to_private',
+    email: options.email,
+    fileId: options.fileId,
+    folderId: options.folderId || '',
+  });
+}
+
+export interface RestorePrivateResult {
+  ok: true;
+  fileId: string;
+  fileName: string;
+  folderId: string;
+  folderPath: string;
+  capturedTimeIso?: string;
+}
+
+export async function restorePhotoFromPrivate(options: {
+  email: string;
+  fileId: string;
+  folderId?: string;
+}): Promise<RestorePrivateResult> {
+  return postAppsScript<RestorePrivateResult>({
+    action: 'move_from_private',
+    email: options.email,
+    fileId: options.fileId,
+    folderId: options.folderId || '',
+  });
+}
+
 export async function uploadFileToDrive(options: {
   email: string;
   folderId: string;
