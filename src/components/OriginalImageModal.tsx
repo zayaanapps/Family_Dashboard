@@ -10,6 +10,7 @@ import {
   Printer,
   RotateCcw,
   Share2,
+  Trash2,
   Unlock,
   X,
   ZoomIn,
@@ -55,6 +56,8 @@ interface OriginalImageModalProps {
   isPrivateItem?: boolean;
   onMoveToPrivate?: (file: DriveFileItem) => Promise<string | void>;
   onRestoreFromPrivate?: (file: DriveFileItem) => Promise<string | void>;
+  canDelete?: boolean;
+  onDelete?: (file: DriveFileItem) => void;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -78,6 +81,8 @@ export function OriginalImageModal({
   isPrivateItem = false,
   onMoveToPrivate,
   onRestoreFromPrivate,
+  canDelete = false,
+  onDelete,
   onPrev,
   onNext,
   onClose,
@@ -672,6 +677,17 @@ export function OriginalImageModal({
             )}
             <span className="hidden sm:inline">Download</span>
           </button>
+          {canDelete && onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(file)}
+              aria-label="Move photo to Trash"
+              title="Move to Trash"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-red-400/35 bg-black/60 text-red-300 backdrop-blur-md transition-colors hover:bg-red-500/25 active:scale-95 cursor-pointer sm:h-10 sm:w-10"
+            >
+              <Trash2 className="h-4 w-4" strokeWidth={2.1} />
+            </button>
+          )}
           {!hideSourceMeta && file.webViewLink && (
             <a
               href={file.webViewLink}

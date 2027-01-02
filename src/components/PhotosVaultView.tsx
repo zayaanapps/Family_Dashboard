@@ -1,928 +1,935 @@
 import {
-  AlertCircle,
   ArrowLeft,
+  ArrowUp,
+  Calendar,
   ChevronLeft,
   ChevronRight,
-  Download,
-  ExternalLink,
-  FolderOpen,
+  Clock,
+  Grid2x2,
+  Grid3x3,
   Image as ImageIcon,
   Images,
   Loader2,
   RefreshCw,
-  Search,
-  Trash2,
-  X,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   APPS_SCRIPT_TOKEN,
-  clearMemoryDirectDriveSession,
-  connectDirectDriveReadOnly,
   crawlFolderPhotosRecursively,
-  downloadDriveFile,
   DriveApiError,
   fetchAppsScriptThumbnailUrl,
-  fetchDriveFileBlob,
   getCachedAppsScriptThumbnailUrl,
-  getMemoryDirectDriveSession,
   getSharpThumbnailUrl,
   isAppsScriptThumbLink,
   isAppsScriptToken,
-  listDriveRootFolders,
-  trashDriveFile,
   trashVaultFileViaAppsScript,
   type CrawlProgress,
-  type DirectDriveSession,
   type DriveFileItem,
 } from '../services/driveService';
+import {
+  clearAccessToken,
+  googleSignIn,
+  initGoogleAuth,
+} from '../services/googleAuth';
 import {OWNER_EMAIL} from '../services/sheetSyncService';
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
-import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
+import {
+  buildTimelinePhotos,
+  formatRelativeAge,
+  groupTimelinePhotos,
+  type DateSource,
+  type TimelinePhoto,
+} from '../utils/photoTimeline';
+import {isNativeAndroidApk} from '../utils/platform';
 import {BottomSheet} from './BottomSheet';
+import {GoogleSignInButton} from './GoogleSignInButton';
+import {OriginalImageModal} from './OriginalImageModal';
 
 interface PhotosVaultViewProps {
   userEmail?: string | null;
   onBack: () => void;
 }
 
-const VAULT_FOLDER_KEY = 'family_photos_vault_folder_v1';
-const DEFAULT_PHOTOS_VAULT_FOLDER: SavedVaultFolder = {
+const DEFAULT_PHOTOS_VAULT_FOLDER = {
   id: '11g5MvjsWQ42IzbcdhFiELXxVQBnhfGa9',
   name: 'Photos_Vault',
 };
-const PHOTOS_PER_PAGE = 60;
+const PHOTOS_PER_PAGE = 50;
+const PRIORITY_THUMB_COUNT = 12;
 
-interface SavedVaultFolder {
-  id: string;
-  name: string;
+type GridDensity = 'cozy' | 'balanced' | 'compact';
+
+function getGridThumbSize(density: GridDensity): number {
+  return density === 'cozy' ? 200 : 160;
 }
 
-function loadSavedVaultFolder(email?: string | null): SavedVaultFolder | null {
-  try {
-    const raw = readUserScopedItem(VAULT_FOLDER_KEY, VAULT_FOLDER_KEY, email);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as {id?: unknown; name?: unknown};
-    if (typeof parsed.id === 'string' && parsed.id.trim()) {
-      return {
-        id: parsed.id.trim(),
-        name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : 'Photos_Vault',
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+const DATE_SOURCE_LABELS: Record<DateSource, string> = {
+  exif: 'Camera date',
+  filename: 'File date',
+  folder: 'Album date',
+  drive: 'Added date',
+};
+
+const DATE_SOURCE_STYLES: Record<DateSource, string> = {
+  exif: 'border-accent/25 bg-accent-soft text-accent',
+  filename: 'border-[#c5d4e6] bg-[#edf3fa] text-[#2f5282]',
+  folder: 'border-[#e8d1a8] bg-[#fdf4e3] text-[#8a5724]',
+  drive: 'border-line bg-surface-muted text-ink-soft',
+};
+
+interface VaultTileProps {
+  photo: TimelinePhoto;
+  density: GridDensity;
+  priority?: boolean;
+  onClick: () => void;
 }
 
-function saveVaultFolder(folder: SavedVaultFolder, email?: string | null): void {
-  try {
-    writeUserScopedItem(VAULT_FOLDER_KEY, JSON.stringify(folder), email);
-  } catch {
-    // Ignore storage errors.
-  }
-}
-
-function VaultThumbnail({file, onClick}: {file: DriveFileItem; onClick: () => void}) {
-  const isScript = isAppsScriptThumbLink(file.thumbnailLink);
-  const [src, setSrc] = useState<string | null>(() => {
-    if (!file.thumbnailLink) return null;
-    if (isScript) return getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 360);
-    return getSharpThumbnailUrl(file.thumbnailLink, 360) || file.thumbnailLink;
-  });
+function VaultTile({photo, density, priority = false, onClick}: VaultTileProps) {
+  const tileRef = useRef<HTMLButtonElement | null>(null);
+  const [thumbMode, setThumbMode] = useState<'low' | 'raw' | 'failed'>('low');
+  const [isLoaded, setIsLoaded] = useState(false);
+  const targetThumbSize = getGridThumbSize(density);
+  const isScriptThumb = isAppsScriptThumbLink(photo.file.thumbnailLink);
+  const [shouldLoad, setShouldLoad] = useState(() =>
+    priority ||
+    Boolean(
+      isScriptThumb && getCachedAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize),
+    ),
+  );
+  const [scriptThumbUrl, setScriptThumbUrl] = useState<string | null>(() =>
+    isScriptThumb
+      ? getCachedAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize)
+      : null,
+  );
+  const lowUrl = getSharpThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
+  const rawUrl = isScriptThumb ? undefined : photo.file.thumbnailLink;
+  const activeSrc = !shouldLoad
+    ? undefined
+    : isScriptThumb
+      ? scriptThumbUrl || undefined
+      : thumbMode === 'low'
+        ? lowUrl || rawUrl
+        : thumbMode === 'raw'
+          ? rawUrl
+          : undefined;
 
   useEffect(() => {
-    if (!isScript || !file.thumbnailLink) {
-      setSrc(file.thumbnailLink ? getSharpThumbnailUrl(file.thumbnailLink, 360) || file.thumbnailLink : null);
+    if (priority) {
+      setShouldLoad(true);
       return;
     }
-    const cached = getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 360);
+    if (shouldLoad) return;
+    const node = tileRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setShouldLoad(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      {rootMargin: '240px 0px'},
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [priority, shouldLoad]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isScriptThumb || !photo.file.thumbnailLink) {
+      setScriptThumbUrl(null);
+      return;
+    }
+    const cached = getCachedAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize);
     if (cached) {
-      setSrc(cached);
+      setScriptThumbUrl(cached);
       return;
     }
-    let alive = true;
-    void fetchAppsScriptThumbnailUrl(file.thumbnailLink, 360).then((url) => {
-      if (alive && url) setSrc(url);
+    if (!shouldLoad) return;
+    void fetchAppsScriptThumbnailUrl(photo.file.thumbnailLink, targetThumbSize).then((url) => {
+      if (active) {
+        setScriptThumbUrl(url);
+      }
     });
     return () => {
-      alive = false;
+      active = false;
     };
-  }, [file.thumbnailLink, isScript]);
+  }, [isScriptThumb, photo.file.thumbnailLink, targetThumbSize, shouldLoad]);
+
+  const isCompact = density === 'compact';
 
   return (
     <button
+      ref={tileRef}
       type="button"
       onClick={onClick}
-      className="group relative aspect-square overflow-hidden rounded-xl border border-line bg-surface-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      aria-label={`Photo from ${photo.capturedAt.toLocaleDateString()}`}
+      className={`group flex w-full flex-col overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+        isCompact
+          ? 'rounded-lg border border-line/80 bg-surface active:scale-[0.97]'
+          : 'rounded-2xl border border-line bg-surface p-1 shadow-[0_2px_8px_-4px_rgba(18,24,24,0.18)] hover:border-accent/45 hover:shadow-sm active:scale-[0.985]'
+      }`}
     >
-      {src ? (
-        <img
-          src={src}
-          alt={file.name}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-        />
-      ) : (
-        <span className="flex h-full w-full items-center justify-center text-ink-soft">
-          <ImageIcon className="h-5 w-5" />
-        </span>
-      )}
+      <div
+        className={`relative aspect-square w-full overflow-hidden bg-[#eef2f1] ${
+          isCompact ? '' : 'rounded-xl border border-line-subtle'
+        }`}
+      >
+        {activeSrc ? (
+          <img
+            src={activeSrc}
+            alt={photo.file.name}
+            loading={priority ? 'eager' : 'lazy'}
+            decoding="async"
+            fetchPriority={priority ? 'high' : 'low'}
+            referrerPolicy="no-referrer"
+            onLoad={() => setIsLoaded(true)}
+            onError={() => {
+              if (thumbMode === 'low' && rawUrl && rawUrl !== lowUrl) {
+                setThumbMode('raw');
+              } else {
+                setThumbMode('failed');
+              }
+            }}
+            className={`h-full w-full object-cover object-center transition-all duration-200 group-hover:scale-[1.04] ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center p-2 text-ink-soft">
+            <ImageIcon className="h-5 w-5" strokeWidth={1.7} />
+          </div>
+        )}
+      </div>
     </button>
   );
 }
 
-function extractPhotoDateKey(file: DriveFileItem): {dateIso: string; year: string; monthKey: string; monthLabel: string} {
-  const metaTime = file.imageMediaMetadata?.time || '';
-  const metaMatch = metaTime.match(/^(\d{4}):(\d{2}):(\d{2})/);
-  const nameMatch = file.name.match(/(20\d{2}|19\d{2})(\d{2})(\d{2})/);
-  const folderMatch = (file.folderPath || '').match(/(20\d{2}|19\d{2})[-_/](\d{2})/);
-  const createdMatch = (file.createdTime || file.modifiedTime || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-
-  let y = '';
-  let m = '';
-  let d = '01';
-  if (metaMatch) {
-    y = metaMatch[1];
-    m = metaMatch[2];
-    d = metaMatch[3];
-  } else if (nameMatch) {
-    y = nameMatch[1];
-    m = nameMatch[2];
-    d = nameMatch[3];
-  } else if (folderMatch) {
-    y = folderMatch[1];
-    m = folderMatch[2];
-  } else if (createdMatch) {
-    y = createdMatch[1];
-    m = createdMatch[2];
-    d = createdMatch[3];
-  }
-
-  if (y && m) {
-    const idx = Math.max(0, Math.min(11, Number(m) - 1));
-    const mName = new Date(Number(y), idx, 1).toLocaleDateString(undefined, {month: 'long'});
-    return {
-      dateIso: `${y}-${m}-${d}`,
-      year: y,
-      monthKey: `${y}-${m}`,
-      monthLabel: `${mName} ${y}`,
-    };
-  }
-
-  return {
-    dateIso: '',
-    year: 'Other',
-    monthKey: '0000-00',
-    monthLabel: file.folderPath || 'Other Photos',
-  };
-}
-
-function formatDriveErrorMessage(err: unknown): string {
+function formatVaultError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err || '');
   if (msg.includes('outside the shared folder')) {
-    return 'Deploy the updated Apps Script (Code.gs) once so every Google account can view Photos_Vault automatically — or tap "Connect Direct Drive" below.';
+    return 'Push and sync your latest updates to GitHub so Google Apps Script can load Photos_Vault.';
   }
-  if (err instanceof DriveApiError && err.status === 401) {
-    return 'Google Drive session expired. Tap Connect Direct Drive again.';
-  }
-  if (
-    msg.includes('accessNotConfigured') ||
-    msg.includes('Google Drive API has not been used') ||
-    msg.includes('drive.googleapis.com')
-  ) {
-    return 'Enable "Google Drive API" once in Google Cloud Console for family-dashboard-a11bb, or deploy updated Code.gs.';
-  }
-  return msg || 'Could not load photos from Google Drive.';
+  return msg || 'Unable to load photos right now.';
 }
 
 export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
-  const hasAppsScript = Boolean(getAppsScriptDriveUrl());
-  const isOwner = (userEmail || '').trim().toLowerCase() === OWNER_EMAIL.toLowerCase();
+  const [token, setToken] = useState<string | null>(null);
+  const [signedInEmail, setSignedInEmail] = useState<string>(userEmail || '');
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const [directSession, setDirectSession] = useState<DirectDriveSession | null>(() =>
-    getMemoryDirectDriveSession(),
-  );
-  const [useDirectMode, setUseDirectMode] = useState(false);
-
-  const activeToken =
-    useDirectMode && directSession
-      ? directSession.accessToken
-      : hasAppsScript
-        ? APPS_SCRIPT_TOKEN
-        : directSession?.accessToken || null;
-
-  const [selectedFolder, setSelectedFolder] = useState<SavedVaultFolder>(
-    () => loadSavedVaultFolder(userEmail) || DEFAULT_PHOTOS_VAULT_FOLDER,
-  );
-  const [photos, setPhotos] = useState<DriveFileItem[]>([]);
-  const [isConnecting, setIsConnecting] = useState(false);
+  const [rawPhotos, setRawPhotos] = useState<DriveFileItem[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<CrawlProgress | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [needsScriptDeploy, setNeedsScriptDeploy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [yearFilter, setYearFilter] = useState<string>('all');
-  const [monthFilter, setMonthFilter] = useState<string>('all');
+  const [density, setDensity] = useState<GridDensity>('balanced');
+  const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [showScrollTop, setShowScrollTop] = useState(false);
 
-  // Folder picker modal
-  const [showFolderSheet, setShowFolderSheet] = useState(false);
-  const [rootFolders, setRootFolders] = useState<SavedVaultFolder[]>([]);
-  const [isLoadingFolders, setIsLoadingFolders] = useState(false);
-
-  // Lightbox viewer
-  const [activePhotoIndex, setActivePhotoIndex] = useState<number | null>(null);
-  const [fullImgUrl, setFullImgUrl] = useState<string | null>(null);
-  const [isLoadingFullImg, setIsLoadingFullImg] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [trashTarget, setTrashTarget] = useState<DriveFileItem | null>(null);
   const [isTrashing, setIsTrashing] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
-  const topRef = useRef<HTMLDivElement | null>(null);
+  const galleryTopRef = useRef<HTMLDivElement | null>(null);
+
+  const effectiveEmail = (userEmail || signedInEmail || '').trim();
+  const isOwner = effectiveEmail.toLowerCase() === OWNER_EMAIL.toLowerCase();
 
   useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
+    if (userEmail) {
+      setSignedInEmail(userEmail);
+    }
+  }, [userEmail]);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 420);
+    window.addEventListener('scroll', onScroll, {passive: true});
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const scanFolder = useCallback(
-    async (token: string, folder: SavedVaultFolder) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
+  // Same Google Sign-In gate as Zayaan Gallery (no separate Drive login popup)
+  useEffect(() => {
+    const unsubscribe = initGoogleAuth(
+      (signedInUser, accessToken) => {
+        if (signedInUser?.email) {
+          setSignedInEmail(signedInUser.email);
+        }
+        if (getAppsScriptDriveUrl()) {
+          setToken(APPS_SCRIPT_TOKEN);
+          setNeedsAuth(false);
+        } else if (accessToken) {
+          setToken(accessToken);
+          setNeedsAuth(false);
+        } else {
+          setToken(null);
+          setNeedsAuth(true);
+        }
+        setIsCheckingAuth(false);
+      },
+      () => {
+        abortRef.current?.abort();
+        setRawPhotos([]);
+        setLightboxIndex(null);
+        setToken(null);
+        setNeedsAuth(true);
+        setIsCheckingAuth(false);
+      },
+    );
+    return unsubscribe;
+  }, []);
 
-      setIsScanning(true);
-      setErrorMsg(null);
-      setNeedsScriptDeploy(false);
-      setProgress({foldersScanned: 0, photosFound: 0, currentFolder: folder.name});
+  const runCrawl = useCallback(async (activeToken: string) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-      try {
-        const result = await crawlFolderPhotosRecursively(
-          token,
-          folder.id,
-          folder.name,
-          {
-            signal: controller.signal,
-            onProgress: (p) => setProgress(p),
-            onBatch: (batch) => {
-              if (!controller.signal.aborted) setPhotos(batch);
-            },
+    setIsScanning(true);
+    setLoadError(null);
+    setProgress({
+      foldersScanned: 0,
+      photosFound: 0,
+      currentFolder: '',
+    });
+
+    try {
+      const result = await crawlFolderPhotosRecursively(
+        activeToken,
+        DEFAULT_PHOTOS_VAULT_FOLDER.id,
+        DEFAULT_PHOTOS_VAULT_FOLDER.name,
+        {
+          signal: controller.signal,
+          onProgress: (p) => setProgress(p),
+          onBatch: (batch) => {
+            if (!controller.signal.aborted) {
+              setRawPhotos(batch);
+            }
           },
-        );
-        if (!controller.signal.aborted) {
-          setPhotos(result.photos);
-          setCurrentPage(1);
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('outside the shared folder')) {
-          setNeedsScriptDeploy(true);
-        }
-        if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(token)) {
-          clearMemoryDirectDriveSession();
-          setDirectSession(null);
-          setUseDirectMode(false);
-        }
-        setErrorMsg(formatDriveErrorMessage(err));
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsScanning(false);
-          setProgress(null);
-        }
+        },
+      );
+      if (!controller.signal.aborted) {
+        setRawPhotos(result.photos);
       }
-    },
-    [],
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
+        clearAccessToken();
+        setToken(null);
+        setNeedsAuth(true);
+        setAuthNotice('Your session expired. Please sign in again.');
+      } else if (err instanceof DriveApiError && err.status === 403) {
+        setLoadError('Access denied. Please sign in with an authorized account.');
+      } else {
+        setLoadError(formatVaultError(err));
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsScanning(false);
+        setProgress(null);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token || needsAuth) return;
+    void runCrawl(token);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [token, needsAuth, runCrawl]);
+
+  const handleLogin = async () => {
+    setIsLoggingIn(true);
+    setAuthNotice(null);
+    setLoadError(null);
+    try {
+      const result = await googleSignIn();
+      if (result.user?.email) {
+        setSignedInEmail(result.user.email);
+      }
+      const nextToken = getAppsScriptDriveUrl() ? APPS_SCRIPT_TOKEN : result.accessToken;
+      setToken(nextToken);
+      setNeedsAuth(!nextToken);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as {code: unknown}).code)
+          : '';
+      const message = err instanceof Error ? err.message : '';
+      if (isNativeAndroidApk() && code === 'DEVELOPER_ERROR') {
+        setAuthNotice(
+          'Add the Android app (com.zayaanapps.familydashboard) and your APK SHA-1 fingerprint in Firebase Console → Project settings.',
+        );
+      } else if (code === 'SIGN_IN_CANCELLED') {
+        setAuthNotice('Sign-in was cancelled.');
+      } else {
+        setAuthNotice(message || 'Sign-in was cancelled or blocked. Please try again.');
+      }
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  // Zayaan Gallery exact photo show rules: newest first, grouped by day & month
+  const now = useMemo(() => new Date(), []);
+  const timelinePhotos = useMemo(() => buildTimelinePhotos(rawPhotos), [rawPhotos]);
+  const {months, orderedPhotos: allOrderedPhotos} = useMemo(
+    () => groupTimelinePhotos(timelinePhotos, 'newest', now),
+    [timelinePhotos, now],
   );
 
-  // Auto-load immediately for ANY signed-in Google account via Apps Script (zero popups!)
-  useEffect(() => {
-    if (!activeToken) return;
-    void scanFolder(activeToken, selectedFolder);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeToken, selectedFolder.id]);
+  const filteredOrderedPhotos = useMemo(() => {
+    if (!activeMonthKey) return allOrderedPhotos;
+    return allOrderedPhotos.filter((p) => p.monthKey === activeMonthKey);
+  }, [allOrderedPhotos, activeMonthKey]);
 
-  const handleConnectDirect = async () => {
-    setIsConnecting(true);
-    setErrorMsg(null);
-    try {
-      const nextSession = await connectDirectDriveReadOnly();
-      setDirectSession(nextSession);
-      setUseDirectMode(true);
-      const target =
-        loadSavedVaultFolder(nextSession.email || userEmail) || DEFAULT_PHOTOS_VAULT_FOLDER;
-      saveVaultFolder(target, nextSession.email || userEmail);
-      setSelectedFolder(target);
-      void scanFolder(nextSession.accessToken, target);
-    } catch (err) {
-      setErrorMsg(formatDriveErrorMessage(err));
-    } finally {
-      setIsConnecting(false);
-    }
-  };
-
-  const handleOpenFolderPicker = async () => {
-    if (!directSession) {
-      await handleConnectDirect();
-      return;
-    }
-    setShowFolderSheet(true);
-    setIsLoadingFolders(true);
-    try {
-      const folders = await listDriveRootFolders(directSession.accessToken);
-      setRootFolders(folders);
-    } catch (err) {
-      setErrorMsg(formatDriveErrorMessage(err));
-    } finally {
-      setIsLoadingFolders(false);
-    }
-  };
-
-  const handlePickFolder = (folder: SavedVaultFolder) => {
-    saveVaultFolder(folder, userEmail);
-    setSelectedFolder(folder);
-    setYearFilter('all');
-    setMonthFilter('all');
-    setShowFolderSheet(false);
-    if (directSession) {
-      setUseDirectMode(true);
-      void scanFolder(directSession.accessToken, folder);
-    }
-  };
-
-  const decoratedPhotos = useMemo(() => {
-    return photos
-      .map((file) => ({
-        file,
-        ...extractPhotoDateKey(file),
-      }))
-      .sort((a, b) => {
-        if (a.dateIso && b.dateIso && a.dateIso !== b.dateIso) {
-          return b.dateIso.localeCompare(a.dateIso);
-        }
-        if (a.dateIso && !b.dateIso) return -1;
-        if (!a.dateIso && b.dateIso) return 1;
-        return b.file.name.localeCompare(a.file.name);
-      });
-  }, [photos]);
-
-  const years = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of decoratedPhotos) set.add(p.year);
-    return Array.from(set).sort((a, b) => {
-      if (a === 'Other') return 1;
-      if (b === 'Other') return -1;
-      return b.localeCompare(a);
-    });
-  }, [decoratedPhotos]);
-
-  const months = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of decoratedPhotos) {
-      if (yearFilter !== 'all' && p.year !== yearFilter) continue;
-      map.set(p.monthKey, p.monthLabel);
-    }
-    return Array.from(map.entries())
-      .map(([key, label]) => ({key, label}))
-      .sort((a, b) => b.key.localeCompare(a.key));
-  }, [decoratedPhotos, yearFilter]);
-
-  const filteredPhotos = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return decoratedPhotos.filter((p) => {
-      if (yearFilter !== 'all' && p.year !== yearFilter) return false;
-      if (monthFilter !== 'all' && p.monthKey !== monthFilter) return false;
-      if (q) {
-        const hay = `${p.file.name} ${p.file.folderPath || ''} ${p.dateIso}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [decoratedPhotos, yearFilter, monthFilter, search]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredPhotos.length / PHOTOS_PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(filteredOrderedPhotos.length / PHOTOS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
   const pageStart = (safePage - 1) * PHOTOS_PER_PAGE;
-  const pageItems = useMemo(
-    () => filteredPhotos.slice(pageStart, pageStart + PHOTOS_PER_PAGE),
-    [filteredPhotos, pageStart],
+  const pageEnd = Math.min(pageStart + PHOTOS_PER_PAGE, filteredOrderedPhotos.length);
+  const pagePhotos = useMemo(
+    () => filteredOrderedPhotos.slice(pageStart, pageEnd),
+    [filteredOrderedPhotos, pageStart, pageEnd],
   );
 
-  const pageGroups = useMemo(() => {
-    const map = new Map<string, {monthKey: string; monthLabel: string; entries: Array<{file: DriveFileItem; dateIso: string; flatIndex: number}>}>();
-    pageItems.forEach((p, idx) => {
-      const flatIndex = pageStart + idx;
-      const existing = map.get(p.monthKey);
-      if (existing) {
-        existing.entries.push({file: p.file, dateIso: p.dateIso, flatIndex});
-      } else {
-        map.set(p.monthKey, {
-          monthKey: p.monthKey,
-          monthLabel: p.monthLabel,
-          entries: [{file: p.file, dateIso: p.dateIso, flatIndex}],
-        });
-      }
-    });
-    return Array.from(map.values()).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
-  }, [pageItems, pageStart]);
+  const {groups: pageGroups} = useMemo(
+    () => groupTimelinePhotos(pagePhotos, 'newest', now),
+    [pagePhotos, now],
+  );
 
-  const activeEntry = activePhotoIndex !== null ? filteredPhotos[activePhotoIndex] ?? null : null;
-
-  const canDelete = Boolean(isOwner || (useDirectMode && directSession));
-
-  // Fetch crisp full-res photo blob for the lightbox
+  // Warm upcoming thumbnails gently after first screen paints
   useEffect(() => {
-    if (!activeEntry || !activeToken) {
-      setFullImgUrl(null);
-      return;
-    }
-    let objectUrl: string | null = null;
-    const controller = new AbortController();
-    setIsLoadingFullImg(true);
-    const cachedThumb = isAppsScriptThumbLink(activeEntry.file.thumbnailLink)
-      ? getCachedAppsScriptThumbnailUrl(activeEntry.file.thumbnailLink, 360)
-      : getSharpThumbnailUrl(activeEntry.file.thumbnailLink, 1400) || null;
-    setFullImgUrl(cachedThumb);
+    if (needsAuth || !token || allOrderedPhotos.length === 0) return;
+    let cancelled = false;
+    const warmSize = getGridThumbSize(density);
+    const scriptThumbs = filteredOrderedPhotos
+      .slice(pageEnd, pageEnd + 16)
+      .map((p) => p.file.thumbnailLink)
+      .filter(
+        (link): link is string =>
+          Boolean(link) &&
+          isAppsScriptThumbLink(link) &&
+          !getCachedAppsScriptThumbnailUrl(link, warmSize),
+      );
+    if (scriptThumbs.length === 0) return;
 
-    fetchDriveFileBlob(activeToken, activeEntry.file, controller.signal)
-      .then(({blob}) => {
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setFullImgUrl(objectUrl);
-      })
-      .catch(() => {
-        // Keep preview thumbnail if blob download fails.
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setIsLoadingFullImg(false);
-      });
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const link of scriptThumbs) {
+          if (cancelled) break;
+          await fetchAppsScriptThumbnailUrl(link, warmSize);
+        }
+      })();
+    }, 1200);
 
     return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      cancelled = true;
+      window.clearTimeout(timer);
     };
-  }, [activeEntry, activeToken]);
+  }, [needsAuth, token, allOrderedPhotos, filteredOrderedPhotos, pageEnd, density]);
 
-  const handleDownloadActive = async () => {
-    if (!activeEntry || !activeToken) return;
-    setIsDownloading(true);
-    try {
-      await downloadDriveFile(activeToken, activeEntry.file);
-    } catch (err) {
-      setErrorMsg(formatDriveErrorMessage(err));
-    } finally {
-      setIsDownloading(false);
-    }
+  const photoIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredOrderedPhotos.forEach((item, idx) => map.set(item.file.id, idx));
+    return map;
+  }, [filteredOrderedPhotos]);
+
+  const spanText = useMemo(() => {
+    if (allOrderedPhotos.length === 0) return '';
+    const newest = allOrderedPhotos[0];
+    const oldest = allOrderedPhotos[allOrderedPhotos.length - 1];
+    const fmt = (item: TimelinePhoto) =>
+      item.datePrecision === 'year'
+        ? String(item.capturedAt.getFullYear())
+        : item.capturedAt.toLocaleDateString(undefined, {month: 'short', year: 'numeric'});
+    const newestLabel = fmt(newest);
+    const oldestLabel = fmt(oldest);
+    return oldestLabel === newestLabel ? newestLabel : `${oldestLabel} – ${newestLabel}`;
+  }, [allOrderedPhotos]);
+
+  const handleSelectMonth = (monthKey: string | null) => {
+    setActiveMonthKey(monthKey);
+    setCurrentPage(1);
+    galleryTopRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
   };
 
+  const handlePageChange = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    setCurrentPage(clamped);
+    galleryTopRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+  };
+
+  const cycleDensity = () => {
+    setDensity((prev) =>
+      prev === 'balanced' ? 'cozy' : prev === 'cozy' ? 'compact' : 'balanced',
+    );
+  };
+
+  const gridClass =
+    density === 'cozy'
+      ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4'
+      : density === 'compact'
+        ? 'grid grid-cols-4 gap-1.5 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8'
+        : 'grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6';
+
   const handleConfirmTrash = async () => {
-    if (!trashTarget) return;
+    if (!trashTarget || !isOwner || !effectiveEmail) return;
     setIsTrashing(true);
-    setErrorMsg(null);
+    setLoadError(null);
     try {
-      if (useDirectMode && directSession) {
-        await trashDriveFile(directSession.accessToken, trashTarget.id);
-      } else if (isOwner && userEmail) {
-        await trashVaultFileViaAppsScript(trashTarget.id, userEmail);
-      } else {
-        throw new Error('Only the owner can move photos to Trash.');
-      }
-      setPhotos((prev) => prev.filter((p) => p.id !== trashTarget.id));
-      setActivePhotoIndex(null);
+      await trashVaultFileViaAppsScript(trashTarget.id, effectiveEmail);
+      setRawPhotos((prev) => prev.filter((p) => p.id !== trashTarget.id));
+      setLightboxIndex(null);
       setTrashTarget(null);
     } catch (err) {
-      setErrorMsg(formatDriveErrorMessage(err));
+      setLoadError(formatVaultError(err));
       setTrashTarget(null);
     } finally {
       setIsTrashing(false);
     }
   };
 
-  return (
-    <div ref={topRef} className="mx-auto max-w-4xl space-y-2.5 pb-6">
-      {/* Compact Header */}
-      <section className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5 shadow-[0_3px_12px_-6px_rgba(0,122,85,0.14)]">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-canvas text-ink-muted hover:border-accent/40 hover:text-accent cursor-pointer"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </button>
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-accent-soft text-accent">
-            <Images className="h-4 w-4" strokeWidth={2.2} />
-          </span>
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-sm font-bold tracking-tight text-ink">
+  const renderPagination = (label: string) => (
+    <nav
+      aria-label={label}
+      className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-2.5 py-2 shadow-2xs sm:px-3 sm:py-2.5"
+    >
+      <button
+        type="button"
+        onClick={() => handlePageChange(safePage - 1)}
+        disabled={safePage <= 1}
+        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed sm:min-h-[40px] sm:px-3"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        <span className="hidden sm:inline">Previous</span>
+        <span className="sm:hidden">Prev</span>
+      </button>
+
+      <div className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-ink tabular-nums">
+        <span className="text-ink-muted font-medium">Page</span>
+        <select
+          aria-label={`${label} selector`}
+          value={safePage}
+          onChange={(e) => handlePageChange(Number(e.target.value))}
+          className="h-8 rounded-lg border border-line bg-canvas px-2 text-xs font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer tabular-nums"
+        >
+          {Array.from({length: totalPages}, (_, i) => i + 1).map((pageNum) => (
+            <option key={pageNum} value={pageNum}>
+              {pageNum}
+            </option>
+          ))}
+        </select>
+        <span className="text-ink-muted font-medium">of {totalPages}</span>
+        <span className="ml-1 hidden text-[11px] font-normal text-ink-soft sm:inline">
+          ({pageStart + 1}–{pageEnd} of {filteredOrderedPhotos.length})
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onClick={() => handlePageChange(safePage + 1)}
+        disabled={safePage >= totalPages}
+        className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-line bg-canvas px-2.5 text-xs font-semibold text-ink transition-colors hover:bg-surface-muted disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed sm:min-h-[40px] sm:px-3"
+      >
+        <span>Next</span>
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </nav>
+  );
+
+  if (isCheckingAuth) {
+    return (
+      <div className="rounded-2xl border border-line bg-surface p-8 text-center">
+        <Loader2 className="mx-auto h-6 w-6 animate-spin text-accent" />
+        <p className="mt-2.5 text-xs text-ink-muted">Loading gallery…</p>
+      </div>
+    );
+  }
+
+  if (needsAuth) {
+    return (
+      <div className="space-y-2.5">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-line bg-surface px-2.5 text-xs font-semibold text-ink-muted hover:border-accent/40 hover:text-accent cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Back</span>
+        </button>
+
+        <section className="overflow-hidden rounded-3xl border border-line bg-surface shadow-xs">
+          <div className="bg-gradient-to-br from-[#fdf5e6] via-surface to-[#e9f5f3] px-5 py-7 text-center">
+            <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-2xl border-2 border-[#d4a24c] bg-[#f6f1e4] text-accent shadow-md">
+              <Images className="h-10 w-10" strokeWidth={1.9} />
+            </div>
+            <h2 className="mt-4 font-display text-lg font-bold tracking-tight text-ink">
               Photos Vault
-            </h1>
-            <p className="truncate text-[11px] text-ink-soft tabular-nums">
-              {selectedFolder.name}
-              {photos.length > 0 ? ` · ${photos.length} photos` : ''}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          {directSession && (
-            <button
-              type="button"
-              onClick={handleOpenFolderPicker}
-              aria-label="Change Drive folder"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-canvas text-ink-muted hover:border-accent/40 hover:text-accent cursor-pointer"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-            </button>
-          )}
-          {activeToken && (
-            <button
-              type="button"
-              onClick={() => void scanFolder(activeToken, selectedFolder)}
-              disabled={isScanning}
-              aria-label="Refresh photos"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-canvas text-ink-muted hover:border-accent/40 hover:text-accent disabled:opacity-50 cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin text-accent' : ''}`} />
-            </button>
-          )}
-        </div>
-      </section>
-
-      {errorMsg && (
-        <div className="flex items-start gap-2 rounded-xl border border-[#e69f98] bg-[#fef2f1] px-3 py-2 text-xs text-[#9b2219]">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div className="min-w-0 flex-1 space-y-2">
-            <p>{errorMsg}</p>
-            {needsScriptDeploy && (
-              <button
-                type="button"
-                onClick={() => void handleConnectDirect()}
-                disabled={isConnecting}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#9b2219] px-3 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
-              >
-                {isConnecting && <Loader2 className="h-3 w-3 animate-spin" />}
-                <span>Connect Direct Drive Now</span>
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setErrorMsg(null)}
-            aria-label="Dismiss error"
-            className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Fallback Connect Screen only when no Apps Script URL exists */}
-      {!activeToken && (
-        <section className="rounded-3xl border border-line bg-surface px-5 py-8 text-center space-y-4">
-          <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-accent-soft text-accent">
-            <Images className="h-7 w-7" />
-          </span>
-          <div className="space-y-1.5">
-            <h2 className="font-display text-base font-bold text-ink">
-              Connect Photos Vault
             </h2>
-            <p className="mx-auto max-w-sm text-xs leading-relaxed text-ink-muted">
-              Tap below to load every photo from <strong>Photos_Vault</strong>.
+            <p className="mx-auto mt-1.5 max-w-sm text-xs leading-relaxed text-ink-muted">
+              Sign in with Google to view every photo in a date-ordered timeline, sorted newest
+              first.
             </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleConnectDirect()}
-            disabled={isConnecting}
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-5 text-xs font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
-          >
-            {isConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Images className="h-4 w-4" />}
-            <span>{isConnecting ? 'Connecting…' : 'Connect Photos_Vault'}</span>
-          </button>
-        </section>
-      )}
 
-      {/* Active Gallery */}
-      {activeToken && (
-        <>
-          <section className="space-y-2 rounded-2xl border border-line bg-surface p-2.5">
-            {isScanning && progress && (
-              <div className="flex items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft/50 px-2.5 py-1.5 text-[11px] text-accent">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                <span className="truncate">
-                  Loading {progress.currentFolder || 'folders'}… {progress.photosFound} photos found
-                </span>
-              </div>
-            )}
-
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-soft" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setCurrentPage(1);
-                }}
-                placeholder="Search filename or date…"
-                className="h-9 w-full rounded-xl border border-line bg-canvas pl-8 pr-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
+            <div className="mt-5 flex justify-center">
+              <GoogleSignInButton
+                onClick={() => void handleLogin()}
+                disabled={isLoggingIn}
+                label={isLoggingIn ? 'Connecting…' : 'Sign in with Google'}
               />
             </div>
 
-            {years.length > 1 && (
-              <div className="flex flex-wrap items-center gap-1">
-                {(['all', ...years] as const).map((y) => (
-                  <button
-                    key={y}
-                    type="button"
-                    onClick={() => {
-                      setYearFilter(y);
-                      setMonthFilter('all');
-                      setCurrentPage(1);
-                    }}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
-                      yearFilter === y
-                        ? 'bg-accent-soft text-accent font-semibold'
-                        : 'text-ink-muted hover:bg-surface-muted'
-                    }`}
-                  >
-                    {y === 'all' ? 'All years' : y}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {months.length > 1 && (
-              <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMonthFilter('all');
-                    setCurrentPage(1);
-                  }}
-                  className={`shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
-                    monthFilter === 'all'
-                      ? 'bg-surface-muted text-ink font-semibold'
-                      : 'text-ink-soft hover:text-ink'
-                  }`}
-                >
-                  All months
-                </button>
-                {months.map((m) => (
-                  <button
-                    key={m.key}
-                    type="button"
-                    onClick={() => {
-                      setMonthFilter(m.key);
-                      setCurrentPage(1);
-                    }}
-                    className={`shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
-                      monthFilter === m.key
-                        ? 'bg-surface-muted text-ink font-semibold'
-                        : 'text-ink-soft hover:text-ink'
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {!isScanning && !errorMsg && filteredPhotos.length === 0 && (
-            <section className="rounded-2xl border border-line bg-surface px-4 py-8 text-center space-y-2">
-              <ImageIcon className="mx-auto h-7 w-7 text-ink-soft" />
-              <p className="text-xs font-semibold text-ink">
-                {photos.length === 0
-                  ? 'No photos found in Photos_Vault.'
-                  : 'No photos match your filter.'}
+            {authNotice && (
+              <p className="mx-auto mt-3 max-w-sm text-xs text-[#9b3d2b]" role="alert">
+                {authNotice}
               </p>
-            </section>
+            )}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  const activeLightboxPhoto =
+    lightboxIndex !== null && filteredOrderedPhotos[lightboxIndex]
+      ? filteredOrderedPhotos[lightboxIndex]
+      : null;
+
+  return (
+    <div ref={galleryTopRef} className="scroll-mt-14 space-y-2.5 sm:space-y-3">
+      {/* Header matching Zayaan Gallery */}
+      <section className="overflow-hidden rounded-2xl border border-line bg-surface shadow-[0_3px_12px_-6px_rgba(18,24,24,0.18)]">
+        <div className="flex items-center justify-between gap-2.5 bg-gradient-to-r from-[#fff8ec] via-surface to-[#eff8f6] px-3 py-2.5 sm:px-4 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted hover:bg-surface-muted hover:text-ink cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border-2 border-[#d4a24c] bg-[#f6f1e4] text-accent shadow-xs">
+              <Images className="h-5 w-5" strokeWidth={2} />
+            </div>
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-[15px] font-bold tracking-tight text-ink sm:text-base">
+                Photos Vault
+              </h2>
+              <p className="mt-0.5 truncate text-[11px] font-medium text-ink-muted tabular-nums">
+                {`${allOrderedPhotos.length} photo${allOrderedPhotos.length === 1 ? '' : 's'}${spanText ? ` · ${spanText}` : ''}`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={cycleDensity}
+              title={`Photo size: ${density} (tap to switch)`}
+              aria-label={`Change grid size (currently ${density})`}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-accent transition-colors hover:bg-surface-muted cursor-pointer"
+            >
+              {density === 'cozy' ? (
+                <Grid2x2 className="h-4 w-4" />
+              ) : density === 'compact' ? (
+                <Grid3x3 className="h-4 w-4" />
+              ) : (
+                <Images className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (token) void runCrawl(token);
+              }}
+              disabled={isScanning || !token}
+              title="Check for new photos"
+              aria-label="Check for new photos"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`h-4 w-4 ${isScanning ? 'animate-spin text-accent' : ''}`} />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Compact Month + Page toolbar (newest first automatic) */}
+      {(months.length > 1 || totalPages > 1) && (
+        <div
+          aria-label="Gallery filters"
+          className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-2 py-1.5 shadow-2xs"
+        >
+          {months.length > 1 ? (
+            <label className="relative flex min-w-0 flex-1 items-center">
+              <Calendar
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-accent"
+                strokeWidth={2}
+              />
+              <select
+                aria-label="Filter by month"
+                value={activeMonthKey ?? ''}
+                onChange={(e) => handleSelectMonth(e.target.value || null)}
+                className="h-8 w-full max-w-[190px] truncate rounded-lg border border-line bg-canvas pl-7 pr-6 text-[11px] font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer tabular-nums"
+              >
+                <option value="">All ({allOrderedPhotos.length})</option>
+                {months.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label} ({m.count})
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <span className="text-[11px] font-medium text-ink-soft tabular-nums pl-1">
+              {filteredOrderedPhotos.length} photo{filteredOrderedPhotos.length === 1 ? '' : 's'}
+            </span>
           )}
 
-          {pageGroups.map((group) => (
-            <section key={group.monthKey} className="space-y-2">
-              <div className="flex items-center justify-between px-1">
-                <h2 className="text-xs font-bold tracking-tight text-ink">
-                  {group.monthLabel}
-                </h2>
-                <span className="text-[11px] text-ink-soft tabular-nums">
-                  {group.entries.length} shown
-                </span>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
-                {group.entries.map(({file, flatIndex}) => (
-                  <VaultThumbnail
-                    key={file.id}
-                    file={file}
-                    onClick={() => setActivePhotoIndex(flatIndex)}
-                  />
-                ))}
-              </div>
-            </section>
-          ))}
-
           {totalPages > 1 && (
-            <nav className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3 py-2">
+            <nav
+              aria-label="Gallery pages top"
+              className="flex shrink-0 items-center gap-1 tabular-nums"
+            >
               <button
                 type="button"
+                onClick={() => handlePageChange(safePage - 1)}
                 disabled={safePage <= 1}
-                onClick={() => {
-                  setCurrentPage((p) => Math.max(1, p - 1));
-                  topRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
-                }}
-                className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink disabled:opacity-40 cursor-pointer"
+                aria-label="Previous page"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink transition-colors hover:bg-surface-muted disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
                 <ChevronLeft className="h-4 w-4" />
-                Prev
               </button>
-              <span className="text-xs font-semibold text-ink tabular-nums">
-                Page {safePage} / {totalPages}
-              </span>
+
+              <select
+                aria-label="Jump to page"
+                value={safePage}
+                onChange={(e) => handlePageChange(Number(e.target.value))}
+                className="h-8 rounded-lg border border-line bg-canvas px-1.5 text-[11px] font-semibold text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/20 cursor-pointer tabular-nums"
+              >
+                {Array.from({length: totalPages}, (_, i) => i + 1).map((pageNum) => (
+                  <option key={pageNum} value={pageNum}>
+                    {pageNum}/{totalPages}
+                  </option>
+                ))}
+              </select>
+
               <button
                 type="button"
+                onClick={() => handlePageChange(safePage + 1)}
                 disabled={safePage >= totalPages}
-                onClick={() => {
-                  setCurrentPage((p) => Math.min(totalPages, p + 1));
-                  topRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
-                }}
-                className="inline-flex h-9 items-center gap-1 rounded-xl border border-line bg-canvas px-3 text-xs font-semibold text-ink disabled:opacity-40 cursor-pointer"
+                aria-label="Next page"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-canvas text-ink transition-colors hover:bg-surface-muted disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
               >
-                Next
                 <ChevronRight className="h-4 w-4" />
               </button>
             </nav>
           )}
-        </>
-      )}
-
-      {/* Fullscreen Lightbox */}
-      {activeEntry && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={activeEntry.file.name}
-          className="fixed inset-0 z-50 flex flex-col bg-black/92 text-white"
-          onClick={() => setActivePhotoIndex(null)}
-        >
-          <div
-            className="flex items-center justify-between gap-2 px-3 py-2.5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="min-w-0">
-              <p className="truncate text-xs font-semibold">{activeEntry.file.name}</p>
-              <p className="truncate text-[10.5px] text-white/65 tabular-nums">
-                {activeEntry.dateIso || activeEntry.monthLabel}
-                {activePhotoIndex !== null ? ` · ${activePhotoIndex + 1} / ${filteredPhotos.length}` : ''}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleDownloadActive}
-                disabled={isDownloading}
-                aria-label="Download photo"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 cursor-pointer"
-              >
-                {isDownloading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-              </button>
-              {activeEntry.file.webViewLink && (
-                <a
-                  href={activeEntry.file.webViewLink}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Open in Google Drive"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                </a>
-              )}
-              {canDelete && (
-                <button
-                  type="button"
-                  onClick={() => setTrashTarget(activeEntry.file)}
-                  aria-label="Move photo to Trash"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-red-300 hover:bg-red-500/20 cursor-pointer"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setActivePhotoIndex(null)}
-                aria-label="Close viewer"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          <div
-            className="relative flex min-h-0 flex-1 items-center justify-center p-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {fullImgUrl ? (
-              <img
-                src={fullImgUrl}
-                alt={activeEntry.file.name}
-                referrerPolicy="no-referrer"
-                className="max-h-full max-w-full rounded-lg object-contain"
-              />
-            ) : (
-              <Loader2 className="h-7 w-7 animate-spin text-white/70" />
-            )}
-            {isLoadingFullImg && fullImgUrl && (
-              <span className="absolute bottom-3 right-3 rounded-full bg-black/60 p-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
-              </span>
-            )}
-          </div>
-
-          <div
-            className="flex items-center justify-center gap-3 px-3 py-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              disabled={activePhotoIndex === null || activePhotoIndex <= 0}
-              onClick={() => setActivePhotoIndex((i) => (i !== null && i > 0 ? i - 1 : i))}
-              className="inline-flex h-10 items-center gap-1 rounded-xl bg-white/15 px-4 text-xs font-semibold hover:bg-white/25 disabled:opacity-30 cursor-pointer"
-            >
-              <ChevronLeft className="h-4 w-4" />
-              Prev
-            </button>
-            <button
-              type="button"
-              disabled={activePhotoIndex === null || activePhotoIndex >= filteredPhotos.length - 1}
-              onClick={() =>
-                setActivePhotoIndex((i) =>
-                  i !== null && i < filteredPhotos.length - 1 ? i + 1 : i,
-                )
-              }
-              className="inline-flex h-10 items-center gap-1 rounded-xl bg-white/15 px-4 text-xs font-semibold hover:bg-white/25 disabled:opacity-30 cursor-pointer"
-            >
-              Next
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
         </div>
       )}
 
-      {/* Folder Picker Sheet */}
-      <BottomSheet
-        open={showFolderSheet}
-        onClose={() => setShowFolderSheet(false)}
-        title="Choose Google Drive Folder"
-      >
-        <div className="space-y-2">
-          {isLoadingFolders ? (
-            <div className="py-6 text-center">
-              <Loader2 className="mx-auto h-5 w-5 animate-spin text-accent" />
+      {/* Quiet Scan Progress Banner */}
+      {isScanning && progress && (
+        <div className="flex items-center gap-2.5 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2.5 text-xs font-medium text-ink">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
+          <span className="min-w-0 flex-1 truncate tabular-nums">
+            {`Loading photos… ${progress.photosFound} found`}
+          </span>
+        </div>
+      )}
+
+      {/* Error / Skeleton / Empty / Timeline */}
+      {loadError ? (
+        <section className="rounded-2xl border border-line bg-surface px-4 py-7 text-center">
+          <p className="mx-auto max-w-sm text-xs text-[#9b3d2b]">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              if (token) void runCrawl(token);
+            }}
+            className="mt-3.5 min-h-[40px] rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
+          >
+            Retry
+          </button>
+        </section>
+      ) : isScanning && rawPhotos.length === 0 ? (
+        <div className={gridClass}>
+          {Array.from({length: 12}, (_, i) => (
+            <div
+              key={i}
+              className="overflow-hidden rounded-2xl border border-line bg-surface p-1 animate-pulse"
+            >
+              <div className="aspect-square rounded-xl bg-surface-muted" />
             </div>
-          ) : rootFolders.length === 0 ? (
-            <p className="py-4 text-center text-xs text-ink-muted">
-              No top-level folders found in this Google Drive account.
-            </p>
-          ) : (
-            <ul className="max-h-72 space-y-1.5 overflow-y-auto">
-              {rootFolders.map((folder) => {
-                const isSelected = selectedFolder.id === folder.id;
-                return (
-                  <li key={folder.id}>
-                    <button
-                      type="button"
-                      onClick={() => handlePickFolder(folder)}
-                      className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs font-semibold cursor-pointer ${
-                        isSelected
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-line bg-canvas text-ink hover:border-accent/40'
-                      }`}
-                    >
-                      <FolderOpen className="h-4 w-4 shrink-0" />
-                      <span className="truncate">{folder.name}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+          ))}
+        </div>
+      ) : pageGroups.length === 0 ? (
+        <section className="rounded-2xl border border-line bg-surface px-4 py-10 text-center">
+          <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-canvas text-ink-soft">
+            <Images className="h-6 w-6" strokeWidth={1.7} />
+          </span>
+          <p className="mt-3 text-xs text-ink-muted">
+            {allOrderedPhotos.length === 0 ? 'No photos found yet.' : 'No photos in this month.'}
+          </p>
+          {activeMonthKey && (
+            <button
+              type="button"
+              onClick={() => handleSelectMonth(null)}
+              className="mt-3 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface-muted cursor-pointer"
+            >
+              Show all months
+            </button>
           )}
-        </div>
-      </BottomSheet>
+        </section>
+      ) : (
+        <div className="space-y-3.5">
+          {(() => {
+            let renderedTileCount = 0;
+            return pageGroups.map((group) => {
+              const firstPhoto = group.photos[0];
+              const isExactDay = group.datePrecision === 'day';
+              const daySource = firstPhoto?.dateSource ?? 'drive';
 
-      {/* Confirm Move to Trash Sheet */}
+              return (
+                <section key={group.dayKey} className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-line/80 bg-surface/90 px-2.5 py-2 shadow-[0_1px_4px_-2px_rgba(18,24,24,0.12)] sm:px-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent/20 bg-accent-soft text-accent"
+                      >
+                        <Calendar className="h-4 w-4" strokeWidth={2} />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-[13px] font-bold tracking-tight text-ink">
+                          {group.dateLabel}
+                        </h3>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
+                          {isExactDay && (
+                            <span className="inline-flex items-center gap-1 font-medium text-accent">
+                              <Clock className="h-3 w-3 shrink-0" strokeWidth={2} />
+                              {group.relativeLabel}
+                            </span>
+                          )}
+                          <span
+                            className={`rounded border px-1.5 py-px text-[9.5px] font-medium leading-tight ${DATE_SOURCE_STYLES[daySource]}`}
+                          >
+                            {DATE_SOURCE_LABELS[daySource]}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-ink tabular-nums">
+                      <Images className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={2} />
+                      <span>{group.photos.length}</span>
+                    </span>
+                  </div>
+
+                  <div className={gridClass}>
+                    {group.photos.map((photo) => {
+                      const globalIdx = photoIndexMap.get(photo.file.id) ?? 0;
+                      const isPriority = renderedTileCount < PRIORITY_THUMB_COUNT;
+                      renderedTileCount += 1;
+                      return (
+                        <VaultTile
+                          key={photo.file.id}
+                          photo={photo}
+                          density={density}
+                          priority={isPriority}
+                          onClick={() => setLightboxIndex(globalIdx)}
+                        />
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            });
+          })()}
+
+          {totalPages > 1 && renderPagination('Gallery pages bottom')}
+        </div>
+      )}
+
+      {/* Back-to-Top floating button when scrolled */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({top: 0, behavior: 'smooth'})}
+          aria-label="Scroll back to top"
+          className="fixed right-4 bottom-[calc(68px+env(safe-area-inset-bottom,0px))] z-20 inline-flex h-11 w-11 items-center justify-center rounded-full border-2 border-accent border-b-[4px] border-b-[#0a4f4a] bg-surface text-accent shadow-lg transition-transform active:translate-y-[2px] cursor-pointer"
+        >
+          <ArrowUp className="h-4 w-4" strokeWidth={2.5} />
+        </button>
+      )}
+
+      {/* Original Quality Lightbox matching Zayaan Gallery */}
+      {token && activeLightboxPhoto && lightboxIndex !== null && (
+        <OriginalImageModal
+          token={token}
+          file={activeLightboxPhoto.file}
+          hideSourceMeta
+          canDelete={isOwner}
+          onDelete={(file) => setTrashTarget(file)}
+          subtitle={[
+            activeLightboxPhoto.datePrecision === 'month'
+              ? activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
+                  month: 'long',
+                  year: 'numeric',
+                })
+              : activeLightboxPhoto.datePrecision === 'year'
+                ? String(activeLightboxPhoto.capturedAt.getFullYear())
+                : activeLightboxPhoto.capturedAt.toLocaleDateString(undefined, {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  }),
+            activeLightboxPhoto.datePrecision === 'day'
+              ? formatRelativeAge(activeLightboxPhoto.capturedAt, now)
+              : null,
+            DATE_SOURCE_LABELS[activeLightboxPhoto.dateSource],
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+          index={lightboxIndex}
+          total={filteredOrderedPhotos.length}
+          onPrev={
+            filteredOrderedPhotos.length > 1
+              ? () =>
+                  setLightboxIndex(
+                    (lightboxIndex - 1 + filteredOrderedPhotos.length) %
+                      filteredOrderedPhotos.length,
+                  )
+              : undefined
+          }
+          onNext={
+            filteredOrderedPhotos.length > 1
+              ? () =>
+                  setLightboxIndex((lightboxIndex + 1) % filteredOrderedPhotos.length)
+              : undefined
+          }
+          onClose={() => setLightboxIndex(null)}
+          onSessionExpired={() => {
+            setLightboxIndex(null);
+            clearAccessToken();
+            setToken(null);
+            setNeedsAuth(true);
+            setAuthNotice('Your session expired. Please sign in again.');
+          }}
+        />
+      )}
+
+      {/* Confirm Move to Trash Sheet (owner only) */}
       <BottomSheet
         open={Boolean(trashTarget)}
         onClose={() => {
@@ -933,7 +940,8 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         <div className="space-y-3">
           <p className="text-xs text-ink-muted">
             Move <strong className="text-ink">{trashTarget?.name}</strong> to Google Drive Trash?
-            You can restore it within 30 days from Drive Trash. (Only the file owner can empty Trash permanently.)
+            You can restore it within 30 days from Drive Trash. (Only the file owner can empty
+            Trash permanently.)
           </p>
           <div className="flex justify-end gap-2">
             <button
