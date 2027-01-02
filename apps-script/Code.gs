@@ -16,7 +16,7 @@
  */
 
 var ROOT_FOLDER_ID = '1dY90BSO3f6pma6mN6-wQGjymOJieJU0m';
-var PHOTOS_VAULT_FOLDER_ID = '11g5MvjsWQ42IzbcdhFiELXxVQBnhfGa9';
+var PHOTOS_VAULT_FOLDER_ID = '1b0YVcE5bQavEC6AoaEx0YX4ic6q9NirT';
 var OWNER_EMAIL = 'zayaanapps@gmail.com';
 var SYNC_SHEET_NAME = 'Family_Dashboard';
 var SYNC_SHEET_PROP = 'SYNC_SHEET_ID';

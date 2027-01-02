@@ -56,7 +56,7 @@ interface PhotosVaultViewProps {
 }
 
 const DEFAULT_PHOTOS_VAULT_FOLDER = {
-  id: '11g5MvjsWQ42IzbcdhFiELXxVQBnhfGa9',
+  id: '1b0YVcE5bQavEC6AoaEx0YX4ic6q9NirT',
   name: 'Photos_Vault',
 };
 const PHOTOS_PER_PAGE = 50;
