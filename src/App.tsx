@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
 import {AdhanAlarmView} from './components/AdhanAlarmView';
+import {AdhanNoticeBar} from './components/AdhanNoticeBar';
 import {AndroidApkBanner} from './components/AndroidApkBanner';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
@@ -452,6 +453,12 @@ export default function App() {
             </div>
           </div>
         </header>
+
+        <AdhanNoticeBar
+          alarms={adhanSettings.alarms}
+          now={now}
+          onOpenPrayer={() => setOpenModule('prayer')}
+        />
 
         <main
           className={
