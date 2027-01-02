@@ -11,6 +11,7 @@ import {
   Megaphone,
   MoonStar,
   Plus,
+  ShieldAlert,
   ShieldCheck,
   ShoppingBasket,
   Smartphone,
@@ -492,6 +493,8 @@ interface MoreViewProps {
   lastSyncedAt: string | null;
   allowedUsers: AllowedUser[];
   isOwner: boolean;
+  missingPermissionsCount: number;
+  totalPermissionsCount: number;
 }
 
 export function MoreView({
@@ -505,6 +508,8 @@ export function MoreView({
   lastSyncedAt,
   allowedUsers,
   isOwner,
+  missingPermissionsCount,
+  totalPermissionsCount,
 }: MoreViewProps) {
   const isApk = isNativeAndroidApk();
 
@@ -533,10 +538,10 @@ export function MoreView({
     id: string;
     label: string;
     desc: string;
-    badge?: number;
+    badge?: number | string;
     icon: typeof MoonStar;
     onClick: () => void;
-    tone?: 'warm';
+    tone?: 'warm' | 'danger' | 'ok';
   }> = [
     {
       id: 'gallery',
@@ -609,6 +614,18 @@ export function MoreView({
       onClick: () => onOpenModule('sync'),
     },
     {
+      id: 'permissions',
+      label: 'App Permissions',
+      desc:
+        missingPermissionsCount > 0
+          ? `${missingPermissionsCount} permission${missingPermissionsCount === 1 ? '' : 's'} left — tap to set`
+          : `All ${totalPermissionsCount} permissions allowed`,
+      badge: missingPermissionsCount > 0 ? `${missingPermissionsCount} left` : 'All set',
+      icon: missingPermissionsCount > 0 ? ShieldAlert : ShieldCheck,
+      onClick: () => onOpenModule('permissions'),
+      tone: missingPermissionsCount > 0 ? 'danger' : 'ok',
+    },
+    {
       id: 'approvals',
       label: 'Approvals',
       desc:
@@ -645,33 +662,65 @@ export function MoreView({
                 key={id}
                 type="button"
                 onClick={onClick}
-                className="group flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-left text-ink transition-colors duration-150 hover:bg-[#f4fbf7] active:bg-accent-soft/60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                className={`group flex min-h-[52px] w-full items-center gap-2.5 px-3 py-2 text-left text-ink transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                  tone === 'danger'
+                    ? 'bg-[#fef4f3] hover:bg-[#fdebe9] active:bg-[#fde4e1]'
+                    : 'hover:bg-[#f4fbf7] active:bg-accent-soft/60'
+                }`}
               >
                 <span
                   className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-transform duration-150 group-hover:scale-105 ${
-                    tone === 'warm'
-                      ? 'border-[#e4d2b4] bg-[#fdf4e6] text-[#8a5724]'
-                      : 'border-line bg-accent-soft text-accent'
+                    tone === 'danger'
+                      ? 'border-[#eab3ad] bg-[#fde4e1] text-[#b42318]'
+                      : tone === 'warm'
+                        ? 'border-[#e4d2b4] bg-[#fdf4e6] text-[#8a5724]'
+                        : 'border-line bg-accent-soft text-accent'
                   }`}
                   aria-hidden="true"
                 >
                   <Icon className="h-4 w-4" strokeWidth={2} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-semibold leading-tight tracking-tight text-ink">
-                    {label}
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[13px] font-semibold leading-tight tracking-tight text-ink">
+                      {label}
+                    </span>
+                    {tone === 'danger' && (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full bg-[#dc2626]"
+                        aria-hidden="true"
+                      />
+                    )}
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] leading-tight text-ink-muted">
+                  <div
+                    className={`mt-0.5 truncate text-[11px] leading-tight ${
+                      tone === 'danger'
+                        ? 'font-medium text-[#b42318]'
+                        : 'text-ink-muted'
+                    }`}
+                  >
                     {desc}
                   </div>
                 </div>
-                {typeof badge === 'number' && (
-                  <span className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-bold text-accent tabular-nums">
+                {badge !== undefined && (
+                  <span
+                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      tone === 'danger'
+                        ? 'bg-[#c62828] text-white'
+                        : tone === 'ok'
+                          ? 'bg-[#eef8f1] text-[#1f6a3c]'
+                          : 'bg-accent-soft text-accent'
+                    }`}
+                  >
                     {badge}
                   </span>
                 )}
                 <ChevronRight
-                  className="h-4 w-4 shrink-0 text-ink-soft transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-accent"
+                  className={`h-4 w-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 ${
+                    tone === 'danger'
+                      ? 'text-[#b42318]'
+                      : 'text-ink-soft group-hover:text-accent'
+                  }`}
                   strokeWidth={2}
                   aria-hidden="true"
                 />

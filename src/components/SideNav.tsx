@@ -5,6 +5,7 @@ interface SideNavProps {
   activeTab: NavTab;
   familyName: string;
   pendingCount: number;
+  missingPermissionsCount?: number;
   onSelect: (tab: NavTab) => void;
 }
 
@@ -19,7 +20,13 @@ const NAV_ITEMS: Array<{
   {id: 'more', label: 'More', icon: Menu},
 ];
 
-export function SideNav({activeTab, familyName, pendingCount, onSelect}: SideNavProps) {
+export function SideNav({
+  activeTab,
+  familyName,
+  pendingCount,
+  missingPermissionsCount = 0,
+  onSelect,
+}: SideNavProps) {
   return (
     <aside className="hidden lg:flex lg:w-56 lg:shrink-0 lg:flex-col lg:border-r lg:border-line lg:bg-surface">
       <div className="flex h-12 items-center gap-2.5 border-b border-line-subtle px-4">
@@ -56,6 +63,12 @@ export function SideNav({activeTab, familyName, pendingCount, onSelect}: SideNav
               {id === 'tasks' && pendingCount > 0 && (
                 <span className="text-xs font-medium text-ink-muted tabular-nums">
                   {pendingCount}
+                </span>
+              )}
+              {id === 'more' && missingPermissionsCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#fde4e1] px-1.5 py-0.5 text-[10px] font-bold text-[#b42318] tabular-nums">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#dc2626]" aria-hidden="true" />
+                  {missingPermissionsCount}
                 </span>
               )}
             </button>

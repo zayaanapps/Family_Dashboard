@@ -11,6 +11,7 @@ import {useCallback, useEffect, useRef, useState, type FormEvent} from 'react';
 import {AdhanAlarmView} from './components/AdhanAlarmView';
 import {AdhanNoticeBar} from './components/AdhanNoticeBar';
 import {AndroidApkBanner} from './components/AndroidApkBanner';
+import {AppPermissionsView} from './components/AppPermissionsView';
 import {AppUpdatePrompt} from './components/AppUpdatePrompt';
 import {Avatar} from './components/Avatar';
 import {BottomNav} from './components/BottomNav';
@@ -29,6 +30,7 @@ import {CalendarView, FamilyView, MoreView} from './components/SecondaryViews';
 import {SideNav} from './components/SideNav';
 import {StartupPermissionsSheet} from './components/StartupPermissionsSheet';
 import {clearSessionGalleryCache, ZayaanGallery} from './components/ZayaanGallery';
+import {useAppPermissions} from './hooks/useAppPermissions';
 import {useAppUpdate} from './hooks/useAppUpdate';
 import {computeEventTiming, useFamilyState} from './hooks/useFamilyState';
 import {useGoogleAuth} from './hooks/useGoogleAuth';
@@ -71,6 +73,11 @@ function todayIso(now: Date): string {
 export default function App() {
   const isApk = isNativeAndroidApk();
   const appUpdate = useAppUpdate();
+  const appPermissions = useAppPermissions({
+    onAllNativeGranted: () => {
+      void appUpdate.refreshNotificationStatus();
+    },
+  });
   const googleAuth = useGoogleAuth();
 
   const {
@@ -396,6 +403,7 @@ export default function App() {
         activeTab={activeTab}
         familyName={state.familyName}
         pendingCount={pendingCount}
+        missingPermissionsCount={appPermissions.missingCount}
         onSelect={handleSelectTab}
       />
 
@@ -510,6 +518,8 @@ export default function App() {
                   lastSyncedAt={lastSyncedAt}
                   allowedUsers={allowedUsers}
                   isOwner={isOwner}
+                  missingPermissionsCount={appPermissions.missingCount}
+                  totalPermissionsCount={appPermissions.totalCount}
                 />
               )}
             </>
@@ -519,6 +529,7 @@ export default function App() {
         <BottomNav
           activeTab={driveSection === 'none' ? activeTab : null}
           canGoBack={hasOverlayOrSubpage || isApk}
+          missingPermissionsCount={appPermissions.missingCount}
           onHome={goHome}
           onBack={() => {
             handleBackStep(isApk);
@@ -589,6 +600,20 @@ export default function App() {
           onSyncNow={syncNow}
           onClearAllData={clearAllData}
         />
+      </BottomSheet>
+
+      {/* App Permissions sheet */}
+      <BottomSheet
+        open={openModule === 'permissions'}
+        title="App Permissions"
+        subtitle={
+          appPermissions.missingCount > 0
+            ? `${appPermissions.missingCount} permission${appPermissions.missingCount === 1 ? '' : 's'} left to set`
+            : `All ${appPermissions.totalCount} permissions allowed`
+        }
+        onClose={() => setOpenModule(null)}
+      >
+        <AppPermissionsView permissions={appPermissions} />
       </BottomSheet>
 
       {/* Approvals sheet */}
@@ -1157,8 +1182,9 @@ export default function App() {
         </div>
       </BottomSheet>
 
-      {/* Always check & request necessary permissions (alarms, notifications, battery) at app startup */}
+      {/* Always check & request necessary permissions (alarms, notifications, battery, photos, updates) at app startup */}
       <StartupPermissionsSheet
+        permissions={appPermissions}
         onPermissionsGranted={() => {
           void appUpdate.refreshNotificationStatus();
         }}

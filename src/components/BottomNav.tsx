@@ -4,6 +4,7 @@ import type {NavTab} from '../types';
 interface BottomNavProps {
   activeTab: NavTab | null;
   canGoBack: boolean;
+  missingPermissionsCount?: number;
   onHome: () => void;
   onBack: () => void;
   onMenu: () => void;
@@ -12,6 +13,7 @@ interface BottomNavProps {
 export function BottomNav({
   activeTab,
   canGoBack,
+  missingPermissionsCount = 0,
   onHome,
   onBack,
   onMenu,
@@ -62,13 +64,26 @@ export function BottomNav({
           type="button"
           onClick={onMenu}
           aria-current={isMenuActive ? 'page' : undefined}
-          className={`group flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 transition-all active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+          aria-label={
+            missingPermissionsCount > 0
+              ? `Menu (${missingPermissionsCount} permission${missingPermissionsCount === 1 ? '' : 's'} left)`
+              : 'Menu'
+          }
+          className={`relative group flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-xl border px-2 py-1.5 transition-all active:scale-[0.98] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
             isMenuActive
               ? 'border-accent/60 bg-accent-soft text-accent shadow-[0_2px_8px_-3px_rgba(0,122,85,0.2)]'
               : 'border-line bg-surface text-ink-muted shadow-[0_1px_4px_-2px_rgba(0,122,85,0.1)] hover:border-accent/45 hover:text-ink'
           }`}
         >
-          <Menu className="h-[18px] w-[18px]" strokeWidth={isMenuActive ? 2.2 : 1.85} />
+          <span className="relative inline-flex">
+            <Menu className="h-[18px] w-[18px]" strokeWidth={isMenuActive ? 2.2 : 1.85} />
+            {missingPermissionsCount > 0 && (
+              <span
+                className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-[#dc2626] ring-2 ring-surface"
+                aria-hidden="true"
+              />
+            )}
+          </span>
           <span
             className={`text-[11px] leading-tight whitespace-nowrap ${
               isMenuActive ? 'font-semibold text-accent' : 'font-medium text-ink-muted'
