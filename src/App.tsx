@@ -580,11 +580,11 @@ export default function App() {
       <BottomSheet
         open={openModule === 'accounts'}
         title="Google Account Manager"
-        subtitle="Tags, inactivity tracker & storage quota"
+        subtitle="In-app login, storage quota & 2-year tracker"
         icon={<HardDrive className="h-4 w-4" />}
         onClose={() => setOpenModule(null)}
       >
-        <GoogleAccountsView />
+        <GoogleAccountsView userEmail={googleAuth.user?.email} isOwner={isOwner} />
       </BottomSheet>
 
       {/* Cloud & Sync sheet */}

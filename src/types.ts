@@ -135,6 +135,23 @@ export interface ActivityItem {
   module: QuickModule;
 }
 
+export interface ManagedGoogleAccount {
+  id: string;
+  email: string;
+  displayName?: string;
+  photoUrl?: string;
+  label: string;
+  tags: string[];
+  lastActiveDateIso: string; // YYYY-MM-DD
+  storageUsedGb: number | null;
+  storageLimitGb: number;
+  storageDriveGb?: number | null;
+  storageTrashGb?: number | null;
+  storageCheckedAt: string | null;
+  notes: string;
+  updatedAt?: string;
+}
+
 export interface FamilyState {
   familyName: string;
   activeMemberId: string;

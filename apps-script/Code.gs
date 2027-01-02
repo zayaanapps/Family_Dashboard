@@ -31,6 +31,22 @@ var SHEET_SCHEMAS = {
   Activity: ['id', 'memberId', 'action', 'target', 'timeLabel', 'module', 'updatedAt'],
   Milestones: ['id', 'category', 'title', 'dateIso', 'value', 'notes', 'reminderEnabled', 'completed', 'updatedAt', 'updatedBy'],
   AllowedUsers: ['email', 'name', 'role', 'addedAt'],
+  GoogleAccounts: [
+    'id',
+    'email',
+    'displayName',
+    'photoUrl',
+    'label',
+    'tagsJson',
+    'lastActiveDateIso',
+    'storageUsedGb',
+    'storageLimitGb',
+    'storageDriveGb',
+    'storageTrashGb',
+    'storageCheckedAt',
+    'notes',
+    'updatedAt',
+  ],
   Settings: ['key', 'value', 'updatedAt'],
 };
 
@@ -97,6 +113,18 @@ function doGet(e) {
         });
       }
       return jsonOut(handleListPrivatePhotos());
+    }
+
+    if (action === 'google_accounts_get') {
+      var gaGetEmail = normalizeEmail(params.email);
+      if (!isOwnerEmail(gaGetEmail)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Google account tracker is only viewable by ' + OWNER_EMAIL + '.',
+        });
+      }
+      return jsonOut(handleGetGoogleAccounts());
     }
 
     if (action === 'meta') {
@@ -222,6 +250,28 @@ function doPost(e) {
         });
       }
       return jsonOut(handleMoveFromPrivate(body));
+    }
+
+    if (action === 'google_accounts_get') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can view saved Google accounts.',
+        });
+      }
+      return jsonOut(handleGetGoogleAccounts());
+    }
+
+    if (action === 'google_accounts_save') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can save Google accounts.',
+        });
+      }
+      return jsonOut(handleSaveGoogleAccounts(body.accounts));
     }
 
     return jsonOut({ok: false, error: 'Unknown POST action.'});
@@ -551,6 +601,8 @@ function handleSyncGet(email) {
     if (k) settings[k] = String(settingsRows[i].value || '');
   }
 
+  var googleAccounts = isOwnerEmail(email) ? readGoogleAccountsFromSheet(ss) : [];
+
   return {
     ok: true,
     sheetId: ss.getId(),
@@ -566,6 +618,7 @@ function handleSyncGet(email) {
     activity: activity,
     milestones: milestones,
     allowedUsers: isOwnerEmail(email) ? allowedUsers : [],
+    googleAccounts: googleAccounts,
   };
 }
 
@@ -727,6 +780,100 @@ function handleSyncSave(email, body) {
       sheetId: ss.getId(),
       sheetUrl: ss.getUrl(),
       lastUpdatedAt: nowIso,
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function parseOptionalGb(raw) {
+  if (raw === '' || raw === null || typeof raw === 'undefined') return null;
+  var num = Number(raw);
+  return isFinite(num) && num >= 0 ? num : null;
+}
+
+function readGoogleAccountsFromSheet(ss) {
+  var sheet = ss.getSheetByName('GoogleAccounts');
+  if (!sheet) return [];
+  return readObjects(sheet).map(function (r) {
+    var tags = [];
+    try {
+      if (r.tagsJson) {
+        var parsedTags = JSON.parse(String(r.tagsJson));
+        if (Array.isArray(parsedTags)) tags = parsedTags;
+      }
+    } catch (e) {}
+    var usedGb = parseOptionalGb(r.storageUsedGb);
+    var limitGbRaw = parseOptionalGb(r.storageLimitGb);
+    var driveGb = parseOptionalGb(r.storageDriveGb);
+    var trashGb = parseOptionalGb(r.storageTrashGb);
+    return {
+      id: String(r.id || ''),
+      email: normalizeEmail(r.email),
+      displayName: String(r.displayName || ''),
+      photoUrl: String(r.photoUrl || ''),
+      label: String(r.label || ''),
+      tags: tags,
+      lastActiveDateIso: safeDateIso(r.lastActiveDateIso) || '',
+      storageUsedGb: usedGb,
+      storageLimitGb: limitGbRaw && limitGbRaw > 0 ? limitGbRaw : 15,
+      storageDriveGb: driveGb,
+      storageTrashGb: trashGb,
+      storageCheckedAt: String(r.storageCheckedAt || '') || null,
+      notes: String(r.notes || ''),
+      updatedAt: String(r.updatedAt || ''),
+    };
+  }).filter(function (x) { return x.email; });
+}
+
+function handleGetGoogleAccounts() {
+  var ss = getOrCreateSyncSpreadsheet();
+  var accounts = readGoogleAccountsFromSheet(ss);
+  return {
+    ok: true,
+    sheetId: ss.getId(),
+    sheetUrl: ss.getUrl(),
+    accounts: accounts,
+  };
+}
+
+function handleSaveGoogleAccounts(rawAccounts) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    var ss = getOrCreateSyncSpreadsheet();
+    var sheet = ensureSheetTab(ss, 'GoogleAccounts');
+    var nowIso = new Date().toISOString();
+    var list = Array.isArray(rawAccounts) ? rawAccounts : [];
+    var rows = list
+      .filter(function (a) { return a && normalizeEmail(a.email); })
+      .map(function (a) {
+        var tags = Array.isArray(a.tags) ? a.tags : [];
+        return {
+          id: String(a.id || ''),
+          email: normalizeEmail(a.email),
+          displayName: String(a.displayName || ''),
+          photoUrl: String(a.photoUrl || ''),
+          label: String(a.label || ''),
+          tagsJson: tags.length > 0 ? JSON.stringify(tags) : '',
+          lastActiveDateIso: String(a.lastActiveDateIso || ''),
+          storageUsedGb: a.storageUsedGb !== null && typeof a.storageUsedGb === 'number' && isFinite(a.storageUsedGb) ? a.storageUsedGb : '',
+          storageLimitGb: typeof a.storageLimitGb === 'number' && isFinite(a.storageLimitGb) && a.storageLimitGb > 0 ? a.storageLimitGb : 15,
+          storageDriveGb: a.storageDriveGb !== null && typeof a.storageDriveGb === 'number' && isFinite(a.storageDriveGb) ? a.storageDriveGb : '',
+          storageTrashGb: a.storageTrashGb !== null && typeof a.storageTrashGb === 'number' && isFinite(a.storageTrashGb) ? a.storageTrashGb : '',
+          storageCheckedAt: String(a.storageCheckedAt || ''),
+          notes: String(a.notes || ''),
+          updatedAt: String(a.updatedAt || nowIso),
+        };
+      });
+
+    writeObjects(sheet, SHEET_SCHEMAS.GoogleAccounts, rows);
+    return {
+      ok: true,
+      sheetId: ss.getId(),
+      sheetUrl: ss.getUrl(),
+      accounts: readGoogleAccountsFromSheet(ss),
+      savedAt: nowIso,
     };
   } finally {
     lock.releaseLock();

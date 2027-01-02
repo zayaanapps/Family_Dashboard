@@ -25,6 +25,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
   private static final String HOME_PHOTO_FILENAME =
@@ -41,6 +42,7 @@ public class MainActivity extends BridgeActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(NativeGoogleAuthPlugin.class);
+    registerPlugin(NativeInAppBrowserAuthPlugin.class);
     registerPlugin(NativeAppUpdaterPlugin.class);
     registerPlugin(NativeFileActionsPlugin.class);
     registerPlugin(NativeAdhanAlarmPlugin.class);
@@ -215,6 +217,30 @@ public class MainActivity extends BridgeActivity {
 
   private void handleLaunchIntent(Intent intent, boolean notifyWebViewNow) {
     if (intent == null) return;
+
+    Uri dataUri = intent.getData();
+    if (
+      dataUri != null &&
+      "com.zayaanapps.familydashboard".equals(dataUri.getScheme()) &&
+      "account-check".equals(dataUri.getHost())
+    ) {
+      String callbackUrl = dataUri.toString();
+      NativeInAppBrowserAuthPlugin.storeCallbackUrl(callbackUrl);
+      intent.setData(null);
+      if (notifyWebViewNow && this.bridge != null && this.bridge.getWebView() != null) {
+        String quotedUrl = JSONObject.quote(callbackUrl);
+        this.bridge.getWebView().post(() ->
+          this.bridge.getWebView().evaluateJavascript(
+            "(function(){try{if(typeof window.__onInAppAccountAuthUrl==='function'){window.__onInAppAccountAuthUrl(" +
+              quotedUrl +
+              ");}}catch(e){}})();",
+            null
+          )
+        );
+      }
+      return;
+    }
+
     if (!intent.getBooleanExtra(AppUpdateNotifier.EXTRA_OPEN_UPDATE_PROMPT, false)) {
       return;
     }

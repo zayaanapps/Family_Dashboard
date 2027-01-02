@@ -1,5 +1,5 @@
 import type {DriveFileItem} from './driveService';
-import type {AllowedUser, FamilyState} from '../types';
+import type {AllowedUser, FamilyState, ManagedGoogleAccount} from '../types';
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 
 export const MAX_UPLOAD_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -19,6 +19,7 @@ export interface SyncFetchResult {
   activity: FamilyState['activity'];
   milestones: FamilyState['milestones'];
   allowedUsers: AllowedUser[];
+  googleAccounts?: ManagedGoogleAccount[];
 }
 
 export interface UploadResult {
@@ -161,6 +162,53 @@ export async function removeAllowedFamilyUser(
     targetEmail,
   });
   return data.allowedUsers ?? [];
+}
+
+export async function fetchOwnerGoogleAccounts(ownerEmail: string): Promise<{
+  accounts: ManagedGoogleAccount[];
+  sheetUrl: string;
+}> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    accounts?: ManagedGoogleAccount[];
+    sheetUrl?: string;
+  }>({
+    action: 'google_accounts_get',
+    email: ownerEmail,
+  });
+  return {
+    accounts: Array.isArray(data.accounts) ? data.accounts : [],
+    sheetUrl: data.sheetUrl || '',
+  };
+}
+
+export async function saveOwnerGoogleAccounts(
+  ownerEmail: string,
+  accounts: ManagedGoogleAccount[],
+): Promise<{
+  accounts: ManagedGoogleAccount[];
+  sheetUrl: string;
+  savedAt: string;
+}> {
+  const data = await postAppsScript<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    accounts?: ManagedGoogleAccount[];
+    sheetUrl?: string;
+    savedAt?: string;
+  }>({
+    action: 'google_accounts_save',
+    email: ownerEmail,
+    accounts,
+  });
+  return {
+    accounts: Array.isArray(data.accounts) ? data.accounts : accounts,
+    sheetUrl: data.sheetUrl || '',
+    savedAt: data.savedAt || new Date().toISOString(),
+  };
 }
 
 function fileToBase64(file: File): Promise<string> {

@@ -124,6 +124,7 @@ jobs:
           rm -rf android/app/src/main/java/com/kuafizamilazayaan
           mkdir -p "$APP_JAVA_DIR"
           cp -f resources/android-native/NativeGoogleAuthPlugin.java "$APP_JAVA_DIR/"
+          cp -f resources/android-native/NativeInAppBrowserAuthPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeAppUpdaterPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/AppUpdateNotifier.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/AppUpdateCheckService.java "$APP_JAVA_DIR/"
@@ -157,6 +158,9 @@ jobs:
             }
             if (!g.includes("mlkit:face-detection")) {
               g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''com.google.mlkit:face-detection:16.1.7'\''");
+            }
+            if (!g.includes("androidx.browser:browser")) {
+              g = g.replace(/dependencies\s*\{/, "dependencies {\n    implementation '\''androidx.browser:browser:1.8.0'\''");
             }
             fs.writeFileSync(gradlePath, g);
             // Add required APK permissions (notifications + boot check + self-install + legacy storage + alarms + foreground playback + battery + share queries)
@@ -231,6 +235,10 @@ jobs:
               } else {
                 m = m.replace("</manifest>", "    <queries>\n" + sendIntentQuery + "\n    </queries>\n</manifest>");
               }
+            }
+            if (!m.includes("account-check")) {
+              const oauthIntentFilter = "        <intent-filter>\n            <action android:name=\"android.intent.action.VIEW\" />\n            <category android:name=\"android.intent.category.DEFAULT\" />\n            <category android:name=\"android.intent.category.BROWSABLE\" />\n            <data android:scheme=\"com.zayaanapps.familydashboard\" android:host=\"account-check\" />\n        </intent-filter>\n    </activity>";
+              m = m.replace("</activity>", oauthIntentFilter);
             }
             fs.writeFileSync(manifestPath, m);
             // Ensure FileProvider exposes cache directory for shared files, print temp PDFs, and APK updates

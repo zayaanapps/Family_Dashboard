@@ -2,6 +2,7 @@ import './polyfills';
 import {Component, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {OAuthAccountLoginPage} from './components/OAuthAccountLoginPage.tsx';
 import './index.css';
 
 // Clean up any legacy service workers and CacheStorage entries so the APK always loads fresh updates.
@@ -140,8 +141,12 @@ class AppErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySta
   }
 }
 
+const isOAuthAccountLoginMode =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('oauthAccountLogin') === '1';
+
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
-    <App />
+    {isOAuthAccountLoginMode ? <OAuthAccountLoginPage /> : <App />}
   </AppErrorBoundary>,
 );

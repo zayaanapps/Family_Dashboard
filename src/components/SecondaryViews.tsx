@@ -599,7 +599,7 @@ export function MoreView({
     {
       id: 'accounts',
       label: 'Google',
-      desc: 'Account Manager · tags & storage quota',
+      desc: 'In-app login, quota & 2-yr tracker',
       icon: HardDrive,
       onClick: () => onOpenModule('accounts'),
     },
