@@ -113,6 +113,32 @@ function hasProfileData(p?: Partial<UserProfileDetails> | null): boolean {
   );
 }
 
+function accountsSignature(accounts: ManagedGoogleAccount[]): string {
+  return JSON.stringify(
+    accounts.map((a) => [
+      a.email,
+      a.label || '',
+      a.purpose || '',
+      a.backupMethod || '',
+      a.liveFeedUrl || '',
+      a.notes || '',
+      a.tags || [],
+      a.customFields || [],
+      a.lastActiveDateIso || '',
+      a.inactivationEmailTracked !== false,
+      Boolean(a.inactivationAlertDetected),
+      a.inactivationAlertDismissedAt || '',
+      a.storageUsedGb ?? null,
+      a.storageLimitGb ?? 15,
+      a.storageDriveGb ?? null,
+      a.storageGmailGb ?? null,
+      a.storagePhotosGb ?? null,
+      a.storageCheckedIso || '',
+      a.updatedAt || '',
+    ]),
+  );
+}
+
 export function collectLocalUserSettings(email: string): UserWorkspaceSettingsSnapshot {
   const clean = email.trim().toLowerCase();
   return {
@@ -177,11 +203,14 @@ async function saveUserWorkspaceToFirestore(
   if (payload.session !== undefined) docBody.session = payload.session;
   if (payload.state !== undefined) docBody.state = payload.state;
 
-  await Promise.all(
-    ids.map((docId) =>
-      setDoc(doc(db, WORKSPACE_COLLECTION, docId), docBody, {merge: true}).catch(() => {}),
-    ),
+  const results = await Promise.allSettled(
+    ids.map((docId) => setDoc(doc(db, WORKSPACE_COLLECTION, docId), docBody, {merge: true})),
   );
+  const anySucceeded = results.some((r) => r.status === 'fulfilled');
+  if (!anySucceeded) {
+    const firstErr = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    throw firstErr?.reason || new Error('Firestore workspace write failed.');
+  }
 }
 
 function mergeRemoteWorkspaces(
@@ -340,11 +369,14 @@ export async function hydrateUserWorkspace(user: {
       : [];
     const mergedAccounts = mergeManagedAccounts(localAccounts, remoteAccounts);
     if (mergedAccounts.length > 0) {
-      saveManagedAccounts(mergedAccounts, cleanEmail);
-      if (mergedAccounts.length > localAccounts.length) {
+      const mergedSig = accountsSignature(mergedAccounts);
+      const localSig = accountsSignature(localAccounts);
+      const remoteSig = accountsSignature(remoteAccounts);
+      if (mergedSig !== localSig) {
+        saveManagedAccounts(mergedAccounts, cleanEmail);
         restoredAnything = true;
       }
-      if (mergedAccounts.length > remoteAccounts.length) {
+      if (mergedSig !== remoteSig) {
         shouldPushLocalBack = true;
       }
     }
@@ -398,19 +430,41 @@ const pendingPatchesByEmail = new Map<
 >();
 const patchTimersByEmail = new Map<string, number>();
 
+export interface WorkspacePushResult {
+  firestoreOk: boolean;
+  sheetOk: boolean;
+  savedAt: string | null;
+}
+
 async function pushWorkspaceImmediate(
   email: string,
   payload: Partial<Omit<RemoteUserWorkspacePayload, 'email' | 'updatedAt'>>,
-): Promise<void> {
+): Promise<WorkspacePushResult> {
   const clean = email.trim().toLowerCase();
-  if (!clean || !clean.includes('@')) return;
+  if (!clean || !clean.includes('@')) {
+    return {firestoreOk: false, sheetOk: false, savedAt: null};
+  }
   const nowIso = new Date().toISOString();
-  writeUserScopedItem(WORKSPACE_SYNCED_AT_KEY, nowIso, clean);
 
-  await Promise.allSettled([
+  const [firestoreRes, sheetRes] = await Promise.allSettled([
     saveUserWorkspaceToFirestore(clean, payload),
     saveUserWorkspaceToSheet(clean, payload),
   ]);
+
+  const firestoreOk = firestoreRes.status === 'fulfilled';
+  const sheetOk = sheetRes.status === 'fulfilled';
+
+  if (firestoreOk || sheetOk) {
+    writeUserScopedItem(WORKSPACE_SYNCED_AT_KEY, nowIso, clean);
+    return {firestoreOk, sheetOk, savedAt: nowIso};
+  }
+
+  console.warn(
+    '[WorkspaceSync] Both Firestore and Apps Script writes failed:',
+    firestoreRes.status === 'rejected' ? firestoreRes.reason : null,
+    sheetRes.status === 'rejected' ? sheetRes.reason : null,
+  );
+  return {firestoreOk: false, sheetOk: false, savedAt: null};
 }
 
 export function syncUserWorkspacePatch(

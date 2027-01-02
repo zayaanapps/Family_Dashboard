@@ -51,7 +51,9 @@ import {
   restorePhotoFromPrivate,
   uploadFileToDrive,
 } from '../services/sheetSyncService';
+import {syncUserWorkspacePatch} from '../services/userWorkspaceSyncService';
 import {getActiveAppsScriptEmail, getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
+import {getActiveUserEmail} from '../utils/userStorage';
 import {
   clearPersistentGalleryCache,
   deleteCachedThumbnail,
@@ -1030,12 +1032,18 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
         if (discovery.bestMatch) {
           const picked = {id: discovery.bestMatch.id, name: discovery.bestMatch.name};
           saveZayaanFolder(picked);
+          syncUserWorkspacePatch(getActiveAppsScriptEmail() || getActiveUserEmail(), {
+            includeLocalSettings: true,
+          });
           setSelectedFolder(picked);
           setNeedsManualPick(false);
           await runCrawl(token!, picked, false);
         } else if (discovery.folders.length === 1) {
           const only = {id: discovery.folders[0].id, name: discovery.folders[0].name};
           saveZayaanFolder(only);
+          syncUserWorkspacePatch(getActiveAppsScriptEmail() || getActiveUserEmail(), {
+            includeLocalSettings: true,
+          });
           setSelectedFolder(only);
           setNeedsManualPick(false);
           await runCrawl(token!, only, false);
@@ -1072,6 +1080,10 @@ export function ZayaanGallery({userEmail}: ZayaanGalleryProps = {}) {
   const handleChooseCollection = async (choice: FolderChoice) => {
     const picked = {id: choice.id, name: choice.name};
     saveZayaanFolder(picked);
+    syncUserWorkspacePatch(getActiveAppsScriptEmail() || getActiveUserEmail(), {
+      includeLocalSettings: true,
+      immediate: true,
+    });
     setSelectedFolder(picked);
     setNeedsManualPick(false);
     setActiveMonthKey(null);

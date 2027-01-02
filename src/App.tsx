@@ -251,8 +251,30 @@ export default function App() {
             [OWNER_EMAIL],
             res.checkedIso,
           );
+          const changed =
+            JSON.stringify(
+              current.map((a) => [
+                a.email,
+                Boolean(a.inactivationAlertDetected),
+                a.inactivationAlertSubject || '',
+                a.inactivationAlertDateIso || '',
+                a.inactivationAlertCheckedIso || '',
+              ]),
+            ) !==
+            JSON.stringify(
+              next.map((a) => [
+                a.email,
+                Boolean(a.inactivationAlertDetected),
+                a.inactivationAlertSubject || '',
+                a.inactivationAlertDateIso || '',
+                a.inactivationAlertCheckedIso || '',
+              ]),
+            );
           saveManagedAccounts(next, email);
           setInactivityAlertAccounts(next.filter((a) => Boolean(a.inactivationAlertDetected)));
+          if (changed) {
+            syncUserWorkspacePatch(email, {googleAccounts: next});
+          }
         })
         .catch(() => {});
     };
@@ -652,12 +674,13 @@ export default function App() {
                   isOwner={isOwner}
                   workspaceVersion={userScopeVersion}
                   onBack={() => handleBackStep(false)}
-                  onAccountsChanged={(nextAccounts) => {
+                  onAccountsChanged={(nextAccounts, meta) => {
                     setInactivityAlertAccounts(
                       nextAccounts.filter((a) => Boolean(a.inactivationAlertDetected)),
                     );
                     syncUserWorkspacePatch(googleAuth.user?.email, {
                       googleAccounts: nextAccounts,
+                      immediate: meta?.immediate,
                     });
                   }}
                 />

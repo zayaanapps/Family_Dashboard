@@ -149,8 +149,9 @@ export function DevicePhotoSyncPanel({
     const initialIds = libraryPhotos.slice(0, 5).map((p) => p.id);
     const next = {...settings, referencePhotoIds: initialIds};
     setSettings(next);
-    saveDevicePhotoSyncSettings(next);
-  }, [libraryPhotos, settings]);
+    saveDevicePhotoSyncSettings(next, userEmail);
+    syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
+  }, [libraryPhotos, settings, userEmail]);
 
   const checkNativeStatus = useCallback(async () => {
     const plugin = getNativeDevicePhotosPlugin();
@@ -167,7 +168,7 @@ export function DevicePhotoSyncPanel({
         setSettings((prev) => {
           if (prev.referenceReadyCount === refs.referenceCount) return prev;
           const next = {...prev, referenceReadyCount: refs.referenceCount!};
-          saveDevicePhotoSyncSettings(next);
+          saveDevicePhotoSyncSettings(next, userEmail);
           return next;
         });
       }
@@ -251,7 +252,8 @@ export function DevicePhotoSyncPanel({
           ? [...prev.referencePhotoIds, id]
           : prev.referencePhotoIds;
       const next = {...prev, referencePhotoIds: nextIds};
-      saveDevicePhotoSyncSettings(next);
+      saveDevicePhotoSyncSettings(next, userEmail);
+      syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
       return next;
     });
   };
@@ -299,7 +301,8 @@ export function DevicePhotoSyncPanel({
           ...loadDevicePhotoSyncSettings(),
           lastCheckedTimestampMs: scan.latestTimestampMs,
         };
-        saveDevicePhotoSyncSettings(updated);
+        saveDevicePhotoSyncSettings(updated, userEmail);
+        syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
         setSettings(updated);
         setNotice({type: 'ok', text: 'No new camera photos found on this phone.'});
         return;
@@ -411,7 +414,8 @@ export function DevicePhotoSyncPanel({
     const next = markMediaIdsProcessed(ids);
     if (maxTs > next.lastCheckedTimestampMs) {
       next.lastCheckedTimestampMs = maxTs;
-      saveDevicePhotoSyncSettings(next);
+      saveDevicePhotoSyncSettings(next, userEmail);
+      syncUserWorkspacePatch(userEmail, {includeLocalSettings: true});
     }
     setSettings(next);
     setCandidates([]);

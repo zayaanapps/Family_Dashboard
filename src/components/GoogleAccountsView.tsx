@@ -79,7 +79,10 @@ interface GoogleAccountsViewProps {
   isOwner?: boolean;
   workspaceVersion?: number;
   onBack?: () => void;
-  onAccountsChanged?: (accounts: ManagedGoogleAccount[]) => void;
+  onAccountsChanged?: (
+    accounts: ManagedGoogleAccount[],
+    meta?: {immediate?: boolean},
+  ) => void;
 }
 
 const LIVE_POLL_INTERVAL_MS = 10_000;
@@ -168,10 +171,12 @@ export function GoogleAccountsView({
   const hasPulledOwnerSheetRef = useRef(false);
   const inFlightRefreshRef = useRef(false);
   const lastCloudPersistAtRef = useRef(0);
+  const localMutationVersionRef = useRef(0);
   const accountsRef = useRef<ManagedGoogleAccount[]>(accounts);
   const onAccountsChangedRef = useRef(onAccountsChanged);
   accountsRef.current = accounts;
   onAccountsChangedRef.current = onAccountsChanged;
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Add / Edit form state (strictly user-editable metadata; email, last active & quota/storage are read-only)
   const [editorOpen, setEditorOpen] = useState(false);
@@ -237,11 +242,16 @@ export function GoogleAccountsView({
   );
 
   const persist = useCallback(
-    (next: ManagedGoogleAccount[]) => {
+    (next: ManagedGoogleAccount[], options?: {isUserMutation?: boolean}) => {
+      if (options?.isUserMutation) {
+        localMutationVersionRef.current += 1;
+      }
       accountsRef.current = next;
       setAccounts(next);
       saveManagedAccounts(next, userEmail);
-      onAccountsChangedRef.current?.(next);
+      onAccountsChangedRef.current?.(next, {
+        immediate: Boolean(options?.isUserMutation),
+      });
       lastCloudPersistAtRef.current = Date.now();
       if (isOwnerEffective && userEmail) {
         void pushToOwnerSheet(next);
@@ -382,10 +392,14 @@ export function GoogleAccountsView({
       setSheetSyncing(true);
       setSheetSyncError(null);
       try {
+        const startMutationVersion = localMutationVersionRef.current;
         const baseline = accountsRef.current;
-        let working = loadManagedAccounts(userEmail);
+        const startEmails = new Set(baseline.map((a) => a.email));
+        let targetList = loadManagedAccounts(userEmail);
+        let remoteAccounts: ManagedGoogleAccount[] = [];
         let remoteCount = 0;
 
+        let ownerQuota: OwnerLiveDriveQuota | null = null;
         let ownerQuotaUpdated = false;
         const collectedWarnings: InactivationMailWarning[] = [];
         const checkedMailInboxes: string[] = [];
@@ -394,13 +408,14 @@ export function GoogleAccountsView({
         if (isOwnerEffective && userEmail) {
           if (options?.pullSheetFirst) {
             const remote = await fetchOwnerGoogleAccounts(userEmail);
+            remoteAccounts = remote.accounts;
             remoteCount = remote.accounts.length;
-            working = mergeManagedAccounts(working, remote.accounts);
+            targetList = mergeManagedAccounts(targetList, remote.accounts);
           }
 
           try {
-            const ownerQuota = await fetchOwnerLiveDriveQuota(userEmail);
-            working = applyOwnerQuotaToList(working, ownerQuota);
+            ownerQuota = await fetchOwnerLiveDriveQuota(userEmail);
+            targetList = applyOwnerQuotaToList(targetList, ownerQuota);
             ownerQuotaUpdated = true;
             if (ownerQuota.inactivityMailCheckedIso) {
               mailCheckedIso = ownerQuota.inactivityMailCheckedIso;
@@ -429,7 +444,7 @@ export function GoogleAccountsView({
         }
 
         const refreshedPairs = await Promise.all(
-          working.map(async (acc) => {
+          targetList.map(async (acc) => {
             if (acc.email === OWNER_EMAIL && ownerQuotaUpdated) {
               return null;
             }
@@ -450,9 +465,36 @@ export function GoogleAccountsView({
           }),
         );
 
+        // Rebase all fetched results onto the latest local state so accounts added or
+        // deleted while this async refresh was in flight are never wiped out or resurrected.
+        const mutatedDuringRefresh = localMutationVersionRef.current !== startMutationVersion;
+        let working = accountsRef.current;
+
+        if (options?.pullSheetFirst && remoteAccounts.length > 0) {
+          const remoteToMerge = mutatedDuringRefresh
+            ? remoteAccounts.filter((ra) => !startEmails.has(ra.email.trim().toLowerCase()))
+            : remoteAccounts;
+          if (remoteToMerge.length > 0) {
+            working = mergeManagedAccounts(working, remoteToMerge);
+          }
+        }
+
+        if (ownerQuota) {
+          const ownerEmailNorm = ownerQuota.email.trim().toLowerCase();
+          const ownerDeletedDuringRefresh =
+            mutatedDuringRefresh &&
+            startEmails.has(ownerEmailNorm) &&
+            !working.some((a) => a.email === ownerEmailNorm);
+          if (!ownerDeletedDuringRefresh) {
+            working = applyOwnerQuotaToList(working, ownerQuota);
+          }
+        }
+
         let liveRefreshedCount = 0;
         for (const item of refreshedPairs) {
           if (!item) continue;
+          const existsNow = working.some((a) => a.email === item.email);
+          if (!existsNow) continue;
           liveRefreshedCount += 1;
           working = working.map((a) =>
             a.email === item.email
@@ -479,15 +521,16 @@ export function GoogleAccountsView({
           );
         }
 
-        const dataChanged = hasAccountsQuotaChanged(baseline, working);
+        const dataChanged = hasAccountsQuotaChanged(accountsRef.current, working);
         const now = Date.now();
         const heartbeatDue = now - lastCloudPersistAtRef.current >= CLOUD_HEARTBEAT_INTERVAL_MS;
         const shouldPersistCloud =
-          dataChanged ||
-          Boolean(options?.pullSheetFirst) ||
-          Boolean(options?.manual) ||
-          (working.length > remoteCount && remoteCount > 0) ||
-          ((ownerQuotaUpdated || liveRefreshedCount > 0) && heartbeatDue);
+          !mutatedDuringRefresh &&
+          (dataChanged ||
+            Boolean(options?.pullSheetFirst) ||
+            Boolean(options?.manual) ||
+            (working.length > remoteCount && remoteCount > 0) ||
+            ((ownerQuotaUpdated || liveRefreshedCount > 0) && heartbeatDue));
 
         accountsRef.current = working;
         setAccounts(working);
@@ -650,12 +693,13 @@ export function GoogleAccountsView({
     const next = [...accountsRef.current];
     const [moved] = next.splice(idx, 1);
     next.splice(targetIdx, 0, moved);
-    persist(next);
+    persist(next, {isUserMutation: true});
   };
 
   const openAdd = () => {
     setEditingId(null);
     setConfirmDeleteId(null);
+    setFormError(null);
     setEmailDraft('');
     setLabelDraft('');
     setPurposeDraft('');
@@ -676,6 +720,7 @@ export function GoogleAccountsView({
   const openEdit = (acc: ManagedGoogleAccount) => {
     setEditingId(acc.id);
     setConfirmDeleteId(null);
+    setFormError(null);
     setEmailDraft(acc.email);
     setLabelDraft(acc.label);
     setPurposeDraft(acc.purpose || '');
@@ -739,21 +784,20 @@ export function GoogleAccountsView({
 
   const handleSaveAccount = (e: FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    const current = accountsRef.current;
     const existing = editingId
-      ? accounts.find((a) => a.id === editingId)
-      : accounts.find((a) => a.email === emailDraft.trim().toLowerCase());
+      ? current.find((a) => a.id === editingId)
+      : current.find((a) => a.email === emailDraft.trim().toLowerCase());
     // Mail address, last active date, and quota/storage cannot be edited on existing accounts
     const email = existing ? existing.email : emailDraft.trim().toLowerCase();
     if (!email || !email.includes('@')) {
-      setNotice({type: 'error', text: 'Enter a valid Google email address.'});
+      setFormError('Enter a valid Google email address.');
       return;
     }
     const trimmedFeedUrl = liveFeedUrlDraft.trim();
     if (trimmedFeedUrl && !isValidLiveFeedUrl(trimmedFeedUrl)) {
-      setNotice({
-        type: 'error',
-        text: 'Live Feed URL must start with https://script.google.com/macros/',
-      });
+      setFormError('Live Feed URL must start with https://script.google.com/macros/');
       return;
     }
 
@@ -804,9 +848,14 @@ export function GoogleAccountsView({
     };
 
     const next = existing
-      ? accounts.map((a) => (a.id === existing.id ? entry : a))
-      : [entry, ...accounts];
-    persist(next);
+      ? current.map((a) => (a.id === existing.id ? entry : a))
+      : [entry, ...current];
+    persist(next, {isUserMutation: true});
+    if (!existing) {
+      setFilterTag('all');
+      setReorderMode(false);
+    }
+    setFormError(null);
     setEditorOpen(false);
     setNotice({
       type: 'ok',
@@ -819,9 +868,10 @@ export function GoogleAccountsView({
 
   const handleDismissInactivationAlert = (id: string) => {
     const today = getTodayIsoDate();
-    const target = accounts.find((a) => a.id === id);
+    const current = accountsRef.current;
+    const target = current.find((a) => a.id === id);
     persist(
-      accounts.map((a) =>
+      current.map((a) =>
         a.id === id
           ? {
               ...a,
@@ -831,6 +881,7 @@ export function GoogleAccountsView({
             }
           : a,
       ),
+      {isUserMutation: true},
     );
     if (target) {
       setNotice({
@@ -927,7 +978,7 @@ export function GoogleAccountsView({
   };
 
   const handleDelete = (id: string) => {
-    persist(accounts.filter((a) => a.id !== id));
+    persist(accountsRef.current.filter((a) => a.id !== id), {isUserMutation: true});
     setEditorOpen(false);
     setConfirmDeleteId(null);
     setNotice({type: 'ok', text: 'Account removed from your saved list.'});
@@ -1293,6 +1344,24 @@ export function GoogleAccountsView({
           </button>
         )}
       </div>
+
+      {notice && (
+        <div
+          role={notice.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[11px] ${
+            notice.type === 'error'
+              ? 'border-[#e69f98] bg-[#fef4f3] text-[#b42318]'
+              : 'border-accent/30 bg-accent-soft text-accent'
+          }`}
+        >
+          {notice.type === 'error' ? (
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          )}
+          <span>{notice.text}</span>
+        </div>
+      )}
 
       {/* Compact Filter Strip & Rearrange Toggle */}
       {accounts.length > 0 && (
@@ -2338,24 +2407,6 @@ export function GoogleAccountsView({
         </span>
       </div>
 
-      {notice && (
-        <div
-          role={notice.type === 'error' ? 'alert' : 'status'}
-          className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-[11px] ${
-            notice.type === 'error'
-              ? 'border-[#e69f98] bg-[#fef4f3] text-[#b42318]'
-              : 'border-accent/30 bg-accent-soft text-accent'
-          }`}
-        >
-          {notice.type === 'error' ? (
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-          )}
-          <span>{notice.text}</span>
-        </div>
-      )}
-
       {/* Add / Edit Single Account Modal */}
       <BottomSheet
         open={editorOpen}
@@ -2365,6 +2416,7 @@ export function GoogleAccountsView({
         onClose={() => {
           setEditorOpen(false);
           setConfirmDeleteId(null);
+          setFormError(null);
         }}
       >
         <form onSubmit={handleSaveAccount} className="space-y-3">
@@ -2398,7 +2450,10 @@ export function GoogleAccountsView({
                     type="email"
                     required
                     value={emailDraft}
-                    onChange={(e) => setEmailDraft(e.target.value)}
+                    onChange={(e) => {
+                      setEmailDraft(e.target.value);
+                      if (formError) setFormError(null);
+                    }}
                     placeholder="name@gmail.com (locked after save)"
                     className="h-9 w-full rounded-xl border border-line bg-surface px-3 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
                   />
@@ -2619,6 +2674,7 @@ export function GoogleAccountsView({
                     onChange={(e) => {
                       setLiveFeedUrlDraft(e.target.value);
                       setFeedTestResult(null);
+                      if (formError) setFormError(null);
                     }}
                     placeholder="https://script.google.com/macros/s/.../exec"
                     className="h-9 min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 text-[11px] text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
@@ -2778,6 +2834,16 @@ export function GoogleAccountsView({
               ))}
             </div>
           </div>
+
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-[#e69f98] bg-[#fef4f3] px-2.5 py-2 text-[11px] text-[#b42318]"
+            >
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>{formError}</span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between border-t border-line-subtle pt-2.5">
             {editingId ? (
