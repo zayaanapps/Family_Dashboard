@@ -8,6 +8,8 @@ import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.PowerManager;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.Calendar;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -22,6 +24,8 @@ public final class AdhanAlarmScheduler {
   private static final String KEY_AUDIO_URL = "audio_url";
   private static final String KEY_LOCAL_AUDIO_PATH = "local_audio_path";
 
+  public static final String BUNDLED_ADHAN_TRACK_ID = "makkah_bundled";
+  public static final String BUNDLED_ADHAN_ASSET = "makkah-azan.mp3";
   public static final String DEFAULT_ADHAN_URL = "https://www.islamcan.com/audio/adhan/azan1.mp3";
 
   private static final String[] PRAYER_IDS = {"fajr", "dhuhr", "asr", "maghrib", "isha"};
@@ -74,6 +78,53 @@ public final class AdhanAlarmScheduler {
     return new File(getAudioDir(context), safe + ".mp3");
   }
 
+  /**
+   * Ensures the bundled Makkah Azan MP3 inside APK assets is extracted to internal storage
+   * so it is immediately available offline after app install or update.
+   */
+  public static String ensureBundledAdhanFile(Context context) {
+    File dest = getTrackFile(context, BUNDLED_ADHAN_TRACK_ID);
+    if (dest.exists() && dest.length() > 10_240L) {
+      return dest.getAbsolutePath();
+    }
+    File tmp = new File(dest.getParentFile(), dest.getName() + ".tmp");
+    InputStream in = null;
+    FileOutputStream out = null;
+    try {
+      in = context.getAssets().open(BUNDLED_ADHAN_ASSET);
+      out = new FileOutputStream(tmp);
+      byte[] buf = new byte[8192];
+      int read;
+      long total = 0;
+      while ((read = in.read(buf)) != -1) {
+        out.write(buf, 0, read);
+        total += read;
+      }
+      out.flush();
+      out.close();
+      out = null;
+      if (total > 10_240L) {
+        if (dest.exists()) dest.delete();
+        if (tmp.renameTo(dest)) {
+          return dest.getAbsolutePath();
+        }
+      }
+    } catch (Exception ignored) {
+      // Asset may be absent in legacy builds.
+    } finally {
+      try {
+        if (in != null) in.close();
+      } catch (Exception ignored) {
+      }
+      try {
+        if (out != null) out.close();
+      } catch (Exception ignored) {
+      }
+      if (tmp.exists()) tmp.delete();
+    }
+    return "";
+  }
+
   public static void saveConfig(
       Context context,
       String alarmsJson,
@@ -103,7 +154,7 @@ public final class AdhanAlarmScheduler {
         return path;
       }
     }
-    return "";
+    return ensureBundledAdhanFile(context);
   }
 
   public static int syncAlarms(

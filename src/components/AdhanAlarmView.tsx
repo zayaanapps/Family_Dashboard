@@ -6,7 +6,6 @@ import {
   Check,
   CheckCircle2,
   Clock,
-  Download,
   MapPin,
   MoonStar,
   Pencil,
@@ -15,17 +14,15 @@ import {
   RotateCcw,
   Save,
   Square,
-  Trash2,
   Volume2,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {
-  ADHAN_TRACKS,
   AUTO_UPDATE_INTERVALS,
   BANGLADESH_CITIES,
+  BUNDLED_ADHAN_TRACK_ID,
   createDefaultAdhanSettings,
   fetchBangladeshPrayerTimes,
-  formatBytesCompact,
   formatTime12h,
   formatTime24h,
   getCachedLocalAudioPaths,
@@ -37,7 +34,6 @@ import {
   resolveAdhanAudioUrl,
   runAutoUpdateIfDue,
   saveAdhanSettings,
-  saveCachedLocalAudioPaths,
   syncNativeAdhanAlarms,
   type AdhanAlarmItem,
   type AdhanAlarmSettings,
@@ -64,7 +60,6 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
   const [downloadedFiles, setDownloadedFiles] = useState<Record<string, DownloadedAdhanFile>>(() =>
     getCachedLocalAudioPaths(),
   );
-  const [isDownloadingAudio, setIsDownloadingAudio] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [notice, setNotice] = useState<{type: 'ok' | 'error'; text: string} | null>(null);
@@ -268,8 +263,8 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
     const defaults = createDefaultAdhanSettings();
     const next: AdhanAlarmSettings = {
       ...defaults,
-      selectedTrackId: settings.selectedTrackId,
-      customUrl: settings.customUrl,
+      selectedTrackId: BUNDLED_ADHAN_TRACK_ID,
+      customUrl: '',
       autoUpdateEnabled: settings.autoUpdateEnabled,
       autoUpdateIntervalHours: settings.autoUpdateIntervalHours,
       alarms: defaults.alarms.map((def) => {
@@ -279,18 +274,6 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
     };
     setEditingId(null);
     void persistAndSync(next, 'Reset to usual Dhaka, Bangladesh times.');
-  };
-
-  const handleTrackChange = (trackId: string) => {
-    stopPreviewAudio();
-    const next = {...settings, selectedTrackId: trackId};
-    void persistAndSync(next, 'Adhan audio updated.');
-  };
-
-  const handleCustomUrlSave = (url: string) => {
-    stopPreviewAudio();
-    const next = {...settings, customUrl: url.trim()};
-    void persistAndSync(next, 'Custom Adhan link saved.');
   };
 
   const handleTogglePreview = async () => {
@@ -347,56 +330,8 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
     }
   };
 
-  const handleDownloadSelectedAudio = async () => {
-    const plugin = getNativeAdhanAlarmPlugin();
-    if (!plugin || typeof plugin.downloadAdhanAudio !== 'function') {
-      setNotice({type: 'error', text: 'Update to the latest APK to download offline Adhan audio.'});
-      return;
-    }
-    const url = resolveAdhanAudioUrl(settings);
-    const trackId = settings.selectedTrackId;
-    setIsDownloadingAudio(true);
-    setNotice(null);
-    try {
-      const saved = await plugin.downloadAdhanAudio({trackId, url});
-      const updatedFiles: Record<string, DownloadedAdhanFile> = {
-        ...downloadedFiles,
-        [trackId]: {localPath: saved.localPath, sizeBytes: saved.sizeBytes},
-      };
-      setDownloadedFiles(updatedFiles);
-      saveCachedLocalAudioPaths(updatedFiles);
-      await syncNativeAdhanAlarms(settings, updatedFiles);
-      setNotice({
-        type: 'ok',
-        text: `Adhan saved offline (${formatBytesCompact(saved.sizeBytes)}). Works without internet.`,
-      });
-    } catch (err) {
-      setNotice({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to download Adhan audio.',
-      });
-    } finally {
-      setIsDownloadingAudio(false);
-    }
-  };
-
-  const handleRemoveDownloadedAudio = async () => {
-    const plugin = getNativeAdhanAlarmPlugin();
-    const trackId = settings.selectedTrackId;
-    if (plugin && typeof plugin.deleteDownloadedAdhanAudio === 'function') {
-      void plugin.deleteDownloadedAdhanAudio({trackId}).catch(() => {});
-    }
-    const nextFiles = {...downloadedFiles};
-    delete nextFiles[trackId];
-    setDownloadedFiles(nextFiles);
-    saveCachedLocalAudioPaths(nextFiles);
-    await syncNativeAdhanAlarms(settings, nextFiles);
-    setNotice({type: 'ok', text: 'Removed offline copy. Will stream when online.'});
-  };
-
   const activeCount = settings.alarms.filter((a) => a.enabled).length;
   const nextPrayer = getNextPrayerFromAlarms(settings.alarms, now);
-  const currentDownloaded = downloadedFiles[settings.selectedTrackId] ?? null;
 
   return (
     <div className="space-y-3">
@@ -631,13 +566,13 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
         })}
       </div>
 
-      {/* Linked Adhan Audio selector + test playback (APK-only alarm audio) */}
+      {/* Fixed built-in offline Makkah Azan ringtone + test playback */}
       {isApk ? (
         <div className="rounded-2xl border border-line bg-surface p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
               <Volume2 className="h-3.5 w-3.5 text-accent" />
-              Adhan Sound
+              Adhan Ringtone
             </span>
             <button
               type="button"
@@ -662,76 +597,47 @@ export function AdhanAlarmView({now, onSettingsChange}: AdhanAlarmViewProps) {
             </button>
           </div>
 
-          <select
-            aria-label="Select Adhan audio"
-            value={settings.selectedTrackId}
-            onChange={(e) => handleTrackChange(e.target.value)}
-            className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs font-medium text-ink focus:border-accent focus:outline-none cursor-pointer"
-          >
-            {ADHAN_TRACKS.map((track) => (
-              <option key={track.id} value={track.id}>
-                {track.label}
-              </option>
-            ))}
-          </select>
-
-          {settings.selectedTrackId === 'custom' && (
-            <input
-              type="url"
-              defaultValue={settings.customUrl}
-              onBlur={(e) => handleCustomUrlSave(e.target.value)}
-              placeholder="https://example.com/adhan.mp3"
-              aria-label="Custom Adhan MP3 URL"
-              className="h-9 w-full rounded-xl border border-line bg-canvas px-2.5 text-xs text-ink placeholder:text-ink-soft focus:border-accent focus:outline-none"
-            />
-          )}
-
-          {/* Offline download row */}
           <div className="flex items-center justify-between gap-2 rounded-xl border border-line-subtle bg-[#f4fbf7] px-2.5 py-2">
-            {currentDownloaded ? (
-              <>
-                <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-accent">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">
-                    Saved offline ({formatBytesCompact(currentDownloaded.sizeBytes)})
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveDownloadedAudio()}
-                  aria-label="Remove offline Adhan audio"
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-[11px] font-medium text-ink-muted hover:text-[#9b3d2b] cursor-pointer"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>Remove</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="text-[11px] text-ink-muted">
-                  Save for offline ringing
-                </span>
-                <button
-                  type="button"
-                  disabled={isDownloadingAudio}
-                  onClick={() => void handleDownloadSelectedAudio()}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-accent px-2.5 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-55 cursor-pointer"
-                >
-                  <Download className={`h-3 w-3 ${isDownloadingAudio ? 'animate-pulse' : ''}`} />
-                  <span>{isDownloadingAudio ? 'Saving…' : 'Download'}</span>
-                </button>
-              </>
-            )}
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-[11.5px] font-semibold text-accent">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Makkah Azan (Built-in Offline)</span>
+            </span>
+            <span className="shrink-0 text-[10.5px] font-medium text-ink-muted tabular-nums">
+              555 KB
+            </span>
           </div>
 
           <p className="text-[11px] text-ink-soft">
-            {activeCount} of {settings.alarms.length} daily alarms active. Uses Clock-style alarm wake-up, offline MP3 if saved, or device alarm fallback.
+            {activeCount} of {settings.alarms.length} daily alarms active. Bundled with the app so it always rings offline with Clock-style wake-up.
           </p>
         </div>
       ) : (
-        <div className="flex items-center gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5 text-[11px] text-ink-muted">
-          <Bell className="h-3.5 w-3.5 shrink-0 text-accent" />
-          <span>Daily Adhan alarms &amp; audio ringing run in the Android APK.</span>
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3 py-2.5 text-[11px] text-ink-muted">
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <Bell className="h-3.5 w-3.5 shrink-0 text-accent" />
+            <span className="truncate">Makkah Azan rings offline inside the Android APK.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleTogglePreview()}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer ${
+              isPlaying
+                ? 'border-[#e3c3bc] bg-[#fdf5f3] text-[#9b3d2b]'
+                : 'border-line bg-accent-soft text-accent'
+            }`}
+          >
+            {isPlaying ? (
+              <>
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Stop</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-2.5 w-2.5 fill-current" />
+                <span>Test</span>
+              </>
+            )}
+          </button>
         </div>
       )}
 

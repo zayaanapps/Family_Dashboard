@@ -117,7 +117,10 @@ public class AdhanPlaybackService extends Service {
     if (audioUrl == null || audioUrl.isEmpty()) {
       audioUrl = AdhanAlarmScheduler.getAudioUrl(this);
     }
-    if (localPath == null || localPath.isEmpty()) {
+    String bundledPath = AdhanAlarmScheduler.ensureBundledAdhanFile(this);
+    if (bundledPath != null && !bundledPath.isEmpty()) {
+      localPath = bundledPath;
+    } else if (localPath == null || localPath.isEmpty()) {
       localPath = AdhanAlarmScheduler.getLocalAudioPath(this);
     }
 

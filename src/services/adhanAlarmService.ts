@@ -44,22 +44,14 @@ export const BANGLADESH_CITIES = [
   'Mymensingh',
 ] as const;
 
-// Verified direct HTTPS MP3 audio streams (HTTP 200, audio/mpeg)
+// Bundled offline Makkah Azan MP3 (required Adhan ringtone for the app & APK)
+export const BUNDLED_ADHAN_TRACK_ID = 'makkah_bundled';
+
 export const ADHAN_TRACKS: AdhanTrack[] = [
   {
-    id: 'azan1',
-    label: 'Traditional Adhan 1 (Makkah style)',
-    url: 'https://www.islamcan.com/audio/adhan/azan1.mp3',
-  },
-  {
-    id: 'azan2',
-    label: 'Traditional Adhan 2 (Melodic)',
-    url: 'https://www.islamcan.com/audio/adhan/azan2.mp3',
-  },
-  {
-    id: 'custom',
-    label: 'Custom MP3 link',
-    url: '',
+    id: BUNDLED_ADHAN_TRACK_ID,
+    label: 'Makkah Azan (Built-in Offline)',
+    url: `${import.meta.env.BASE_URL}audio/makkah-azan.mp3`,
   },
 ];
 
@@ -68,7 +60,7 @@ const STORAGE_KEY = 'family_adhan_alarms_v1';
 export function createDefaultAdhanSettings(): AdhanAlarmSettings {
   return {
     city: 'Dhaka',
-    selectedTrackId: 'azan1',
+    selectedTrackId: BUNDLED_ADHAN_TRACK_ID,
     customUrl: '',
     lastFetchedDate: null,
     autoUpdateEnabled: true,
@@ -110,11 +102,8 @@ export function loadAdhanSettings(): AdhanAlarmSettings {
       : defaults.autoUpdateIntervalHours;
     return {
       city: typeof parsed.city === 'string' && parsed.city.trim() ? parsed.city.trim() : defaults.city,
-      selectedTrackId:
-        typeof parsed.selectedTrackId === 'string' && ADHAN_TRACKS.some((t) => t.id === parsed.selectedTrackId)
-          ? parsed.selectedTrackId
-          : defaults.selectedTrackId,
-      customUrl: typeof parsed.customUrl === 'string' ? parsed.customUrl.trim() : '',
+      selectedTrackId: BUNDLED_ADHAN_TRACK_ID,
+      customUrl: '',
       lastFetchedDate: typeof parsed.lastFetchedDate === 'string' ? parsed.lastFetchedDate : null,
       autoUpdateEnabled:
         typeof parsed.autoUpdateEnabled === 'boolean'
@@ -140,16 +129,12 @@ export function saveAdhanSettings(settings: AdhanAlarmSettings): void {
   }
 }
 
-export function resolveAdhanAudioUrl(settings: AdhanAlarmSettings): string {
-  if (settings.selectedTrackId === 'custom') {
-    const trimmed = settings.customUrl.trim();
-    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-      return trimmed;
-    }
-    return ADHAN_TRACKS[0].url;
+export function resolveAdhanAudioUrl(_settings?: AdhanAlarmSettings): string {
+  const url = ADHAN_TRACKS[0].url;
+  if (url.startsWith('/') && typeof window !== 'undefined') {
+    return new URL(url, window.location.origin).toString();
   }
-  const found = ADHAN_TRACKS.find((t) => t.id === settings.selectedTrackId);
-  return found?.url || ADHAN_TRACKS[0].url;
+  return url;
 }
 
 export function formatTime12h(hour: number, minute: number): string {

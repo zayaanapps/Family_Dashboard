@@ -99,6 +99,7 @@ public class NativeAdhanAlarmPlugin extends Plugin {
 
   @PluginMethod
   public void getDownloadedAdhanAudio(PluginCall call) {
+    AdhanAlarmScheduler.ensureBundledAdhanFile(getContext());
     File dir = AdhanAlarmScheduler.getAudioDir(getContext());
     JSObject filesObj = new JSObject();
     File[] list = dir.listFiles();

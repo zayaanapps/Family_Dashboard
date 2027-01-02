@@ -133,10 +133,11 @@ jobs:
           cp -f resources/android-native/AdhanAlarmReceiver.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/NativeAdhanAlarmPlugin.java "$APP_JAVA_DIR/"
           cp -f resources/android-native/MainActivity.java "$APP_JAVA_DIR/"
-          # Bundle the original-quality home photo directly inside the APK so it loads instantly offline.
+          # Bundle the original-quality home photo & default offline Makkah Azan MP3 directly inside the APK.
           mkdir -p android/app/src/main/assets
           cp -f public/assets/aistudio/file_00000000980c92a797c672339ea8b54f_1d9aee2c.png android/app/src/main/assets/home-photo.png
-          ls -lh android/app/src/main/assets/home-photo.png
+          cp -f resources/android-native/makkah-azan.mp3 android/app/src/main/assets/makkah-azan.mp3
+          ls -lh android/app/src/main/assets/home-photo.png android/app/src/main/assets/makkah-azan.mp3
           node -e '
             const fs = require("fs");
             const appVersion = process.env.APP_VERSION || "1.0.1";
