@@ -640,16 +640,21 @@ export async function crawlFolderPhotosRecursively(
       }
     }
 
-    // Check newest date folders first (e.g. 2027 -> 2026 -> 2025).
+    // Check newest date folders first (e.g. 2027 -> 2026 -> 2025) and descend
+    // into the newest year's subfolders before listing every older year.
     childFolders.sort((a, b) =>
       b.name.localeCompare(a.name, undefined, {numeric: true, sensitivity: 'base'}),
     );
+    const freshChildren: Array<{id: string; path: string}> = [];
     for (const folder of childFolders) {
       if (!seenFolders.has(folder.id)) {
         seenFolders.add(folder.id);
         const nextPath = parentPath ? `${parentPath} › ${folder.name}` : folder.name;
-        queue.push({id: folder.id, path: nextPath});
+        freshChildren.push({id: folder.id, path: nextPath});
       }
+    }
+    if (freshChildren.length > 0) {
+      queue.unshift(...freshChildren);
     }
   };
 

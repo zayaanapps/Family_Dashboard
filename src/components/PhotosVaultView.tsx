@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -34,6 +35,10 @@ import {
 import {OWNER_EMAIL} from '../services/sheetSyncService';
 import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {
+  loadCachedGalleryMeta,
+  saveCachedGalleryMeta,
+} from '../utils/imageCache';
+import {
   buildTimelinePhotos,
   formatRelativeAge,
   groupTimelinePhotos,
@@ -56,6 +61,15 @@ const DEFAULT_PHOTOS_VAULT_FOLDER = {
 };
 const PHOTOS_PER_PAGE = 50;
 const PRIORITY_THUMB_COUNT = 12;
+const BACKGROUND_SYNC_STALE_MS = 60 * 1000;
+const BATCH_FLUSH_INTERVAL_MS = 1200;
+
+let sessionVaultCache: {
+  folderId: string;
+  folderName: string;
+  photos: DriveFileItem[];
+  savedAt: number;
+} | null = null;
 
 type GridDensity = 'cozy' | 'balanced' | 'compact';
 
@@ -225,10 +239,15 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
-  const [rawPhotos, setRawPhotos] = useState<DriveFileItem[]>([]);
+  const [rawPhotos, setRawPhotos] = useState<DriveFileItem[]>(() =>
+    sessionVaultCache && sessionVaultCache.folderId === DEFAULT_PHOTOS_VAULT_FOLDER.id
+      ? sessionVaultCache.photos
+      : [],
+  );
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<CrawlProgress | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
 
   const [density, setDensity] = useState<GridDensity>('balanced');
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
@@ -241,6 +260,19 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
 
   const abortRef = useRef<AbortController | null>(null);
   const galleryTopRef = useRef<HTMLDivElement | null>(null);
+  const rawPhotosRef = useRef<DriveFileItem[]>(rawPhotos);
+  const isCrawlingRef = useRef(false);
+  const refreshTimerRef = useRef<number | null>(null);
+  const batchTimerRef = useRef<number | null>(null);
+
+  rawPhotosRef.current = rawPhotos;
+
+  useEffect(() => {
+    return () => {
+      if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
+      if (batchTimerRef.current !== null) window.clearTimeout(batchTimerRef.current);
+    };
+  }, []);
 
   const effectiveEmail = (userEmail || signedInEmail || '').trim();
   const isOwner = effectiveEmail.toLowerCase() === OWNER_EMAIL.toLowerCase();
@@ -278,6 +310,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
       },
       () => {
         abortRef.current?.abort();
+        sessionVaultCache = null;
         setRawPhotos([]);
         setLightboxIndex(null);
         setToken(null);
@@ -288,60 +321,271 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
     return unsubscribe;
   }, []);
 
-  const runCrawl = useCallback(async (activeToken: string) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setIsScanning(true);
-    setLoadError(null);
-    setProgress({
-      foldersScanned: 0,
-      photosFound: 0,
-      currentFolder: '',
-    });
-
-    try {
-      const result = await crawlFolderPhotosRecursively(
-        activeToken,
-        DEFAULT_PHOTOS_VAULT_FOLDER.id,
-        DEFAULT_PHOTOS_VAULT_FOLDER.name,
-        {
-          signal: controller.signal,
-          onProgress: (p) => setProgress(p),
-          onBatch: (batch) => {
-            if (!controller.signal.aborted) {
-              setRawPhotos(batch);
-            }
-          },
-        },
-      );
-      if (!controller.signal.aborted) {
-        setRawPhotos(result.photos);
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
-        clearAccessToken();
-        setToken(null);
-        setNeedsAuth(true);
-        setAuthNotice('Your session expired. Please sign in again.');
-      } else if (err instanceof DriveApiError && err.status === 403) {
-        setLoadError('Access denied. Please sign in with an authorized account.');
-      } else {
-        setLoadError(formatVaultError(err));
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsScanning(false);
-        setProgress(null);
-      }
+  const showTransientRefreshNotice = useCallback((message: string) => {
+    if (refreshTimerRef.current !== null) {
+      window.clearTimeout(refreshTimerRef.current);
     }
+    setRefreshNotice(message);
+    refreshTimerRef.current = window.setTimeout(() => {
+      setRefreshNotice(null);
+      refreshTimerRef.current = null;
+    }, 3500);
   }, []);
+
+  const runCrawl = useCallback(
+    async (activeToken: string, forceRefresh = false, background = false) => {
+      const folder = DEFAULT_PHOTOS_VAULT_FOLDER;
+
+      if (
+        !forceRefresh &&
+        !background &&
+        sessionVaultCache &&
+        sessionVaultCache.folderId === folder.id &&
+        sessionVaultCache.photos.length > 0
+      ) {
+        setRawPhotos(sessionVaultCache.photos);
+        if (Date.now() - sessionVaultCache.savedAt > BACKGROUND_SYNC_STALE_MS) {
+          void runCrawl(activeToken, false, true);
+        }
+        return;
+      }
+
+      if (!forceRefresh && !background) {
+        const persisted = await loadCachedGalleryMeta(folder.id);
+        if (persisted && persisted.photos.length > 0) {
+          const savedAt = persisted.savedAt || 0;
+          sessionVaultCache = {
+            folderId: persisted.folderId,
+            folderName: persisted.folderName || folder.name,
+            photos: persisted.photos,
+            savedAt,
+          };
+          setRawPhotos(persisted.photos);
+          if (Date.now() - savedAt > BACKGROUND_SYNC_STALE_MS) {
+            void runCrawl(activeToken, false, true);
+          }
+          return;
+        }
+      }
+
+      // Preserve existing loaded/cached photos and scan strictly for new photos when available.
+      let existingPhotos: DriveFileItem[] = [];
+      if (rawPhotosRef.current.length > 0) {
+        existingPhotos = rawPhotosRef.current;
+      } else if (
+        sessionVaultCache &&
+        sessionVaultCache.folderId === folder.id &&
+        sessionVaultCache.photos.length > 0
+      ) {
+        existingPhotos = sessionVaultCache.photos;
+      } else {
+        const persisted = await loadCachedGalleryMeta(folder.id);
+        if (persisted && persisted.photos.length > 0) {
+          existingPhotos = persisted.photos;
+          setRawPhotos(existingPhotos);
+        }
+      }
+
+      const isIncrementalCheck = existingPhotos.length > 0;
+      const existingIds = isIncrementalCheck
+        ? new Set(existingPhotos.map((p) => p.id))
+        : undefined;
+
+      abortRef.current?.abort();
+      if (batchTimerRef.current !== null) {
+        window.clearTimeout(batchTimerRef.current);
+        batchTimerRef.current = null;
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      isCrawlingRef.current = true;
+
+      let shownFirstBatch = isIncrementalCheck;
+      let pendingBatch: DriveFileItem[] | null = null;
+
+      if (!background) {
+        setIsScanning(true);
+        setLoadError(null);
+        setRefreshNotice(null);
+        setProgress({
+          foldersScanned: 0,
+          photosFound: 0,
+          currentFolder: '',
+        });
+      }
+
+      const flushPendingBatch = () => {
+        batchTimerRef.current = null;
+        if (controller.signal.aborted || !pendingBatch) return;
+        const batch = pendingBatch;
+        pendingBatch = null;
+        if (isIncrementalCheck) {
+          if (batch.length > 0) {
+            setRawPhotos([...batch, ...existingPhotos]);
+          }
+        } else {
+          setRawPhotos(batch);
+        }
+      };
+
+      try {
+        const result = await crawlFolderPhotosRecursively(
+          activeToken,
+          folder.id,
+          folder.name,
+          {
+            existingPhotoIds: existingIds,
+            signal: controller.signal,
+            onProgress: background ? undefined : (p) => setProgress(p),
+            onBatch: background
+              ? undefined
+              : (partialNewPhotos) => {
+                  if (controller.signal.aborted) return;
+                  if (isIncrementalCheck) {
+                    if (partialNewPhotos.length > 0) {
+                      pendingBatch = partialNewPhotos;
+                      if (batchTimerRef.current === null) {
+                        batchTimerRef.current = window.setTimeout(
+                          flushPendingBatch,
+                          BATCH_FLUSH_INTERVAL_MS,
+                        );
+                      }
+                    }
+                    return;
+                  }
+
+                  // Cold load: immediately reveal the very first scanned photos (5–20+)
+                  // so the user sees images right away, then smoothly add the rest in background.
+                  if (!shownFirstBatch) {
+                    shownFirstBatch = true;
+                    setRawPhotos(partialNewPhotos);
+                    return;
+                  }
+
+                  pendingBatch = partialNewPhotos;
+                  if (batchTimerRef.current === null) {
+                    batchTimerRef.current = window.setTimeout(
+                      flushPendingBatch,
+                      BATCH_FLUSH_INTERVAL_MS,
+                    );
+                  }
+                },
+          },
+        );
+        if (controller.signal.aborted) return;
+        if (batchTimerRef.current !== null) {
+          window.clearTimeout(batchTimerRef.current);
+          batchTimerRef.current = null;
+        }
+        pendingBatch = null;
+
+        const nowTs = Date.now();
+        if (isIncrementalCheck) {
+          const newPhotos = result.photos.filter((p) => !existingIds?.has(p.id));
+          if (newPhotos.length > 0) {
+            const merged = [...newPhotos, ...existingPhotos];
+            sessionVaultCache = {
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: merged,
+              savedAt: nowTs,
+            };
+            setRawPhotos(merged);
+            void saveCachedGalleryMeta({
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: merged,
+              savedAt: nowTs,
+            });
+            if (!background) {
+              showTransientRefreshNotice(
+                `Added ${newPhotos.length} new photo${newPhotos.length === 1 ? '' : 's'}.`,
+              );
+            }
+          } else {
+            sessionVaultCache = {
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: existingPhotos,
+              savedAt: nowTs,
+            };
+            void saveCachedGalleryMeta({
+              folderId: folder.id,
+              folderName: folder.name,
+              photos: existingPhotos,
+              savedAt: nowTs,
+            });
+            if (!background) {
+              showTransientRefreshNotice('No new photos found.');
+            }
+          }
+        } else {
+          sessionVaultCache = {
+            folderId: folder.id,
+            folderName: folder.name,
+            photos: result.photos,
+            savedAt: nowTs,
+          };
+          setRawPhotos(result.photos);
+          void saveCachedGalleryMeta({
+            folderId: folder.id,
+            folderName: folder.name,
+            photos: result.photos,
+            savedAt: nowTs,
+          });
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (background) {
+          // Keep cached gallery visible silently when background refresh fails offline.
+          return;
+        }
+        if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(activeToken)) {
+          clearAccessToken();
+          setToken(null);
+          setNeedsAuth(true);
+          setAuthNotice('Your session expired. Please sign in again.');
+        } else if (err instanceof DriveApiError && err.status === 403) {
+          setLoadError('Access denied. Please sign in with an authorized account.');
+        } else {
+          setLoadError(formatVaultError(err));
+        }
+      } finally {
+        if (abortRef.current === controller) {
+          isCrawlingRef.current = false;
+        }
+        if (!controller.signal.aborted && !background) {
+          setIsScanning(false);
+          setProgress(null);
+        }
+      }
+    },
+    [showTransientRefreshNotice],
+  );
 
   useEffect(() => {
     if (!token || needsAuth) return;
-    void runCrawl(token);
+    const syncIfStale = () => {
+      if (document.visibilityState === 'hidden' || isCrawlingRef.current) return;
+      if (
+        !sessionVaultCache ||
+        sessionVaultCache.folderId !== DEFAULT_PHOTOS_VAULT_FOLDER.id ||
+        Date.now() - sessionVaultCache.savedAt > BACKGROUND_SYNC_STALE_MS
+      ) {
+        void runCrawl(token, false, true);
+      }
+    };
+    window.addEventListener('focus', syncIfStale);
+    document.addEventListener('visibilitychange', syncIfStale);
+    return () => {
+      window.removeEventListener('focus', syncIfStale);
+      document.removeEventListener('visibilitychange', syncIfStale);
+    };
+  }, [token, needsAuth, runCrawl]);
+
+  useEffect(() => {
+    if (!token || needsAuth) return;
+    void runCrawl(token, false);
     return () => {
       abortRef.current?.abort();
     };
@@ -487,7 +731,23 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
     setLoadError(null);
     try {
       await trashVaultFileViaAppsScript(trashTarget.id, effectiveEmail);
-      setRawPhotos((prev) => prev.filter((p) => p.id !== trashTarget.id));
+      setRawPhotos((prev) => {
+        const updated = prev.filter((p) => p.id !== trashTarget.id);
+        const nowTs = Date.now();
+        sessionVaultCache = {
+          folderId: DEFAULT_PHOTOS_VAULT_FOLDER.id,
+          folderName: DEFAULT_PHOTOS_VAULT_FOLDER.name,
+          photos: updated,
+          savedAt: nowTs,
+        };
+        void saveCachedGalleryMeta({
+          folderId: DEFAULT_PHOTOS_VAULT_FOLDER.id,
+          folderName: DEFAULT_PHOTOS_VAULT_FOLDER.name,
+          photos: updated,
+          savedAt: nowTs,
+        });
+        return updated;
+      });
       setLightboxIndex(null);
       setTrashTarget(null);
     } catch (err) {
@@ -650,7 +910,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
             <button
               type="button"
               onClick={() => {
-                if (token) void runCrawl(token);
+                if (token) void runCrawl(token, true);
               }}
               disabled={isScanning || !token}
               title="Check for new photos"
@@ -743,8 +1003,22 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         <div className="flex items-center gap-2.5 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2.5 text-xs font-medium text-ink">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
           <span className="min-w-0 flex-1 truncate tabular-nums">
-            {`Loading photos… ${progress.photosFound} found`}
+            {rawPhotos.length > 0
+              ? progress.photosFound > 0
+                ? `Loading more in background… ${progress.photosFound} found`
+                : 'Checking for new photos…'
+              : `Loading photos… ${progress.photosFound} found`}
           </span>
+        </div>
+      )}
+
+      {!isScanning && refreshNotice && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-2xl border border-accent/25 bg-accent-soft/60 px-3.5 py-2 text-xs font-medium text-accent"
+        >
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>{refreshNotice}</span>
         </div>
       )}
 
@@ -755,7 +1029,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
           <button
             type="button"
             onClick={() => {
-              if (token) void runCrawl(token);
+              if (token) void runCrawl(token, true);
             }}
             className="mt-3.5 min-h-[40px] rounded-xl bg-accent px-4 text-xs font-semibold text-white hover:bg-accent-hover cursor-pointer"
           >
