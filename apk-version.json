@@ -1,14 +1,14 @@
 {
-  "tagName": "v1.0.33",
-  "version": "1.0.33",
-  "name": "Zayaan v1.0.33",
-  "body": "feat(adhan): add Namaz alarms and bundled mild sound support",
+  "tagName": "v1.0.34",
+  "version": "1.0.34",
+  "name": "Zayaan v1.0.34",
+  "body": "feat(permissions): add startup permissions sheet and Android VIBRATE permission",
   "notes": [
-    "feat(adhan): add Namaz alarms and bundled mild sound support",
+    "feat(permissions): add startup permissions sheet and Android VIBRATE permission",
     "Package ID: com.zayaanapps.familydashboard"
   ],
-  "publishedAt": "2027-01-02T07:35:28.247Z",
-  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.33/Family-Dashboard.apk",
-  "apkSizeBytes": 18320088,
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.33"
+  "publishedAt": "2027-01-02T07:45:20.120Z",
+  "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.34/Family-Dashboard.apk",
+  "apkSizeBytes": 18465026,
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.34"
 }
