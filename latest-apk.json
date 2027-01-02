@@ -1,14 +1,9 @@
 {
   "tagName": "v1.0.36",
-  "version": "1.0.36",
   "name": "Zayaan v1.0.36",
-  "body": "feat: add in-app Google account authentication and management",
-  "notes": [
-    "feat: add in-app Google account authentication and management",
-    "Package ID: com.zayaanapps.familydashboard"
-  ],
-  "publishedAt": "2027-01-02T09:17:28.298Z",
+  "body": "Installable Android APK built automatically on **2027-01-02 09:15 UTC**.\n\n- Latest change: feat: add in-app Google account authentication and management\n- Package ID: `com.zayaanapps.familydashboard`\n- Signing: Signed Release (`27:50:9D:2A:EC:F7:19:6A:C2:87:39:12:20:01:39:10:17:10:CE:6D`)\n- Download `Family-Dashboard.apk` below to install or update.\n",
+  "publishedAt": "2027-01-02T09:17:27Z",
+  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.36",
   "downloadUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/download/v1.0.36/Family-Dashboard.apk",
-  "apkSizeBytes": 36594141,
-  "htmlUrl": "https://github.com/zayaanapps/Family_Dashboard/releases/tag/v1.0.36"
+  "apkSizeBytes": 36594141
 }
