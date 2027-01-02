@@ -16,6 +16,7 @@
  */
 
 var ROOT_FOLDER_ID = '1dY90BSO3f6pma6mN6-wQGjymOJieJU0m';
+var PHOTOS_VAULT_FOLDER_ID = '11g5MvjsWQ42IzbcdhFiELXxVQBnhfGa9';
 var OWNER_EMAIL = 'zayaanapps@gmail.com';
 var SYNC_SHEET_NAME = 'Family_Dashboard';
 var SYNC_SHEET_PROP = 'SYNC_SHEET_ID';
@@ -261,6 +262,26 @@ function doPost(e) {
 
     if (action === 'sync_save') {
       return jsonOut(handleSyncSave(email, body));
+    }
+
+    if (action === 'vault_trash') {
+      if (!isOwnerEmail(email)) {
+        return jsonOut({
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only ' + OWNER_EMAIL + ' can move Photos_Vault files to Trash.',
+        });
+      }
+      var trashId = String(body.fileId || '').trim();
+      if (!trashId) {
+        return jsonOut({ok: false, error: 'Missing fileId.'});
+      }
+      var trashFile = DriveApp.getFileById(trashId);
+      if (!isFileInsidePhotosVault(trashFile)) {
+        return jsonOut({ok: false, error: 'File is outside Photos_Vault.'});
+      }
+      trashFile.setTrashed(true);
+      return jsonOut({ok: true, trashed: true, fileId: trashId});
     }
 
     if (action === 'upload') {
@@ -3351,9 +3372,13 @@ function rearrangeAllExistingPhotos() {
   return {totalMoved: totalMoved};
 }
 
+function isAllowedRootId(id) {
+  return id === ROOT_FOLDER_ID || id === PHOTOS_VAULT_FOLDER_ID;
+}
+
 function isFolderInsideRoot(folderId) {
   if (!folderId) return false;
-  if (folderId === ROOT_FOLDER_ID) return true;
+  if (isAllowedRootId(folderId)) return true;
   try {
     var folder = DriveApp.getFolderById(folderId);
     return hasAncestorRoot(folder, 0, {});
@@ -3367,7 +3392,39 @@ function isFileInsideRoot(file) {
   var parents = file.getParents();
   while (parents.hasNext()) {
     var parent = parents.next();
-    if (parent.getId() === ROOT_FOLDER_ID || hasAncestorRoot(parent, 0, {})) {
+    if (isAllowedRootId(parent.getId()) || hasAncestorRoot(parent, 0, {})) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFileInsidePhotosVault(file) {
+  if (!file) return false;
+  var parents = file.getParents();
+  while (parents.hasNext()) {
+    var parent = parents.next();
+    if (
+      parent.getId() === PHOTOS_VAULT_FOLDER_ID ||
+      hasSpecificAncestor(parent, PHOTOS_VAULT_FOLDER_ID, 0, {})
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasSpecificAncestor(folder, targetId, depth, visited) {
+  if (!folder || depth > 14) return false;
+  var id = folder.getId();
+  if (id === targetId) return true;
+  if (visited[id]) return false;
+  visited[id] = true;
+
+  var parents = folder.getParents();
+  while (parents.hasNext()) {
+    var parent = parents.next();
+    if (hasSpecificAncestor(parent, targetId, depth + 1, visited)) {
       return true;
     }
   }
@@ -3377,7 +3434,7 @@ function isFileInsideRoot(file) {
 function hasAncestorRoot(folder, depth, visited) {
   if (!folder || depth > 14) return false;
   var id = folder.getId();
-  if (id === ROOT_FOLDER_ID) return true;
+  if (isAllowedRootId(id)) return true;
   if (visited[id]) return false;
   visited[id] = true;
 

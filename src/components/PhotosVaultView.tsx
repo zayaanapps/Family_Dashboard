@@ -16,20 +16,28 @@ import {
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  APPS_SCRIPT_TOKEN,
   clearMemoryDirectDriveSession,
   connectDirectDriveReadOnly,
   crawlFolderPhotosRecursively,
   downloadDriveFile,
   DriveApiError,
+  fetchAppsScriptThumbnailUrl,
   fetchDriveFileBlob,
+  getCachedAppsScriptThumbnailUrl,
   getMemoryDirectDriveSession,
   getSharpThumbnailUrl,
+  isAppsScriptThumbLink,
+  isAppsScriptToken,
   listDriveRootFolders,
   trashDriveFile,
+  trashVaultFileViaAppsScript,
   type CrawlProgress,
   type DirectDriveSession,
   type DriveFileItem,
 } from '../services/driveService';
+import {OWNER_EMAIL} from '../services/sheetSyncService';
+import {getAppsScriptDriveUrl} from '../utils/appsScriptConfig';
 import {readUserScopedItem, writeUserScopedItem} from '../utils/userStorage';
 import {BottomSheet} from './BottomSheet';
 
@@ -73,6 +81,56 @@ function saveVaultFolder(folder: SavedVaultFolder, email?: string | null): void 
   } catch {
     // Ignore storage errors.
   }
+}
+
+function VaultThumbnail({file, onClick}: {file: DriveFileItem; onClick: () => void}) {
+  const isScript = isAppsScriptThumbLink(file.thumbnailLink);
+  const [src, setSrc] = useState<string | null>(() => {
+    if (!file.thumbnailLink) return null;
+    if (isScript) return getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 360);
+    return getSharpThumbnailUrl(file.thumbnailLink, 360) || file.thumbnailLink;
+  });
+
+  useEffect(() => {
+    if (!isScript || !file.thumbnailLink) {
+      setSrc(file.thumbnailLink ? getSharpThumbnailUrl(file.thumbnailLink, 360) || file.thumbnailLink : null);
+      return;
+    }
+    const cached = getCachedAppsScriptThumbnailUrl(file.thumbnailLink, 360);
+    if (cached) {
+      setSrc(cached);
+      return;
+    }
+    let alive = true;
+    void fetchAppsScriptThumbnailUrl(file.thumbnailLink, 360).then((url) => {
+      if (alive && url) setSrc(url);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [file.thumbnailLink, isScript]);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group relative aspect-square overflow-hidden rounded-xl border border-line bg-surface-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      {src ? (
+        <img
+          src={src}
+          alt={file.name}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+        />
+      ) : (
+        <span className="flex h-full w-full items-center justify-center text-ink-soft">
+          <ImageIcon className="h-5 w-5" />
+        </span>
+      )}
+    </button>
+  );
 }
 
 function extractPhotoDateKey(file: DriveFileItem): {dateIso: string; year: string; monthKey: string; monthLabel: string} {
@@ -123,21 +181,38 @@ function extractPhotoDateKey(file: DriveFileItem): {dateIso: string; year: strin
 
 function formatDriveErrorMessage(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err || '');
+  if (msg.includes('outside the shared folder')) {
+    return 'Deploy the updated Apps Script (Code.gs) once so every Google account can view Photos_Vault automatically — or tap "Connect Direct Drive" below.';
+  }
   if (err instanceof DriveApiError && err.status === 401) {
-    return 'Google Drive session expired. Tap Connect Photos_Vault again.';
+    return 'Google Drive session expired. Tap Connect Direct Drive again.';
   }
   if (
     msg.includes('accessNotConfigured') ||
     msg.includes('Google Drive API has not been used') ||
     msg.includes('drive.googleapis.com')
   ) {
-    return 'Enable "Google Drive API" once in Google Cloud Console for your Firebase project (family-dashboard-a11bb), then tap Connect again.';
+    return 'Enable "Google Drive API" once in Google Cloud Console for family-dashboard-a11bb, or deploy updated Code.gs.';
   }
   return msg || 'Could not load photos from Google Drive.';
 }
 
 export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
-  const [session, setSession] = useState<DirectDriveSession | null>(() => getMemoryDirectDriveSession());
+  const hasAppsScript = Boolean(getAppsScriptDriveUrl());
+  const isOwner = (userEmail || '').trim().toLowerCase() === OWNER_EMAIL.toLowerCase();
+
+  const [directSession, setDirectSession] = useState<DirectDriveSession | null>(() =>
+    getMemoryDirectDriveSession(),
+  );
+  const [useDirectMode, setUseDirectMode] = useState(false);
+
+  const activeToken =
+    useDirectMode && directSession
+      ? directSession.accessToken
+      : hasAppsScript
+        ? APPS_SCRIPT_TOKEN
+        : directSession?.accessToken || null;
+
   const [selectedFolder, setSelectedFolder] = useState<SavedVaultFolder>(
     () => loadSavedVaultFolder(userEmail) || DEFAULT_PHOTOS_VAULT_FOLDER,
   );
@@ -146,6 +221,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   const [isScanning, setIsScanning] = useState(false);
   const [progress, setProgress] = useState<CrawlProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [needsScriptDeploy, setNeedsScriptDeploy] = useState(false);
 
   const [search, setSearch] = useState('');
   const [yearFilter, setYearFilter] = useState<string>('all');
@@ -175,18 +251,19 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   }, []);
 
   const scanFolder = useCallback(
-    async (activeSession: DirectDriveSession, folder: SavedVaultFolder) => {
+    async (token: string, folder: SavedVaultFolder) => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
 
       setIsScanning(true);
       setErrorMsg(null);
+      setNeedsScriptDeploy(false);
       setProgress({foldersScanned: 0, photosFound: 0, currentFolder: folder.name});
 
       try {
         const result = await crawlFolderPhotosRecursively(
-          activeSession.accessToken,
+          token,
           folder.id,
           folder.name,
           {
@@ -203,9 +280,14 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         }
       } catch (err) {
         if (controller.signal.aborted) return;
-        if (err instanceof DriveApiError && err.status === 401) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('outside the shared folder')) {
+          setNeedsScriptDeploy(true);
+        }
+        if (err instanceof DriveApiError && err.status === 401 && !isAppsScriptToken(token)) {
           clearMemoryDirectDriveSession();
-          setSession(null);
+          setDirectSession(null);
+          setUseDirectMode(false);
         }
         setErrorMsg(formatDriveErrorMessage(err));
       } finally {
@@ -218,18 +300,25 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
     [],
   );
 
-  const handleConnect = async () => {
+  // Auto-load immediately for ANY signed-in Google account via Apps Script (zero popups!)
+  useEffect(() => {
+    if (!activeToken) return;
+    void scanFolder(activeToken, selectedFolder);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeToken, selectedFolder.id]);
+
+  const handleConnectDirect = async () => {
     setIsConnecting(true);
     setErrorMsg(null);
     try {
       const nextSession = await connectDirectDriveReadOnly();
-      setSession(nextSession);
-
+      setDirectSession(nextSession);
+      setUseDirectMode(true);
       const target =
         loadSavedVaultFolder(nextSession.email || userEmail) || DEFAULT_PHOTOS_VAULT_FOLDER;
       saveVaultFolder(target, nextSession.email || userEmail);
       setSelectedFolder(target);
-      void scanFolder(nextSession, target);
+      void scanFolder(nextSession.accessToken, target);
     } catch (err) {
       setErrorMsg(formatDriveErrorMessage(err));
     } finally {
@@ -237,24 +326,15 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
     }
   };
 
-  // Auto-scan when reopening screen with an active in-memory session
-  useEffect(() => {
-    if (!session || photos.length > 0 || isScanning) return;
-    const target =
-      selectedFolder || loadSavedVaultFolder(session.email || userEmail) || DEFAULT_PHOTOS_VAULT_FOLDER;
-    void scanFolder(session, target);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
-
   const handleOpenFolderPicker = async () => {
-    if (!session) {
-      await handleConnect();
+    if (!directSession) {
+      await handleConnectDirect();
       return;
     }
     setShowFolderSheet(true);
     setIsLoadingFolders(true);
     try {
-      const folders = await listDriveRootFolders(session.accessToken);
+      const folders = await listDriveRootFolders(directSession.accessToken);
       setRootFolders(folders);
     } catch (err) {
       setErrorMsg(formatDriveErrorMessage(err));
@@ -264,22 +344,15 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   };
 
   const handlePickFolder = (folder: SavedVaultFolder) => {
-    if (!session) return;
-    saveVaultFolder(folder, session.email || userEmail);
+    saveVaultFolder(folder, userEmail);
     setSelectedFolder(folder);
     setYearFilter('all');
     setMonthFilter('all');
     setShowFolderSheet(false);
-    void scanFolder(session, folder);
-  };
-
-  const handleDisconnect = () => {
-    abortRef.current?.abort();
-    clearMemoryDirectDriveSession();
-    setSession(null);
-    setPhotos([]);
-    setActivePhotoIndex(null);
-    setErrorMsg(null);
+    if (directSession) {
+      setUseDirectMode(true);
+      void scanFolder(directSession.accessToken, folder);
+    }
   };
 
   const decoratedPhotos = useMemo(() => {
@@ -360,25 +433,30 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
 
   const activeEntry = activePhotoIndex !== null ? filteredPhotos[activePhotoIndex] ?? null : null;
 
-  // Fetch crisp high-res photo blob for the lightbox
+  const canDelete = Boolean(isOwner || (useDirectMode && directSession));
+
+  // Fetch crisp full-res photo blob for the lightbox
   useEffect(() => {
-    if (!activeEntry || !session) {
+    if (!activeEntry || !activeToken) {
       setFullImgUrl(null);
       return;
     }
     let objectUrl: string | null = null;
     const controller = new AbortController();
     setIsLoadingFullImg(true);
-    setFullImgUrl(getSharpThumbnailUrl(activeEntry.file.thumbnailLink, 1400) || null);
+    const cachedThumb = isAppsScriptThumbLink(activeEntry.file.thumbnailLink)
+      ? getCachedAppsScriptThumbnailUrl(activeEntry.file.thumbnailLink, 360)
+      : getSharpThumbnailUrl(activeEntry.file.thumbnailLink, 1400) || null;
+    setFullImgUrl(cachedThumb);
 
-    fetchDriveFileBlob(session.accessToken, activeEntry.file, controller.signal)
+    fetchDriveFileBlob(activeToken, activeEntry.file, controller.signal)
       .then(({blob}) => {
         if (controller.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setFullImgUrl(objectUrl);
       })
       .catch(() => {
-        // Keep high-res thumbnail preview if blob download fails.
+        // Keep preview thumbnail if blob download fails.
       })
       .finally(() => {
         if (!controller.signal.aborted) setIsLoadingFullImg(false);
@@ -388,13 +466,13 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [activeEntry, session]);
+  }, [activeEntry, activeToken]);
 
   const handleDownloadActive = async () => {
-    if (!activeEntry || !session) return;
+    if (!activeEntry || !activeToken) return;
     setIsDownloading(true);
     try {
-      await downloadDriveFile(session.accessToken, activeEntry.file);
+      await downloadDriveFile(activeToken, activeEntry.file);
     } catch (err) {
       setErrorMsg(formatDriveErrorMessage(err));
     } finally {
@@ -403,20 +481,22 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
   };
 
   const handleConfirmTrash = async () => {
-    if (!trashTarget || !session) return;
+    if (!trashTarget) return;
     setIsTrashing(true);
     setErrorMsg(null);
     try {
-      await trashDriveFile(session.accessToken, trashTarget.id);
+      if (useDirectMode && directSession) {
+        await trashDriveFile(directSession.accessToken, trashTarget.id);
+      } else if (isOwner && userEmail) {
+        await trashVaultFileViaAppsScript(trashTarget.id, userEmail);
+      } else {
+        throw new Error('Only the owner can move photos to Trash.');
+      }
       setPhotos((prev) => prev.filter((p) => p.id !== trashTarget.id));
       setActivePhotoIndex(null);
       setTrashTarget(null);
     } catch (err) {
-      setErrorMsg(
-        err instanceof DriveApiError && err.status === 403
-          ? 'Could not move to Trash. Make sure this folder is shared with Editor access (only the owner can permanently delete files).'
-          : formatDriveErrorMessage(err),
-      );
+      setErrorMsg(formatDriveErrorMessage(err));
       setTrashTarget(null);
     } finally {
       setIsTrashing(false);
@@ -441,17 +521,17 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
           </span>
           <div className="min-w-0">
             <h1 className="truncate font-display text-sm font-bold tracking-tight text-ink">
-              My Photos Vault
+              Photos Vault
             </h1>
             <p className="truncate text-[11px] text-ink-soft tabular-nums">
-              {selectedFolder ? selectedFolder.name : 'Photos_Vault'}
+              {selectedFolder.name}
               {photos.length > 0 ? ` · ${photos.length} photos` : ''}
             </p>
           </div>
         </div>
 
-        {session && (
-          <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {directSession && (
             <button
               type="button"
               onClick={handleOpenFolderPicker}
@@ -460,23 +540,38 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
             >
               <FolderOpen className="h-3.5 w-3.5" />
             </button>
+          )}
+          {activeToken && (
             <button
               type="button"
-              onClick={() => selectedFolder && void scanFolder(session, selectedFolder)}
+              onClick={() => void scanFolder(activeToken, selectedFolder)}
               disabled={isScanning}
               aria-label="Refresh photos"
               className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-canvas text-ink-muted hover:border-accent/40 hover:text-accent disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isScanning ? 'animate-spin text-accent' : ''}`} />
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </section>
 
       {errorMsg && (
         <div className="flex items-start gap-2 rounded-xl border border-[#e69f98] bg-[#fef2f1] px-3 py-2 text-xs text-[#9b2219]">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span className="flex-1">{errorMsg}</span>
+          <div className="min-w-0 flex-1 space-y-2">
+            <p>{errorMsg}</p>
+            {needsScriptDeploy && (
+              <button
+                type="button"
+                onClick={() => void handleConnectDirect()}
+                disabled={isConnecting}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#9b2219] px-3 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              >
+                {isConnecting && <Loader2 className="h-3 w-3 animate-spin" />}
+                <span>Connect Direct Drive Now</span>
+              </button>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => setErrorMsg(null)}
@@ -488,64 +583,41 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
         </div>
       )}
 
-      {/* Disconnected Connect Screen */}
-      {!session && (
+      {/* Fallback Connect Screen only when no Apps Script URL exists */}
+      {!activeToken && (
         <section className="rounded-3xl border border-line bg-surface px-5 py-8 text-center space-y-4">
           <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-line bg-accent-soft text-accent">
             <Images className="h-7 w-7" />
           </span>
           <div className="space-y-1.5">
             <h2 className="font-display text-base font-bold text-ink">
-              Connect Your Google Drive Photos
+              Connect Photos Vault
             </h2>
             <p className="mx-auto max-w-sm text-xs leading-relaxed text-ink-muted">
-              Sign in with <strong>{userEmail || 'your Google account'}</strong> to view every photo inside your <strong>Photos_Vault</strong> folder — sorted newest first by year and month, with zero extra storage or copying.
+              Tap below to load every photo from <strong>Photos_Vault</strong>.
             </p>
           </div>
-          <div className="flex flex-col items-center gap-2 pt-1">
-            <button
-              type="button"
-              onClick={handleConnect}
-              disabled={isConnecting}
-              className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-5 text-xs font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
-            >
-              {isConnecting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Images className="h-4 w-4" />
-              )}
-              <span>{isConnecting ? 'Connecting…' : 'Connect Photos_Vault'}</span>
-            </button>
-            <p className="max-w-xs text-[10.5px] text-ink-soft">
-              View, download, and move photos to Google Drive Trash (with confirmation before deleting).
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => void handleConnectDirect()}
+            disabled={isConnecting}
+            className="inline-flex h-11 items-center gap-2 rounded-xl bg-accent px-5 text-xs font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60 cursor-pointer"
+          >
+            {isConnecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Images className="h-4 w-4" />}
+            <span>{isConnecting ? 'Connecting…' : 'Connect Photos_Vault'}</span>
+          </button>
         </section>
       )}
 
-      {/* Active Session Content */}
-      {session && (
+      {/* Active Gallery */}
+      {activeToken && (
         <>
-          {/* Compact Session & Filter Bar */}
           <section className="space-y-2 rounded-2xl border border-line bg-surface p-2.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-              <span className="truncate">
-                Drive: <strong className="text-ink">{session.email || 'Connected'}</strong>
-              </span>
-              <button
-                type="button"
-                onClick={handleDisconnect}
-                className="shrink-0 font-semibold text-ink-soft hover:text-ink cursor-pointer"
-              >
-                Switch account
-              </button>
-            </div>
-
             {isScanning && progress && (
               <div className="flex items-center gap-2 rounded-xl border border-accent/25 bg-accent-soft/50 px-2.5 py-1.5 text-[11px] text-accent">
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                 <span className="truncate">
-                  Scanning {progress.currentFolder || 'folders'}… {progress.photosFound} photos found
+                  Loading {progress.currentFolder || 'folders'}… {progress.photosFound} photos found
                 </span>
               </div>
             )}
@@ -624,29 +696,17 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
             )}
           </section>
 
-          {/* Empty State */}
-          {!isScanning && filteredPhotos.length === 0 && (
-            <section className="rounded-2xl border border-line bg-surface px-4 py-8 text-center space-y-2.5">
+          {!isScanning && !errorMsg && filteredPhotos.length === 0 && (
+            <section className="rounded-2xl border border-line bg-surface px-4 py-8 text-center space-y-2">
               <ImageIcon className="mx-auto h-7 w-7 text-ink-soft" />
               <p className="text-xs font-semibold text-ink">
                 {photos.length === 0
-                  ? 'No photos found in this folder yet.'
+                  ? 'No photos found in Photos_Vault.'
                   : 'No photos match your filter.'}
               </p>
-              {photos.length === 0 && (
-                <button
-                  type="button"
-                  onClick={handleOpenFolderPicker}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-semibold text-white cursor-pointer"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Choose Folder
-                </button>
-              )}
             </section>
           )}
 
-          {/* Photo Groups */}
           {pageGroups.map((group) => (
             <section key={group.monthKey} className="space-y-2">
               <div className="flex items-center justify-between px-1">
@@ -659,36 +719,17 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
               </div>
 
               <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
-                {group.entries.map(({file, flatIndex}) => {
-                  const thumb = getSharpThumbnailUrl(file.thumbnailLink, 360) || file.thumbnailLink;
-                  return (
-                    <button
-                      key={file.id}
-                      type="button"
-                      onClick={() => setActivePhotoIndex(flatIndex)}
-                      className="group relative aspect-square overflow-hidden rounded-xl border border-line bg-surface-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={file.name}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                        />
-                      ) : (
-                        <span className="flex h-full w-full items-center justify-center text-ink-soft">
-                          <ImageIcon className="h-5 w-5" />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                {group.entries.map(({file, flatIndex}) => (
+                  <VaultThumbnail
+                    key={file.id}
+                    file={file}
+                    onClick={() => setActivePhotoIndex(flatIndex)}
+                  />
+                ))}
               </div>
             </section>
           ))}
 
-          {/* Pagination */}
           {totalPages > 1 && (
             <nav className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-surface px-3 py-2">
               <button
@@ -768,14 +809,16 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
                   <ExternalLink className="h-4 w-4" />
                 </a>
               )}
-              <button
-                type="button"
-                onClick={() => setTrashTarget(activeEntry.file)}
-                aria-label="Move photo to Trash"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-red-300 hover:bg-red-500/20 cursor-pointer"
-              >
-                <Trash2 className="h-4 w-4" />
-              </button>
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => setTrashTarget(activeEntry.file)}
+                  aria-label="Move photo to Trash"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-white/10 text-red-300 hover:bg-red-500/20 cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActivePhotoIndex(null)}
@@ -856,7 +899,7 @@ export function PhotosVaultView({userEmail, onBack}: PhotosVaultViewProps) {
           ) : (
             <ul className="max-h-72 space-y-1.5 overflow-y-auto">
               {rootFolders.map((folder) => {
-                const isSelected = selectedFolder?.id === folder.id;
+                const isSelected = selectedFolder.id === folder.id;
                 return (
                   <li key={folder.id}>
                     <button
